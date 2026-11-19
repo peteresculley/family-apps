@@ -131,7 +131,11 @@ switch (cmd) {
     const plan = deletionPlan(db, u.id);
     console.log(`This permanently deletes ${u.username} (${u.display_name}):`);
     for (const c of plan.removedConversations)
-      console.log(`  - conversation ${c.id}: ${c.kind === 'self' ? 'their notes to self' : '1:1 chat, removed for both people'}`);
+      console.log(
+        `  - conversation ${c.id}: ${
+          c.kind === 'self' ? 'their notes to self' : c.kind === 'group' ? `group${c.title ? ` "${c.title}"` : ''}, they are the last member` : '1:1 chat, removed for both people'
+        }`,
+      );
     for (const c of plan.leftGroups) console.log(`  - their messages in group ${c.id}${c.title ? ` "${c.title}"` : ''}`);
     console.log(`  - ${plan.messages} message(s) in total, with their attachments`);
     if (!values.yes && !(await confirm(`Type "yes" to delete ${u.username}: `))) die('Cancelled.');

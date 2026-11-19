@@ -251,12 +251,15 @@ export function setDisabled(db: DB, userId: number, disabled: boolean) {
 export function deletionPlan(db: DB, userId: number) {
   const convs = db
     .prepare(
-      `SELECT c.id, c.kind, c.title FROM conversations c JOIN members m ON m.conversation_id = c.id
+      `SELECT c.id, c.kind, c.title,
+         (SELECT COUNT(*) FROM members o WHERE o.conversation_id = c.id) AS memberCount
+       FROM conversations c JOIN members m ON m.conversation_id = c.id
        WHERE m.user_id = ? ORDER BY c.id`,
     )
-    .all(userId) as { id: number; kind: string; title: string | null }[];
-  const removed = convs.filter((c) => c.kind !== 'group');
-  const left = convs.filter((c) => c.kind === 'group');
+    .all(userId) as { id: number; kind: string; title: string | null; memberCount: number }[];
+  // Groups go too when this user is the last one left in them.
+  const removed = convs.filter((c) => c.kind !== 'group' || c.memberCount <= 1);
+  const left = convs.filter((c) => c.kind === 'group' && c.memberCount > 1);
   const messages = (
     db
       .prepare(

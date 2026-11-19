@@ -159,6 +159,15 @@ describe('account admin', () => {
     expect(left).toEqual([{ body: 'peter in group' }]);
     expect(db.prepare('SELECT COUNT(*) AS n FROM members WHERE conversation_id = ?').get(group)).toEqual({ n: 2 });
   });
+
+  it('deleting the last member of a group removes the group', async () => {
+    const group = createConversation(db, { kind: 'group', title: 'Solo', memberIds: [ids.peter, ids.wife] });
+    createMessage(db, { conversationId: group, senderId: ids.wife, body: 'bye' });
+    deleteUser(db, ids.wife);
+    expect(db.prepare('SELECT id FROM conversations WHERE id = ?').get(group)).toBeDefined();
+    deleteUser(db, ids.peter);
+    expect(db.prepare('SELECT id FROM conversations WHERE id = ?').get(group)).toBeUndefined();
+  });
 });
 
 describe('conversations & messages', () => {
