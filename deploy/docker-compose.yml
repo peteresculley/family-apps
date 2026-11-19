@@ -1,0 +1,29 @@
+# On the VPS:  echo DOMAIN=chat.example.com > deploy/.env && cd deploy && docker compose up -d --build
+services:
+  app:
+    build: ..
+    restart: unless-stopped
+    volumes:
+      - ../data:/data
+    expose:
+      - "3000"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN to your hostname}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+volumes:
+  caddy_data:
+  caddy_config:

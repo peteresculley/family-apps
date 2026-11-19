@@ -1,0 +1,49 @@
+import { Avatar } from '../components/Avatar';
+import { formatListTime } from '../format';
+import { navigate } from '../router';
+import { conversationTitle, logout, useStore } from '../store';
+import type { Message } from '../types';
+
+export function ChatList({ activeId }: { activeId: number | null }) {
+  const s = useStore((s) => s);
+  return (
+    <aside className="chat-list">
+      <header className="bar">
+        <h1>Chats</h1>
+        {!s.connected && <span className="status">connecting…</span>}
+        <button className="ghost" onClick={() => confirm('Sign out on this device?') && logout()}>
+          Sign out
+        </button>
+      </header>
+      <ul>
+        {s.conversations.map((c) => {
+          const title = conversationTitle(c, s);
+          return (
+            <li key={c.id}>
+              <button className={`chat-row ${c.id === activeId ? 'active' : ''}`} onClick={() => navigate(`/c/${c.id}`)}>
+                <Avatar conversation={c} title={title} />
+                <div className="chat-row-main">
+                  <div className="chat-row-top">
+                    <span className="chat-title">{title}</span>
+                    {c.lastMessage && <time>{formatListTime(c.lastMessage.createdAt)}</time>}
+                  </div>
+                  <div className="chat-row-bottom">
+                    <span className="preview">{preview(c.lastMessage, s.me?.id)}</span>
+                    {c.unread > 0 && <span className="badge">{c.unread}</span>}
+                  </div>
+                </div>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </aside>
+  );
+}
+
+function preview(m: Message | null, meId: number | undefined) {
+  if (!m) return 'No messages yet';
+  const who = m.senderId === meId ? 'You: ' : '';
+  const text = m.body || (m.attachment?.mime.startsWith('image/') ? '📷 Photo' : `📎 ${m.attachment?.filename}`);
+  return who + text;
+}

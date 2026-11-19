@@ -1,0 +1,84 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import multipart from '@fastify/multipart';
+import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
+import websocket from '@fastify/websocket';
+import { credentialValid, originAllowed, resolveUser } from './auth.js';
+import type { Config } from './config.js';
+import type { DB } from './db.js';
+import { Hub } from './hub.js';
+import { registerRoutes } from './routes.js';
+import { registerUploadRoutes } from './uploads.js';
+import { pruneExpiredSessions } from './store.js';
+
+export async function buildApp(db: DB, config: Config, opts: { logger?: boolean } = {}) {
+  const app = Fastify({
+    logger: opts.logger ?? true,
+    trustProxy: process.env.TRUST_PROXY === 'true',
+  });
+  const hub = new Hub();
+
+  app.decorateRequest('user', null);
+  app.decorateRequest('authMethod', null);
+  await app.register(cookie);
+  await app.register(multipart);
+  await app.register(rateLimit, { global: false });
+  await app.register(websocket, { options: { maxPayload: 64 * 1024 } });
+
+  pruneExpiredSessions(db);
+  const prune = setInterval(() => pruneExpiredSessions(db), 24 * 60 * 60 * 1000);
+  prune.unref();
+  app.addHook('onClose', async () => clearInterval(prune));
+
+  app.get('/api/health', async () => ({ ok: true }));
+  registerRoutes(app, db, hub, config);
+  registerUploadRoutes(app, db, path.join(config.dataDir, 'uploads'), config.maxUploadBytes);
+
+  // Live events. Browsers authenticate with the session cookie; bots with Authorization: Bearer.
+  app.get('/ws', { websocket: true }, (socket, req) => {
+    const r = resolveUser(db, req);
+    if (!r || (r.method === 'cookie' && !originAllowed(req))) {
+      socket.close(4401, 'unauthorized');
+      return;
+    }
+    hub.add(r.user.id, socket);
+    socket.send(JSON.stringify({ type: 'hello', userId: r.user.id }));
+    let alive = true;
+    socket.on('pong', () => (alive = true));
+    const ping = setInterval(() => {
+      if (!alive) return socket.terminate();
+      // Sessions can be revoked from the admin CLI (another process), so re-check periodically.
+      if (!credentialValid(db, r)) return socket.close(4401, 'unauthorized');
+      alive = false;
+      socket.ping();
+    }, 30_000);
+    socket.on('close', () => clearInterval(ping));
+    socket.on('message', () => {}); // client -> server traffic is ignored; REST is used for sends
+  });
+
+  // Serve the built PWA, with SPA fallback to index.html.
+  if (config.webDist && fs.existsSync(path.join(config.webDist, 'index.html'))) {
+    await app.register(fastifyStatic, {
+      root: config.webDist,
+      wildcard: false,
+      setHeaders(res, filePath) {
+        if (filePath.includes(`${path.sep}assets${path.sep}`))
+          res.header('cache-control', 'public, max-age=31536000, immutable');
+        else res.header('cache-control', 'no-cache');
+      },
+    });
+    app.setNotFoundHandler((req, reply) => {
+      if (req.method === 'GET' && !req.url.startsWith('/api/') && !req.url.startsWith('/ws'))
+        return reply.header('cache-control', 'no-cache').sendFile('index.html');
+      return reply.code(404).send({ error: 'Not found' });
+    });
+  } else {
+    app.log.warn({ webDist: config.webDist }, 'web build not found; serving API only');
+  }
+
+  app.addHook('onClose', async () => hub.closeAll());
+  return app;
+}

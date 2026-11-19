@@ -1,0 +1,22 @@
+{
+  "name": "personal-messaging",
+  "private": true,
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev:server": "npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build -w web && npm run build -w server",
+    "start": "npm start -w server",
+    "test": "npm test -w server",
+    "user:add": "npm run user:add -w server --",
+    "token:add": "npm run token:add -w server --",
+    "convo:add": "npm run convo:add -w server --",
+    "admin": "npm run admin -w server --"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
