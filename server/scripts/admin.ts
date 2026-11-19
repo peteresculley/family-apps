@@ -43,7 +43,8 @@ if (!cmd || values.help) {
 }
 
 const db = openDb();
-const fmt = (t: number | null) => (t ? new Date(t).toISOString().slice(0, 16).replace('T', ' ') : '-');
+// Local time (TZ env var; set in deploy/.env). 'sv-SE' formats as YYYY-MM-DD HH:MM.
+const fmt = (t: number | null) => (t ? new Date(t).toLocaleString('sv-SE').slice(0, 16) : '-');
 const shortId = (hash: string) => hash.slice(0, 8);
 const need = (name: string | undefined, what = 'user'): UserRow => {
   if (!name) die(`Missing <${what}>.\n\n${HELP}`);

@@ -30,7 +30,7 @@ Tests: `npm test`.
    ```bash
    git clone <this repo> messages && cd messages
    mkdir -p data && sudo chown 1000:1000 data       # the container runs as uid 1000
-   echo "DOMAIN=chat.example.com" > deploy/.env    # read by every docker compose command, incl. backup.sh
+   printf 'DOMAIN=chat.example.com\nTZ=Europe/Berlin\n' > deploy/.env   # read by every docker compose command; TZ is for admin output
    cd deploy && docker compose up -d --build
    ```
    Caddy gets an HTTPS certificate automatically. Ports 80 and 443 must be open.

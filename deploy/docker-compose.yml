@@ -1,8 +1,10 @@
-# On the VPS:  echo DOMAIN=chat.example.com > deploy/.env && cd deploy && docker compose up -d --build
+# On the VPS:  printf 'DOMAIN=chat.example.com\nTZ=Europe/Berlin\n' > deploy/.env && cd deploy && docker compose up -d --build
 services:
   app:
     build: ..
     restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
     volumes:
       - ../data:/data
     expose:
