@@ -354,3 +354,62 @@ describe('websocket', () => {
     stranger.ws.close();
   });
 });
+
+describe('unknown routes', () => {
+  const rows = () => db.prepare('SELECT method, path, count FROM unknown_routes ORDER BY path').all();
+
+  it('returns 404 and counts hits per day, method and path, without the query string', async () => {
+    for (const url of ['/key.json', '/key.json?x=1', '/.env'])
+      expect((await app.inject({ url, headers: { 'x-forwarded-for': '1.2.3.4' } })).statusCode).toBe(404);
+    await app.inject({ method: 'POST', url: '/.env' });
+    expect(rows()).toEqual([
+      { method: 'GET', path: '/.env', count: 1 },
+      { method: 'POST', path: '/.env', count: 1 },
+      { method: 'GET', path: '/key.json', count: 2 },
+    ]);
+    // Nothing about the caller is stored.
+    expect(db.prepare("SELECT name FROM pragma_table_info('unknown_routes')").all().map((c: any) => c.name)).toEqual([
+      'day',
+      'method',
+      'path',
+      'count',
+    ]);
+  });
+
+  it('does not count real routes', async () => {
+    await app.inject({ url: '/api/health' });
+    await app.inject({ url: '/api/conversations' }); // 401, but a known route
+    expect(rows()).toEqual([]);
+  });
+
+  it('caps distinct paths per day and folds the rest into (other)', async () => {
+    const { recordUnknownRoute } = await import('../src/unknownRoutes.js');
+    for (let i = 0; i < 1005; i++) recordUnknownRoute(db, 'GET', `/p${i}`);
+    recordUnknownRoute(db, 'GET', '/p0');
+    const n = db.prepare('SELECT COUNT(*) AS n FROM unknown_routes').get() as { n: number };
+    expect(n.n).toBe(1001);
+    expect(db.prepare("SELECT count FROM unknown_routes WHERE path = '(other)'").get()).toEqual({ count: 5 });
+    expect(db.prepare("SELECT count FROM unknown_routes WHERE path = '/p0'").get()).toEqual({ count: 2 });
+  });
+});
+
+describe('web app routes', () => {
+  it('serves index.html for client routes and 404s everything else', async () => {
+    const web = path.join(dir, 'web');
+    fs.mkdirSync(web);
+    fs.writeFileSync(path.join(web, 'index.html'), '<!doctype html><title>app</title>');
+    const config: Config = { port: 0, host: '127.0.0.1', dataDir: dir, webDist: web, cookieSecure: false, maxUploadBytes: 1024 };
+    const webApp = await buildApp(db, config, { logger: false });
+    try {
+      for (const url of ['/', '/c/12']) {
+        const res = await webApp.inject({ url });
+        expect(res.statusCode, url).toBe(200);
+        expect(res.body).toContain('<title>app</title>');
+      }
+      for (const url of ['/key.json', '/c/abc', '/c/12/x', '/assets/missing.js'])
+        expect((await webApp.inject({ url })).statusCode, url).toBe(404);
+    } finally {
+      await webApp.close();
+    }
+  });
+});

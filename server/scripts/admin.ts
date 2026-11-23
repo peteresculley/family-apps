@@ -15,6 +15,7 @@ import {
   setDisabled,
   type UserRow,
 } from '../src/store.js';
+import { listUnknownRoutes, UNKNOWN_ROUTE_RETENTION_DAYS } from '../src/unknownRoutes.js';
 import { db as openDb, die } from './_common.js';
 
 const HELP = `Usage: admin <command> [args]
@@ -29,12 +30,14 @@ const HELP = `Usage: admin <command> [args]
   session-revoke <user> <id>    Sign out one device (id from 'sessions'), or --all
   tokens <bot>                  List a bot's API tokens
   token-revoke <bot> <id>       Revoke one API token (id from 'tokens'), or --all
+  unknown-routes [--days N]     Daily request counts for paths the app doesn't serve (default 7 days;
+                                kept for ${UNKNOWN_ROUTE_RETENTION_DAYS})
 
 Accounts are created with user-add (people) and token-add (bots).`;
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { yes: { type: 'boolean' }, all: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+  options: { yes: { type: 'boolean' }, all: { type: 'boolean' }, days: { type: 'string' }, help: { type: 'boolean', short: 'h' } },
 });
 const [cmd, a1, a2] = positionals;
 if (!cmd || values.help) {
@@ -176,6 +179,12 @@ switch (cmd) {
   case 'token-revoke':
     revoke('api_tokens', need(a1, 'bot'), a2, 'token');
     break;
+  case 'unknown-routes': {
+    const days = Number(values.days ?? 7);
+    if (!Number.isInteger(days) || days < 1) die('--days must be a positive whole number.');
+    table(listUnknownRoutes(db, days));
+    break;
+  }
   default:
     die(`Unknown command: ${cmd}\n\n${HELP}`);
 }

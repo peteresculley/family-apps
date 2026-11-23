@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import Fastify from 'fastify';
+import Fastify, { LogController, type FastifyReply, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
@@ -13,11 +13,20 @@ import { Hub } from './hub.js';
 import { registerRoutes } from './routes.js';
 import { registerUploadRoutes } from './uploads.js';
 import { pruneExpiredSessions } from './store.js';
+import { pruneUnknownRoutes, recordUnknownRoute } from './unknownRoutes.js';
+
+// Requests that match no route are counted in unknown_routes instead of logged.
+class QuietNotFoundLogs extends LogController {
+  isLogDisabled(req: any) {
+    return req.is404 === true;
+  }
+}
 
 export async function buildApp(db: DB, config: Config, opts: { logger?: boolean } = {}) {
   const app = Fastify({
     logger: opts.logger ?? true,
     trustProxy: process.env.TRUST_PROXY === 'true',
+    logController: new QuietNotFoundLogs(),
   });
   const hub = new Hub();
 
@@ -28,8 +37,12 @@ export async function buildApp(db: DB, config: Config, opts: { logger?: boolean 
   await app.register(rateLimit, { global: false });
   await app.register(websocket, { options: { maxPayload: 64 * 1024 } });
 
-  pruneExpiredSessions(db);
-  const prune = setInterval(() => pruneExpiredSessions(db), 24 * 60 * 60 * 1000);
+  const pruneAll = () => {
+    pruneExpiredSessions(db);
+    pruneUnknownRoutes(db);
+  };
+  pruneAll();
+  const prune = setInterval(pruneAll, 24 * 60 * 60 * 1000);
   prune.unref();
   app.addHook('onClose', async () => clearInterval(prune));
 
@@ -59,7 +72,7 @@ export async function buildApp(db: DB, config: Config, opts: { logger?: boolean 
     socket.on('message', () => {}); // client -> server traffic is ignored; REST is used for sends
   });
 
-  // Serve the built PWA, with SPA fallback to index.html.
+  // Serve the built PWA. Client-side routes ('/' and /c/<id>) get index.html; anything else is a 404.
   if (config.webDist && fs.existsSync(path.join(config.webDist, 'index.html'))) {
     await app.register(fastifyStatic, {
       root: config.webDist,
@@ -70,14 +83,20 @@ export async function buildApp(db: DB, config: Config, opts: { logger?: boolean 
         else res.header('cache-control', 'no-cache');
       },
     });
-    app.setNotFoundHandler((req, reply) => {
-      if (req.method === 'GET' && !req.url.startsWith('/api/') && !req.url.startsWith('/ws'))
-        return reply.header('cache-control', 'no-cache').sendFile('index.html');
-      return reply.code(404).send({ error: 'Not found' });
-    });
+    app.get('/c/:id(^\\d+$)', (req, reply) => reply.header('cache-control', 'no-cache').sendFile('index.html'));
   } else {
     app.log.warn({ webDist: config.webDist }, 'web build not found; serving API only');
   }
+
+  function notFound(req: FastifyRequest, reply: FastifyReply) {
+    try {
+      recordUnknownRoute(db, req.method, req.url);
+    } catch (err) {
+      req.log.error({ err }, 'failed to record unknown route');
+    }
+    return reply.code(404).send({ error: 'Not found' });
+  }
+  app.setNotFoundHandler(notFound);
 
   app.addHook('onClose', async () => hub.closeAll());
   return app;

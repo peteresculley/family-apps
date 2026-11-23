@@ -70,6 +70,15 @@ const MIGRATIONS: string[] = [
   ALTER TABLE api_tokens ADD COLUMN last_used_at INTEGER;
   CREATE INDEX sessions_user ON sessions(user_id);
   `,
+  `
+  CREATE TABLE unknown_routes (
+    day TEXT NOT NULL,
+    method TEXT NOT NULL,
+    path TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY (day, method, path)
+  );
+  `,
 ];
 
 export function openDb(file: string): DB {
