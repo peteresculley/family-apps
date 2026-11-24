@@ -46,7 +46,7 @@ export function Today({ child }: { child: Child }) {
         <Stat label={`Naps (${today.naps})`} value={formatDuration(today.napMs)} />
         <Stat label="Total" value={formatDuration(today.nightMs + today.napMs)} />
       </section>
-      <p className="fineprint">Days run from 6 pm to 6 pm, so each day includes the night before it.</p>
+      <p className="fineprint">Days run from 7 pm to 7 pm, so each day includes the night before it.</p>
 
       <section className="log">
         <div className="log-head">

@@ -1,10 +1,10 @@
 import type { Sleep } from './api';
 
-// A "day" here runs from 18:00 the evening before to 18:00 on the day itself, so a night's
+// A "day" here runs from 19:00 the evening before to 19:00 on the day itself, so a night's
 // sleep is never cut in half at midnight: the row for Tuesday is Monday night plus Tuesday's naps.
-// A sleep that starts between 18:00 and 06:00 counts as night sleep; anything else is a nap.
+// A sleep that starts between 19:00 and 06:00 counts as night sleep; anything else is a nap.
 
-export const DAY_START_HOUR = 18;
+export const DAY_START_HOUR = 19;
 const NIGHT_END_HOUR = 6;
 const MIN = 60_000;
 
@@ -69,7 +69,7 @@ export function dayStats(sleeps: Sleep[], start: number, now = Date.now()): DayS
   const ended = nights.filter((b) => b.sleep.endAt !== null);
   const sum = (bs: Block[]) => bs.reduce((n, b) => n + (b.to - b.from), 0);
   return {
-    date: start + 18 * 60 * MIN,
+    date: start + (36 - DAY_START_HOUR) * 60 * MIN,
     start,
     end,
     complete: end <= now,
@@ -99,7 +99,7 @@ export interface Summary {
   napMs: number | null;
   naps: number | null;
   nightWakings: number | null;
-  /** Minutes after the window start (18:00); format with formatOffset. */
+  /** Minutes after the window start (DAY_START_HOUR); format with formatOffset. */
   bedtime: number | null;
   wakeUp: number | null;
 }
@@ -136,7 +136,7 @@ export function formatDuration(ms: number) {
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 }
 
-/** Minutes after 18:00 → a clock time. */
+/** Minutes after DAY_START_HOUR → a clock time. */
 export function formatOffset(minutes: number) {
   const d = new Date(2000, 0, 1, DAY_START_HOUR, 0, 0, 0);
   d.setMinutes(d.getMinutes() + Math.round(minutes));

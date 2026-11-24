@@ -40,7 +40,7 @@ export function Trends({ child }: { child: Child }) {
       </div>
 
       {sum.days === 0 ? (
-        <p className="muted">Not enough data yet. Averages appear once a full day (6 pm to 6 pm) has been logged.</p>
+        <p className="muted">Not enough data yet. Averages appear once a full day (7 pm to 7 pm) has been logged.</p>
       ) : (
         <>
           <p className="fineprint">Daily averages over {sum.days} complete day{sum.days === 1 ? '' : 's'}</p>
@@ -166,7 +166,7 @@ function Bars({ days, selected, onSelect }: { days: DayStats[]; selected: number
 }
 
 function Timeline({ days, selected, onSelect }: { days: DayStats[]; selected: number | null; onSelect: (s: number | null) => void }) {
-  const hours = [0, 6, 12, 18, 24]; // offsets from the 6 pm start
+  const hours = [0, 6, 12, 18, 24]; // offsets from the 7 pm start
   const span = 24 * H;
   return (
     <div className="timeline" onPointerLeave={() => onSelect(null)}>
