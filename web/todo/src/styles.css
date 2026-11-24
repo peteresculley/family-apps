@@ -1,0 +1,45 @@
+@import '../../shared/base.css';
+
+:root { --accent: #2563eb; --accent-text: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root { --accent: #60a5fa; --accent-text: #0b1b33; }
+}
+
+.main { background: var(--bg); }
+.hint { color: var(--muted); padding: 16px; margin: 0; font-size: 0.95rem; }
+
+/* ---------- lists ---------- */
+.lists { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; }
+.list-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 16px; text-align: left; border-bottom: 1px solid var(--border); }
+.list-row:hover, .list-row.active { background: var(--panel-2); }
+.section { padding: 14px 16px 4px; font-size: 0.78rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.list-title { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kind { flex: 0 0 auto; }
+.kind-label { display: block; font-size: 0.75rem; font-weight: 400; color: var(--muted); }
+.count {
+  background: var(--accent); color: var(--accent-text); border-radius: 999px;
+  min-width: 24px; height: 24px; padding: 0 7px; font-size: 0.8rem; font-weight: 700; display: grid; place-items: center;
+}
+.add-row { display: flex; gap: 8px; padding: 12px; }
+.add-row .text-input { flex: 1; }
+.new-list { border-top: 1px solid var(--border); padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+
+/* ---------- items ---------- */
+.items-scroll { flex: 1; overflow-y: auto; padding-bottom: max(16px, env(safe-area-inset-bottom)); width: 100%; max-width: 720px; margin: 0 auto; }
+.items { list-style: none; margin: 0; padding: 0 12px; }
+.item {
+  display: flex; align-items: center; gap: 12px; padding: 4px 4px 4px 12px; min-height: 52px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 6px;
+}
+.item input[type='checkbox'] { width: 22px; height: 22px; accent-color: var(--accent); flex-shrink: 0; }
+.item-text { flex: 1; text-align: left; padding: 10px 0; overflow-wrap: anywhere; }
+.item-edit { flex: 1; }
+.items.done .item-text { text-decoration: line-through; color: var(--muted); }
+.remove { font-size: 0.95rem; }
+.done-header { display: flex; justify-content: space-between; padding: 8px 12px 6px; }
+.dialog-form { display: flex; flex-direction: column; gap: 12px; }
+
+.toast {
+  position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 30;
+  background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 10px; max-width: calc(100% - 32px);
+}

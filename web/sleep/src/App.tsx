@@ -1,0 +1,105 @@
+import { useEffect, useState } from 'react';
+import { Menu } from '../../shared/Menu';
+import { navigate, usePath } from '../../shared/router';
+import { formatAge } from './analysis';
+import { ChildDialog } from './pages/ChildDialog';
+import { Today } from './pages/Today';
+import { Trends } from './pages/Trends';
+import { clearError, deleteChild, logout, selectChild, useStore } from './store';
+
+export function App() {
+  const phase = useStore((s) => s.phase);
+  const error = useStore((s) => s.error);
+  useEffect(() => {
+    if (!error) return;
+    const t = setTimeout(clearError, 4000);
+    return () => clearTimeout(t);
+  }, [error]);
+
+  if (phase === 'loading') return <div className="splash" />;
+  return (
+    <>
+      <Main />
+      {error && (
+        <div className="toast" onClick={clearError}>
+          {error}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Main() {
+  const children = useStore((s) => s.children);
+  const childId = useStore((s) => s.childId);
+  const connected = useStore((s) => s.connected);
+  const path = usePath();
+  const [dialog, setDialog] = useState<'add' | 'edit' | null>(null);
+  const child = children.find((c) => c.id === childId);
+
+  return (
+    <div className="app">
+      <header className="bar">
+        {children.length > 1 ? (
+          <select className="child-select" value={childId ?? ''} onChange={(e) => selectChild(Number(e.target.value))}>
+            {children.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <h1>{child?.name ?? 'Sleep'}</h1>
+        )}
+        {child?.birthDate && <span className="age">{formatAge(child.birthDate)}</span>}
+        <span className="spacer" />
+        {!connected && <span className="status">connecting…</span>}
+        <Menu
+          items={[
+            ...(child
+              ? [{ label: `Edit ${child.name}`, onClick: () => setDialog('edit') }]
+              : []),
+            { label: 'Add a child', onClick: () => setDialog('add') },
+            { label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() },
+          ]}
+        />
+      </header>
+      {child && (
+        <nav className="tabs">
+          <button className={path !== '/s/trends' ? 'active' : ''} onClick={() => navigate('/s/', true)}>
+            Today
+          </button>
+          <button className={path === '/s/trends' ? 'active' : ''} onClick={() => navigate('/s/trends', true)}>
+            Trends
+          </button>
+        </nav>
+      )}
+      <main className="content">
+        {!child ? (
+          <div className="welcome">
+            <p>Add a child to start tracking their sleep.</p>
+            <button className="primary" onClick={() => setDialog('add')}>
+              Add a child
+            </button>
+          </div>
+        ) : path === '/s/trends' ? (
+          <Trends key={child.id} child={child} />
+        ) : (
+          <Today key={child.id} child={child} />
+        )}
+      </main>
+      {dialog === 'add' && <ChildDialog onClose={() => setDialog(null)} />}
+      {dialog === 'edit' && child && (
+        <ChildDialog
+          child={child}
+          onClose={() => setDialog(null)}
+          onDelete={async () => {
+            if (!confirm(`Delete ${child.name} and their whole sleep log, for everyone? This cannot be undone.`)) return;
+            await deleteChild(child.id);
+            setDialog(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}

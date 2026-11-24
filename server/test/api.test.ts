@@ -15,6 +15,7 @@ import {
   createMessage,
   createUser,
   deleteUser,
+  deletionPlan,
   revokeCredentials,
   SESSION_IDLE_MS,
   setDisabled,
@@ -33,7 +34,7 @@ beforeEach(async () => {
     port: 0,
     host: '127.0.0.1',
     dataDir: dir,
-    webDist: null,
+    webRoot: null,
     cookieSecure: false,
     maxUploadBytes: 1024 * 1024,
   };
@@ -394,22 +395,222 @@ describe('unknown routes', () => {
 });
 
 describe('web app routes', () => {
-  it('serves index.html for client routes and 404s everything else', async () => {
+  it('serves each app under its own path, with index.html for client routes and 404 for the rest', async () => {
     const web = path.join(dir, 'web');
-    fs.mkdirSync(web);
-    fs.writeFileSync(path.join(web, 'index.html'), '<!doctype html><title>app</title>');
-    const config: Config = { port: 0, host: '127.0.0.1', dataDir: dir, webDist: web, cookieSecure: false, maxUploadBytes: 1024 };
+    for (const site of ['home', 'messages', 'todo', 'sleep']) {
+      fs.mkdirSync(path.join(web, site, 'dist', 'assets'), { recursive: true });
+      fs.writeFileSync(path.join(web, site, 'dist', 'index.html'), `<!doctype html><title>${site}</title>`);
+      fs.writeFileSync(path.join(web, site, 'dist', 'assets', 'app-123.js'), `// ${site}`);
+    }
+    const config: Config = { port: 0, host: '127.0.0.1', dataDir: dir, webRoot: web, cookieSecure: false, maxUploadBytes: 1024 };
     const webApp = await buildApp(db, config, { logger: false });
+    const get = (url: string) => webApp.inject({ url });
     try {
-      for (const url of ['/', '/c/12']) {
-        const res = await webApp.inject({ url });
+      const cases: [string, string][] = [
+        ['/', 'home'],
+        ['/?next=/s/', 'home'],
+        ['/c/', 'messages'],
+        ['/c/12', 'messages'],
+        ['/t/', 'todo'],
+        ['/t/3', 'todo'],
+        ['/s/', 'sleep'],
+        ['/s/trends', 'sleep'],
+      ];
+      for (const [url, site] of cases) {
+        const res = await get(url);
         expect(res.statusCode, url).toBe(200);
-        expect(res.body).toContain('<title>app</title>');
+        expect(res.body).toContain(`<title>${site}</title>`);
+        expect(res.headers['cache-control']).toBe('no-cache');
       }
-      for (const url of ['/key.json', '/c/abc', '/c/12/x', '/assets/missing.js'])
-        expect((await webApp.inject({ url })).statusCode, url).toBe(404);
+      for (const [url, site] of [
+        ['/assets/app-123.js', 'home'],
+        ['/s/assets/app-123.js', 'sleep'],
+        ['/c/assets/app-123.js', 'messages'],
+      ]) {
+        const asset = await get(url);
+        expect(asset.body, url).toBe(`// ${site}`);
+        expect(asset.headers['cache-control']).toContain('immutable');
+      }
+      for (const p of ['/c', '/t', '/s']) {
+        const r = await get(p);
+        expect(r.statusCode).toBe(302);
+        expect(r.headers.location).toBe(`${p}/`);
+      }
+      for (const url of ['/key.json', '/c/abc', '/c/12/x', '/t/x', '/s/foo', '/x/', '/c/assets/missing.js', '/c/../todo/dist/index.html'])
+        expect((await get(url)).statusCode, url).toBe(404);
     } finally {
       await webApp.close();
     }
+  });
+});
+
+describe('todo', () => {
+  const asPeter = () => login('peter', 'password-1');
+  const create = (headers: object, payload: object) => app.inject({ method: 'POST', url: '/api/todo/lists', headers, payload });
+
+  it('keeps personal lists private and shows shared lists to every person', async () => {
+    const p = await asPeter();
+    const w = await login('wife', 'password-2');
+    const mine = (await create(p, { title: 'Presents' })).json().list;
+    const ours = (await create(p, { title: 'Shopping', shared: true })).json().list;
+    expect(mine).toMatchObject({ title: 'Presents', shared: false, openCount: 0 });
+    expect(ours).toMatchObject({ title: 'Shopping', shared: true });
+
+    const titles = async (h: object) => (await app.inject({ url: '/api/todo/lists', headers: h })).json().lists.map((l: any) => l.title);
+    expect(await titles(p)).toEqual(['Presents', 'Shopping']);
+    expect(await titles(w)).toEqual(['Shopping']);
+    expect((await app.inject({ url: `/api/todo/lists/${mine.id}/items`, headers: w })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'POST', url: `/api/todo/lists/${mine.id}/items`, headers: w, payload: { text: 'x' } })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'DELETE', url: `/api/todo/lists/${mine.id}`, headers: w })).statusCode).toBe(404);
+
+    // Sharing a personal list, and taking a shared one back as yours.
+    await app.inject({ method: 'PATCH', url: `/api/todo/lists/${mine.id}`, headers: p, payload: { shared: true } });
+    expect(await titles(w)).toEqual(['Presents', 'Shopping']);
+    await app.inject({ method: 'PATCH', url: `/api/todo/lists/${ours.id}`, headers: w, payload: { shared: false } });
+    expect(await titles(p)).toEqual(['Presents']);
+    expect(await titles(w)).toEqual(['Presents', 'Shopping']);
+
+    // Bots can't use the todo API.
+    const token = createApiToken(db, ids.bot, null);
+    expect((await app.inject({ url: '/api/todo/lists', headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(403);
+  });
+
+  it('adds, checks off, edits, deletes and clears items', async () => {
+    const p = await asPeter();
+    const w = await login('wife', 'password-2');
+    const list = (await create(p, { title: 'Shopping' })).json().list;
+    const add = (text: string) => app.inject({ method: 'POST', url: `/api/todo/lists/${list.id}/items`, headers: p, payload: { text } });
+    const milk = (await add(' Milk ')).json().item;
+    const eggs = (await add('Eggs')).json().item;
+    const bread = (await add('Bread')).json().item;
+    expect(milk).toMatchObject({ text: 'Milk', done: false, createdBy: ids.peter });
+    expect((await add('   ')).statusCode).toBe(400);
+
+    const patch = (id: number, payload: object, headers = p) =>
+      app.inject({ method: 'PATCH', url: `/api/todo/items/${id}`, headers, payload });
+    expect((await patch(milk.id, { done: true })).json().item.done).toBe(true);
+    expect((await patch(milk.id, { done: true }, w)).statusCode).toBe(404); // personal list
+    await patch(eggs.id, { text: 'Free-range eggs' });
+    const items = (await app.inject({ url: `/api/todo/lists/${list.id}/items`, headers: p })).json().items;
+    expect(items.map((i: any) => i.text)).toEqual(['Free-range eggs', 'Bread', 'Milk']); // open first, then done
+    const lists = (await app.inject({ url: '/api/todo/lists', headers: p })).json().lists;
+    expect(lists[0]).toMatchObject({ openCount: 2, doneCount: 1 });
+
+    expect((await patch(milk.id, { done: false })).json().item.done).toBe(false);
+    await patch(bread.id, { done: true });
+    expect((await app.inject({ method: 'POST', url: `/api/todo/lists/${list.id}/clear-done`, headers: p })).json()).toEqual({ removed: 1 });
+    expect((await app.inject({ method: 'DELETE', url: `/api/todo/items/${eggs.id}`, headers: w })).statusCode).toBe(404);
+    await app.inject({ method: 'DELETE', url: `/api/todo/items/${eggs.id}`, headers: p });
+    const left = (await app.inject({ url: `/api/todo/lists/${list.id}/items`, headers: p })).json().items;
+    expect(left.map((i: any) => i.text)).toEqual(['Milk']);
+
+    await app.inject({ method: 'DELETE', url: `/api/todo/lists/${list.id}`, headers: p });
+    expect((await app.inject({ url: '/api/todo/lists', headers: p })).json().lists).toEqual([]);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM todo_items').get()).toEqual({ n: 0 });
+  });
+
+  it('sends live updates for shared lists to everyone and for personal lists to the owner only', async () => {
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const port = (app.server.address() as any).port;
+    const { cookie } = await login('wife', 'password-2');
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { cookie } });
+    const events: any[] = [];
+    ws.on('message', (d) => events.push(JSON.parse(String(d))));
+    await expect.poll(() => events.some((e) => e.type === 'hello')).toBe(true);
+    const p = await asPeter();
+    const mine = (await create(p, { title: 'Mine' })).json().list;
+    const ours = (await create(p, { title: 'Ours', shared: true })).json().list;
+    await expect.poll(() => events.filter((e) => e.type === 'todo.changed').map((e) => e.listId)).toEqual([ours.id]);
+    expect(mine.id).not.toBe(ours.id);
+    ws.close();
+  });
+
+  it('deleting a user removes their personal lists and keeps shared ones', async () => {
+    const p = await asPeter();
+    await create(p, { title: 'Mine' });
+    await create(p, { title: 'Ours', shared: true });
+    expect(deletionPlan(db, ids.peter).removedLists.map((l) => l.name)).toEqual(['Mine']);
+    deleteUser(db, ids.peter);
+    expect(db.prepare('SELECT title FROM todo_lists').all()).toEqual([{ title: 'Ours' }]);
+  });
+});
+
+describe('sleep', () => {
+  const H = 3_600_000;
+
+  async function setup() {
+    const p = await login('peter', 'password-1');
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/sleep/children',
+      headers: p,
+      payload: { name: 'Ada', birthDate: '2025-03-01' },
+    });
+    expect(res.statusCode).toBe(201);
+    return { p, child: res.json().child };
+  }
+
+  it('shows every child to every person, but not to bots', async () => {
+    const { child } = await setup();
+    expect(child).toMatchObject({ name: 'Ada', birthDate: '2025-03-01' });
+    const w = await login('wife', 'password-2');
+    expect((await app.inject({ url: '/api/sleep/children', headers: w })).json().children).toHaveLength(1);
+    const token = createApiToken(db, ids.bot, null);
+    expect((await app.inject({ url: '/api/sleep/children', headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(403);
+    const bad = await app.inject({ method: 'POST', url: '/api/sleep/children', headers: w, payload: { name: 'X', birthDate: '1st May' } });
+    expect(bad.statusCode).toBe(400);
+    expect((await app.inject({ url: '/api/sleep/children/999/sleeps', headers: w })).statusCode).toBe(404);
+  });
+
+  it('logs falling asleep and waking up, and rejects overlaps and impossible times', async () => {
+    const { p, child } = await setup();
+    const url = `/api/sleep/children/${child.id}/sleeps`;
+    const t = Date.now();
+    const post = (payload: object) => app.inject({ method: 'POST', url, headers: p, payload });
+
+    // A finished nap, entered afterwards.
+    const nap = await post({ startAt: t - 5 * H, endAt: t - 4 * H, note: 'pram' });
+    expect(nap.statusCode).toBe(201);
+    expect((await post({ startAt: t - 4.5 * H, endAt: t - 3.5 * H })).statusCode).toBe(409);
+    expect((await post({ startAt: t - 3 * H, endAt: t - 3.5 * H })).statusCode).toBe(400);
+    expect((await post({ startAt: t + H })).statusCode).toBe(400);
+    expect((await post({ startAt: t - 30 * H, endAt: t - 5.5 * H })).statusCode).toBe(400); // > 24h
+
+    // Fell asleep now; can't fall asleep again until woken.
+    const night = (await post({ startAt: t - 60_000 })).json().sleep;
+    expect(night.endAt).toBeNull();
+    const again = await post({ startAt: t });
+    expect(again.statusCode).toBe(409);
+    expect(again.json().error).toMatch(/Already asleep/);
+
+    // The other parent logs the wake-up.
+    const w = await login('wife', 'password-2');
+    const woke = await app.inject({ method: 'PATCH', url: `/api/sleep/sleeps/${night.id}`, headers: w, payload: { endAt: t } });
+    expect(woke.json().sleep).toMatchObject({ startAt: t - 60_000, endAt: t });
+
+    const list = (await app.inject({ url: `${url}?from=${t - 6 * H}&to=${t + H}`, headers: p })).json().sleeps;
+    expect(list.map((x: any) => x.note)).toEqual(['pram', '']);
+    // Ranges include sleeps that only partly overlap them.
+    expect((await app.inject({ url: `${url}?from=${t - 4.5 * H}&to=${t - 4.2 * H}`, headers: p })).json().sleeps).toHaveLength(1);
+
+    await app.inject({ method: 'DELETE', url: `/api/sleep/sleeps/${night.id}`, headers: p });
+    expect((await app.inject({ url, headers: p })).json().sleeps).toHaveLength(1);
+
+    await app.inject({ method: 'DELETE', url: `/api/sleep/children/${child.id}`, headers: p });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM sleeps').get()).toEqual({ n: 0 });
+  });
+
+  it('tells the other parent live when something changes', async () => {
+    const { p, child } = await setup();
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const port = (app.server.address() as any).port;
+    const { cookie } = await login('wife', 'password-2');
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { cookie } });
+    const events: any[] = [];
+    ws.on('message', (d) => events.push(JSON.parse(String(d))));
+    await expect.poll(() => events.some((e) => e.type === 'hello')).toBe(true);
+    await app.inject({ method: 'POST', url: `/api/sleep/children/${child.id}/sleeps`, headers: p, payload: { startAt: Date.now() } });
+    await expect.poll(() => events.find((e) => e.type === 'sleep.changed')).toEqual({ type: 'sleep.changed', childId: child.id });
+    ws.close();
   });
 });

@@ -63,3 +63,13 @@ export function requireAuth(db: DB) {
     req.authMethod = r.method;
   };
 }
+
+/** Like requireAuth, but for people only: bots can use the messages API, not the todo or sleep apps. */
+export function requirePerson(db: DB) {
+  const auth = requireAuth(db);
+  return async (req: FastifyRequest, reply: FastifyReply) => {
+    await auth(req, reply);
+    if (reply.sent) return;
+    if (req.user!.is_bot) return reply.code(403).send({ error: 'Not available to bots' });
+  };
+}

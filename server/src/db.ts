@@ -79,6 +79,43 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (day, method, path)
   );
   `,
+  `
+  -- owner_id NULL: shared with everyone; else a personal list only its owner sees.
+  CREATE TABLE todo_lists (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX todo_lists_owner ON todo_lists(owner_id);
+  CREATE TABLE todo_items (
+    id INTEGER PRIMARY KEY,
+    list_id INTEGER NOT NULL REFERENCES todo_lists(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    done_at INTEGER,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX todo_items_list ON todo_items(list_id);
+
+  -- Children and their sleep log are visible to every person (not bots).
+  CREATE TABLE children (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    birth_date TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE sleeps (
+    id INTEGER PRIMARY KEY,
+    child_id INTEGER NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+    start_at INTEGER NOT NULL,
+    end_at INTEGER,
+    note TEXT NOT NULL DEFAULT '',
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX sleeps_child ON sleeps(child_id, start_at);
+  `,
 ];
 
 export function openDb(file: string): DB {

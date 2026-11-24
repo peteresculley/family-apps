@@ -1,16 +1,17 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import Fastify, { LogController, type FastifyReply, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
-import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
 import { credentialValid, originAllowed, resolveUser } from './auth.js';
 import type { Config } from './config.js';
 import type { DB } from './db.js';
 import { Hub } from './hub.js';
 import { registerRoutes } from './routes.js';
+import { registerSleepRoutes } from './sleep.js';
+import { registerSites } from './sites.js';
+import { registerTodoRoutes } from './todo.js';
 import { registerUploadRoutes } from './uploads.js';
 import { pruneExpiredSessions } from './store.js';
 import { pruneUnknownRoutes, recordUnknownRoute } from './unknownRoutes.js';
@@ -48,6 +49,8 @@ export async function buildApp(db: DB, config: Config, opts: { logger?: boolean 
 
   app.get('/api/health', async () => ({ ok: true }));
   registerRoutes(app, db, hub, config);
+  registerTodoRoutes(app, db, hub);
+  registerSleepRoutes(app, db, hub);
   registerUploadRoutes(app, db, path.join(config.dataDir, 'uploads'), config.maxUploadBytes);
 
   // Live events. Browsers authenticate with the session cookie; bots with Authorization: Bearer.
@@ -72,21 +75,7 @@ export async function buildApp(db: DB, config: Config, opts: { logger?: boolean 
     socket.on('message', () => {}); // client -> server traffic is ignored; REST is used for sends
   });
 
-  // Serve the built PWA. Client-side routes ('/' and /c/<id>) get index.html; anything else is a 404.
-  if (config.webDist && fs.existsSync(path.join(config.webDist, 'index.html'))) {
-    await app.register(fastifyStatic, {
-      root: config.webDist,
-      wildcard: false,
-      setHeaders(res, filePath) {
-        if (filePath.includes(`${path.sep}assets${path.sep}`))
-          res.header('cache-control', 'public, max-age=31536000, immutable');
-        else res.header('cache-control', 'no-cache');
-      },
-    });
-    app.get('/c/:id(^\\d+$)', (req, reply) => reply.header('cache-control', 'no-cache').sendFile('index.html'));
-  } else {
-    app.log.warn({ webDist: config.webDist }, 'web build not found; serving API only');
-  }
+  await registerSites(app, config);
 
   function notFound(req: FastifyRequest, reply: FastifyReply) {
     try {

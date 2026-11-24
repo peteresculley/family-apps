@@ -24,8 +24,9 @@ const HELP = `Usage: admin <command> [args]
   convos                        List all conversations and their members
   disable <user>                Block sign-in and sign out every device (bots: block their tokens)
   enable <user>                 Undo disable
-  delete <user> [--yes]         Permanently delete the account, its 1:1 chats and notes, and its
-                                messages in groups. Asks for confirmation unless --yes.
+  delete <user> [--yes]         Permanently delete the account, its 1:1 chats and notes, its
+                                messages in groups, and its personal to-do lists.
+                                Asks for confirmation unless --yes.
   sessions <user>               List signed-in devices
   session-revoke <user> <id>    Sign out one device (id from 'sessions'), or --all
   tokens <bot>                  List a bot's API tokens
@@ -141,6 +142,7 @@ switch (cmd) {
       );
     for (const c of plan.leftGroups) console.log(`  - their messages in group ${c.id}${c.title ? ` "${c.title}"` : ''}`);
     console.log(`  - ${plan.messages} message(s) in total, with their attachments`);
+    for (const l of plan.removedLists) console.log(`  - their personal to-do list "${l.name}"`);
     if (!values.yes && !(await confirm(`Type "yes" to delete ${u.username}: `))) die('Cancelled.');
     const files = deleteUser(db, u.id);
     const uploads = path.join(loadConfig().dataDir, 'uploads');

@@ -107,6 +107,11 @@ export function getUserByName(db: DB, username: string): UserRow | undefined {
   return db.prepare('SELECT * FROM users WHERE username = ?').get(username) as UserRow | undefined;
 }
 
+/** Every person (not bot); the audience for shared to-do lists and the sleep log. */
+export function personIds(db: DB): number[] {
+  return (db.prepare('SELECT id FROM users WHERE is_bot = 0').all() as { id: number }[]).map((r) => r.id);
+}
+
 export function listUsers(db: DB): UserRow[] {
   return db.prepare('SELECT * FROM users ORDER BY id').all() as UserRow[];
 }
@@ -268,17 +273,22 @@ export function deletionPlan(db: DB, userId: number) {
       )
       .get(userId, ...removed.map((c) => c.id)) as { n: number }
   ).n;
-  return { removedConversations: removed, leftGroups: left, messages };
+  const removedLists = db.prepare('SELECT id, title AS name FROM todo_lists WHERE owner_id = ? ORDER BY id').all(userId) as {
+    id: number;
+    name: string;
+  }[];
+  return { removedConversations: removed, leftGroups: left, messages, removedLists };
 }
 
 /**
  * Permanently removes a user: their notes-to-self and 1:1 chats (both sides), their messages in
- * groups, their sessions/tokens, and attachments in any of that. Returns attachment file paths
+ * groups, their sessions/tokens, and attachments in any of that. Their personal to-do lists go too;
+ * shared lists and the sleep log stay. Returns attachment file paths
  * (relative to the uploads dir) for the caller to unlink.
  */
 export function deleteUser(db: DB, userId: number): string[] {
   return db.transaction(() => {
-    const { removedConversations } = deletionPlan(db, userId);
+    const { removedConversations } = deletionPlan(db, userId); // personal to-do lists go by ON DELETE CASCADE
     const convIds = removedConversations.map((c) => c.id);
     const inConvs = convIds.length ? `OR conversation_id IN (${convIds.map(() => '?').join(',')})` : '';
     const doomed = `SELECT id FROM messages WHERE sender_id = ? ${inConvs}`;

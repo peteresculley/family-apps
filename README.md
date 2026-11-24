@@ -1,6 +1,19 @@
-# Messages
+# Family apps
 
-A private WhatsApp-style chat for a few people (and bots). It's a single web app that installs on Android as a PWA and works in any laptop browser. One small Node server, one SQLite file.
+Three small private apps for a few people, sharing one Node server, one SQLite file, one hostname and one set of accounts.
+Each installs on Android as its own PWA and works in any laptop browser.
+
+| Path | |
+|---|---|
+| `/` | Sign-in page; once signed in, it links to the three apps |
+| `/c/` | **Messages**: WhatsApp-style chat (below). Chats at `/c/<id>` |
+| `/t/` | **To-do**: shopping lists and small tasks. Each list is *personal* (only you) or *shared* (everyone); changes show up live. Lists at `/t/<id>` |
+| `/s/` | **Sleep**: log when each child falls asleep and wakes up, with daily totals, night vs naps, average bedtime / wake-up, night wakings and charts over 7, 14 or 30 days (`/s/trends`). Every person sees every child |
+
+Signing in once at `/` signs you in to all three. An app opened while signed out sends you to `/` and comes back
+afterwards. The apps don't link to each other or to `/`. Bots can only use the messages API.
+
+## Messages
 
 - Notes to self, 1:1 chats, group chats
 - Live updates over WebSocket, with catch-up after reconnects
@@ -17,10 +30,14 @@ npm install
 npm run user:add -- peter "Peter"          # prompts for a password; also creates "Notes to self"
 npm run user:add -- wife "Wife"
 npm run convo:add -- peter wife            # a 1:1 chat
-npm run build && npm start                 # http://localhost:3000
+npm run build && npm start
 ```
 
-For development, run `npm run dev:server` and `npm run dev:web` (Vite on :5173, which proxies the API).
+Then open http://localhost:3000.
+
+For development, run `npm run dev:server` plus one or more of `npm run dev:messages` (http://localhost:5173/c/),
+`dev:todo` (:5174/t/) and `dev:sleep` (:5175/s/). Vite proxies the API, and the sign-in page at `/`, to the server,
+so build the sign-in page once first: `npm run build -w web/home`.
 Tests: `npm test`.
 
 ## Deploy to a VPS
@@ -48,14 +65,16 @@ Tests: `npm test`.
    ```
    users | convos                     list accounts / conversations
    disable <user> | enable <user>     block sign-in and sign out everywhere (reversible)
-   delete <user>                      permanent; removes their 1:1 chats and their group messages
+   delete <user>                      permanent; removes their 1:1 chats, their group messages
+                                      and their personal to-do lists
    sessions <user>                    signed-in devices, with ids
    session-revoke <user> <id>|--all   sign out a device
    tokens <bot> | token-revoke <bot> <id>|--all
    ```
    A device stays signed in until it goes unused for a whole year; every launch resets that clock.
    Revoked or disabled devices are cut off within a minute, including open connections.
-4. On each phone, open `https://chat.example.com` in Chrome, sign in, then choose ⋮ → **Install app** (or "Add to Home screen").
+4. On each phone, open `https://chat.example.com` in Chrome and sign in. Then open each app you want from the list
+   and choose ⋮ → **Install app** (or "Add to Home screen"). Each one installs separately.
 5. Backups: put `deploy/backup.sh` in cron (see the comments in the file) and copy the archives off the server.
 
 ## Bots / OpenClaw
@@ -81,8 +100,12 @@ This prints an **API token** and a **webhook secret**.
 ## Layout
 
 ```
-server/   Fastify API, WebSocket hub, uploads, SQLite (src/), admin CLI (scripts/), tests (test/)
-web/      React + Vite PWA
+server/        Fastify API for all three apps, WebSocket hub, uploads, SQLite (src/), admin CLI (scripts/), tests (test/)
+web/home/      sign-in page and app list at /
+web/messages/  React + Vite PWA: chat
+web/todo/      React + Vite PWA: to-do lists
+web/sleep/     React + Vite PWA: sleep tracking
+web/shared/    API client, live updates, dialogs, base styles and Vite config used by the apps
 deploy/   docker-compose + Caddy (HTTPS) + backup script
 examples/ echo bot
 ```

@@ -1,0 +1,125 @@
+import { ApiError, goToLogin, signOut, type User } from '../../shared/api';
+import { startLive } from '../../shared/live';
+import { createStore } from '../../shared/store';
+import { api, type Child, type Sleep, type SleepInput } from './api';
+
+/** How much history is loaded: enough for the longest trends range. */
+export const HISTORY_DAYS = 31;
+const DAY = 86_400_000;
+
+interface State {
+  phase: 'loading' | 'ready';
+  me: User | null;
+  children: Child[];
+  childId: number | null;
+  sleeps: Record<number, Sleep[]>;
+  connected: boolean;
+  error: string | null;
+}
+
+export const store = createStore<State>({
+  phase: 'loading',
+  me: null,
+  children: [],
+  childId: null,
+  sleeps: {},
+  connected: false,
+  error: null,
+});
+export const useStore = store.use;
+const set = store.set;
+
+let stopLive: (() => void) | null = null;
+
+export async function boot() {
+  try {
+    const { user } = await api.me();
+    await enter(user);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) goToLogin();
+    else setTimeout(boot, 3000); // offline or server down: keep trying
+  }
+}
+
+export function logout() {
+  stopLive?.();
+  stopLive = null;
+  void signOut();
+}
+
+async function enter(me: User) {
+  const { children } = await api.children();
+  set({ me, children });
+  selectChild(pickChild(children, Number(localStorage.getItem('childId'))));
+  set({ phase: 'ready' });
+  stopLive?.();
+  stopLive = startLive({
+    onEvent: (evt) => evt.type === 'sleep.changed' && void refresh(evt.childId),
+    onReconnect: () => void refresh(),
+    onStatus: (connected) => set({ connected }),
+    onUnauthorized: () => void boot(),
+  });
+}
+
+const pickChild = (children: Child[], preferred: number | null) =>
+  children.find((c) => c.id === preferred)?.id ?? children[0]?.id ?? null;
+
+export function selectChild(id: number | null) {
+  set({ childId: id });
+  if (id === null) return localStorage.removeItem('childId');
+  localStorage.setItem('childId', String(id));
+  void loadSleeps(id);
+}
+
+async function loadSleeps(childId: number) {
+  const to = Date.now() + DAY;
+  try {
+    const { sleeps } = await api.sleeps(childId, to - (HISTORY_DAYS + 1) * DAY, to);
+    set((s) => ({ sleeps: { ...s.sleeps, [childId]: sleeps } }));
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 404)) throw e;
+  }
+}
+
+/** Refetch children, and the sleeps of one child (or of the selected one). */
+export async function refresh(childId?: number) {
+  const { children } = await api.children();
+  const cur = store.get().childId;
+  set({ children });
+  const next = pickChild(children, cur);
+  if (next !== cur) selectChild(next);
+  else if (next !== null && (childId === undefined || childId === next)) await loadSleeps(next);
+}
+
+async function attempt<T>(f: () => Promise<T>): Promise<T> {
+  try {
+    return await f();
+  } catch (e) {
+    set({ error: e instanceof Error ? e.message : 'Something went wrong' });
+    throw e;
+  } finally {
+    void refresh().catch(() => {});
+  }
+}
+
+export const addSleep = (childId: number, body: SleepInput) => attempt(() => api.addSleep(childId, body));
+export const updateSleep = (id: number, patch: Partial<SleepInput>) => attempt(() => api.updateSleep(id, patch));
+export const deleteSleep = (id: number) => attempt(() => api.deleteSleep(id));
+
+export async function createChild(name: string, birthDate: string | null) {
+  const { child } = await api.createChild({ name, birthDate });
+  set((s) => ({ children: [...s.children.filter((c) => c.id !== child.id), child] }));
+  selectChild(child.id);
+}
+
+export async function updateChild(id: number, patch: { name?: string; birthDate?: string | null }) {
+  const { child } = await api.updateChild(id, patch);
+  set((s) => ({ children: s.children.map((c) => (c.id === id ? child : c)) }));
+}
+
+export async function deleteChild(id: number) {
+  await api.deleteChild(id);
+  await refresh();
+}
+
+export const clearError = () => set({ error: null });
