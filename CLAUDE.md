@@ -39,6 +39,9 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   The server only stores epoch-ms start/end times.
 
 ## Commands
+- **Node 22 is required** (`.nvmrc`). The shell's nvm default may be Node 20, so run
+  `source ~/.nvm/nvm.sh && nvm use` in the same command as `npm test` or a build (not piped, or it
+  runs in a subshell). On Node 20 the tests fail with "require() of ES Module … content-disposition".
 - `npm run build` builds all frontends, then the server. `npm start` runs it at http://localhost:3000.
 - Dev: `npm run dev:server` plus `dev:messages` / `dev:todo` / `dev:sleep`. Build `web/home` once first
   (`npm run build -w web/home`) since the dev servers proxy `/` to the server.
