@@ -77,6 +77,31 @@ Tests: `npm test`.
    and choose ⋮ → **Install app** (or "Add to Home screen"). Each one installs separately.
 5. Backups: put `deploy/backup.sh` in cron (see the comments in the file) and copy the archives off the server.
 
+## Use from Claude or ChatGPT
+
+The server is a remote MCP server at `https://<your domain>/mcp`. An AI assistant connected to it can use
+To-do, Sleep and Messages as the person who connected it: add items, check things off, log sleeps, read chats and
+send messages. Each person connects their own account once.
+
+**Claude** (any plan; Free allows one custom connector):
+1. On claude.ai go to **Customize → Connectors → + Add → Add custom connector**. Give it a name (e.g. "Family") and
+   the URL `https://<your domain>/mcp`.
+2. Click **Connect**. Your own sign-in page opens. Sign in, then tap **Allow**.
+3. It's then available in the Claude phone app on the same account. Turn it on per chat under **+ → Connectors**.
+   Try "add milk to the shopping list" or "she fell asleep 10 minutes ago".
+
+**ChatGPT:** on chatgpt.com, add a custom MCP server/connector with the same URL and OAuth (OpenAI's docs:
+**Plugins → + → Add custom MCP server**; availability depends on the plan). Sign in and Allow the same way.
+
+Connected assistants are listed on the home page, each with a **Disconnect** button. The admin CLI can do the same
+(`admin assistants <user>`, `admin assistant-revoke <user> <id>|--all`). Disabling a user disconnects them too.
+
+Under the hood: OAuth 2.1 with PKCE and dynamic client registration (`server/src/oauth.ts`). Only redirect URIs on
+claude.ai, claude.com, chatgpt.com or this computer (`localhost`) can register. Access tokens last an hour and
+refresh tokens rotate; a connection unused for 90 days expires. The tools (`server/src/mcp.ts`) call the normal
+REST API as that person, so permissions and live updates work as in the apps. To try it locally, point
+`npx @modelcontextprotocol/inspector` at `http://localhost:3000/mcp`.
+
 ## Bots / OpenClaw
 
 ```bash

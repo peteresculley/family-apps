@@ -8,6 +8,8 @@ import { credentialValid, originAllowed, resolveUser } from './auth.js';
 import type { Config } from './config.js';
 import type { DB } from './db.js';
 import { Hub } from './hub.js';
+import { registerMcp } from './mcp.js';
+import { registerOAuthRoutes } from './oauth.js';
 import { registerRoutes } from './routes.js';
 import { registerSleepRoutes } from './sleep.js';
 import { registerSites } from './sites.js';
@@ -52,6 +54,9 @@ export async function buildApp(db: DB, config: Config, opts: { logger?: boolean 
   registerTodoRoutes(app, db, hub);
   registerSleepRoutes(app, db, hub);
   registerUploadRoutes(app, db, path.join(config.dataDir, 'uploads'), config.maxUploadBytes);
+  // AI assistants (Claude, ChatGPT): OAuth sign-in, then tools at /mcp.
+  registerOAuthRoutes(app, db);
+  registerMcp(app, db);
 
   // Live events. Browsers authenticate with the session cookie; bots with Authorization: Bearer.
   app.get('/ws', { websocket: true }, (socket, req) => {

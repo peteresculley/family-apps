@@ -10,6 +10,7 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 | App | URL prefix | Frontend | Server routes | DB tables |
 |---|---|---|---|---|
 | Sign-in + app list | `/` | `web/home/` | `auth.ts`, login routes in `routes.ts` | `users`, `sessions` |
+| AI assistants (MCP) | `/mcp`, `/oauth/*`, `/.well-known/*` | consent page in `oauth.ts`; list on `web/home/` | `oauth.ts`, `mcp.ts` | `oauth_clients`, `oauth_codes`, `oauth_grants`, `oauth_tokens` |
 | Messages | `/c/` (chats `/c/<id>`) | `web/messages/` | `routes.ts`, `uploads.ts`, `webhook.ts` | `conversations`, `members`, `messages`, `attachments`, `api_tokens` |
 | To-do | `/t/` (lists `/t/<id>`) | `web/todo/` | `todo.ts` | `todo_lists`, `todo_items` |
 | Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts` | `children`, `sleeps` |
@@ -20,9 +21,14 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   app's prefix and its client-side route regex; **a new client route must be added there** or it 404s.
 - `db.ts`: schema as an ordered `MIGRATIONS` array tracked by `PRAGMA user_version`. Add schema changes as a new
   entry at the end; don't edit entries that have shipped.
-- `auth.ts`: session cookie (browsers) or bearer token (bots). `requireAuth` allows both; `requirePerson`
-  excludes bots. Bots may only use the messages API; to-do and sleep use `requirePerson`.
+- `auth.ts`: session cookie (browsers), bearer token (bots), or OAuth bearer token (a person's AI assistant).
+  `requireAuth` allows all; `requirePerson` excludes bots. Bots may only use the messages API; to-do and sleep use `requirePerson`.
 - `hub.ts`: WebSocket fan-out for live updates in all three apps.
+- `oauth.ts` + `mcp.ts`: AI assistants (Claude, ChatGPT) connect at `/mcp` (remote MCP, Streamable HTTP, stateless)
+  after an OAuth sign-in + consent page. Tokens (`pmo_…`, auth method `'oauth'`) act as that person. Each tool calls
+  the REST API through `app.inject` with the caller's token, so new REST rules apply to the tools automatically.
+  When adding app features, consider adding a matching tool in `mcp.ts`.
+- `sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
 - `store.ts`: shared helpers (`HttpError`, `now`, `personIds`, session pruning).
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.
 - Admin CLI in `server/scripts/` (`admin.ts`, `user-add.ts`, `convo-add.ts`, `token-add.ts`).
@@ -34,9 +40,9 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 - `web/shared/`: API client + login redirect (`api.ts`), WebSocket live updates (`live.ts`), tiny router and
   store, `Dialog`/`Menu` components, `base.css`.
 - Each app has `src/api.ts`, `src/store.ts`, `src/App.tsx` and `src/pages/`.
-- Sleep app: all day-based analysis happens in the browser in local time (`web/sleep/src/analysis.ts`). A "day"
-  runs from `DAY_START_HOUR` (19:00, 7 pm) to 19:00 the next day; sleeps starting 19:00–06:00 count as night.
-  The server only stores epoch-ms start/end times.
+- Sleep app: day-based analysis happens in local time (`web/sleep/src/analysis.ts`, rules in
+  `server/src/sleepDays.ts`). A "day" runs from `DAY_START_HOUR` (19:00, 7 pm) to 19:00 the next day; sleeps
+  starting 19:00–06:00 count as night. The server stores epoch-ms start/end times; the MCP tools use its `TZ`.
 
 ## Commands
 - **Node 22 is required** (`.nvmrc`). A SessionStart hook (`.claude/hooks/use-nvmrc-node.sh`) puts it on

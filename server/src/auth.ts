@@ -1,6 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { DB } from './db.js';
-import { sha256, userForApiTokenHash, userForSessionHash, type UserRow } from './store.js';
+import { OAUTH_TOKEN_PREFIX, sha256, userForApiTokenHash, userForOAuthTokenHash, userForSessionHash, type UserRow } from './store.js';
 
 export const SESSION_COOKIE = 'sid';
 export const SESSION_MAX_AGE_S = 60 * 60 * 24 * 365;
@@ -8,13 +8,16 @@ export const SESSION_MAX_AGE_S = 60 * 60 * 24 * 365;
 declare module 'fastify' {
   interface FastifyRequest {
     user: UserRow | null;
-    authMethod: 'cookie' | 'token' | null;
+    /** token: a bot's API token. oauth: a person's AI assistant connected through /mcp. */
+    authMethod: AuthMethod | null;
   }
 }
 
+export type AuthMethod = 'cookie' | 'token' | 'oauth';
+
 export interface Resolved {
   user: UserRow;
-  method: 'cookie' | 'token';
+  method: AuthMethod;
   /** sha256 of the session/API token, so long-lived connections can re-check it. */
   credentialHash: string;
 }
@@ -22,7 +25,12 @@ export interface Resolved {
 export function resolveUser(db: DB, req: FastifyRequest): Resolved | null {
   const header = req.headers.authorization;
   if (header?.startsWith('Bearer ')) {
-    const h = sha256(header.slice(7).trim());
+    const token = header.slice(7).trim();
+    const h = sha256(token);
+    if (token.startsWith(OAUTH_TOKEN_PREFIX)) {
+      const user = userForOAuthTokenHash(db, h);
+      return user ? { user, method: 'oauth', credentialHash: h } : null;
+    }
     const user = userForApiTokenHash(db, h);
     return user ? { user, method: 'token', credentialHash: h } : null;
   }
@@ -37,7 +45,8 @@ export function resolveUser(db: DB, req: FastifyRequest): Resolved | null {
 
 /** Still valid? (Not revoked, expired, or the user disabled/deleted.) */
 export function credentialValid(db: DB, r: Resolved): boolean {
-  const user = r.method === 'token' ? userForApiTokenHash(db, r.credentialHash) : userForSessionHash(db, r.credentialHash);
+  const lookup = { cookie: userForSessionHash, token: userForApiTokenHash, oauth: userForOAuthTokenHash }[r.method];
+  const user = lookup(db, r.credentialHash);
   return !!user;
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ApiError, authApi, signOut, type User } from '../../shared/api';
+import { ApiError, authApi, request, signOut, type User } from '../../shared/api';
 import { Login } from './Login';
 
 const APPS = [
@@ -8,10 +8,16 @@ const APPS = [
   { href: '/s/', name: 'Sleep', blurb: "The children's sleep", icon: '/s/favicon.svg' },
 ];
 
-/** Where to go after signing in: ?next=, if it's one of the apps (never another site). */
+/**
+ * Where to go after signing in: ?next=, if it's one of the apps or the page where an AI assistant asks to
+ * connect (never another site).
+ */
 function nextPath(): string | null {
   const next = new URLSearchParams(location.search).get('next');
-  return next && /^\/[cts]\/[\w/-]*$/.test(next) ? next : null;
+  if (!next) return null;
+  if (/^\/[cts]\/[\w/-]*$/.test(next)) return next;
+  if (/^\/oauth\/authorize\?[^#\\]*$/.test(next)) return next;
+  return null;
 }
 
 export function Home() {
@@ -60,9 +66,57 @@ export function Home() {
         ))}
       </ul>
       <p className="tip">Open an app, then use your browser's “Install app” or “Add to Home screen” to put it on your phone.</p>
+      <Connections />
       <button className="ghost" onClick={() => confirm('Sign out on this device?') && signOut()}>
         Sign out
       </button>
     </main>
+  );
+}
+
+interface Connection {
+  id: number;
+  name: string;
+  connectedAt: number;
+  lastUsedAt: number;
+}
+
+/** AI assistants (Claude, ChatGPT) this person connected; hidden when there are none. */
+function Connections() {
+  const [list, setList] = useState<Connection[]>([]);
+  const load = () =>
+    request<{ connections: Connection[] }>('GET', '/api/oauth/connections')
+      .then((r) => setList(r.connections))
+      .catch(() => {});
+  useEffect(() => void load(), []);
+  if (!list.length) return null;
+
+  const date = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  return (
+    <section className="connections">
+      <h2>Connected assistants</h2>
+      <ul>
+        {list.map((c) => (
+          <li key={c.id}>
+            <span>
+              <strong>{c.name}</strong>
+              <small>
+                Connected {date(c.connectedAt)} · last used {date(c.lastUsedAt)}
+              </small>
+            </span>
+            <button
+              className="ghost"
+              onClick={async () => {
+                if (!confirm(`Disconnect ${c.name}? It will no longer be able to use your apps.`)) return;
+                await request('DELETE', `/api/oauth/connections/${c.id}`).catch(() => {});
+                void load();
+              }}
+            >
+              Disconnect
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

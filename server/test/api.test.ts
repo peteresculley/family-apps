@@ -645,3 +645,204 @@ describe('sleep', () => {
     ws.close();
   });
 });
+
+describe('AI assistants (OAuth + MCP)', () => {
+  const ORIGIN = 'http://localhost:80';
+  const CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
+  const form = (o: Record<string, string>) => new URLSearchParams(o).toString();
+  const FORM = { 'content-type': 'application/x-www-form-urlencoded' };
+
+  async function register(redirect = CALLBACK) {
+    return app.inject({ method: 'POST', url: '/oauth/register', payload: { redirect_uris: [redirect], client_name: 'Claude' } });
+  }
+
+  /** The whole browser + token dance, as the given signed-in person. Returns the token response. */
+  async function connect(who = ['peter', 'password-1'] as const) {
+    const clientId = (await register()).json().client_id;
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const params = {
+      response_type: 'code',
+      client_id: clientId,
+      redirect_uri: CALLBACK,
+      code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
+      code_challenge_method: 'S256',
+      state: 'xyz',
+      resource: `${ORIGIN}/mcp`,
+    };
+    const { cookie } = await login(who[0], who[1]);
+    const consent = await app.inject({ url: `/oauth/authorize?${form(params)}`, headers: { cookie } });
+    expect(consent.statusCode).toBe(200);
+    expect(consent.body).toContain('Allow');
+    const allowed = await app.inject({
+      method: 'POST',
+      url: '/oauth/authorize',
+      headers: { cookie, origin: ORIGIN, ...FORM },
+      payload: form({ ...params, decision: 'allow' }),
+    });
+    expect(allowed.statusCode).toBe(302);
+    const back = new URL(allowed.headers.location as string);
+    expect(back.origin + back.pathname).toBe(CALLBACK);
+    expect(back.searchParams.get('state')).toBe('xyz');
+    expect(back.searchParams.get('iss')).toBe(ORIGIN);
+    const code = back.searchParams.get('code')!;
+    const tokenReq = (extra: Record<string, string>) =>
+      app.inject({
+        method: 'POST',
+        url: '/oauth/token',
+        headers: FORM,
+        payload: form({ grant_type: 'authorization_code', client_id: clientId, redirect_uri: CALLBACK, code, ...extra }),
+      });
+    expect((await tokenReq({ code_verifier: 'wrong'.repeat(10) })).statusCode).toBe(400);
+    // A failed attempt spends the code too.
+    expect((await tokenReq({ code_verifier: verifier })).json().error).toBe('invalid_grant');
+    return { clientId, cookie, params, verifier };
+  }
+
+  /** connect() but finishing with a fresh, correctly verified code. */
+  async function tokensFor(who = ['peter', 'password-1'] as const) {
+    const { clientId, cookie, params, verifier } = await connect(who);
+    const allowed = await app.inject({
+      method: 'POST',
+      url: '/oauth/authorize',
+      headers: { cookie, origin: ORIGIN, ...FORM },
+      payload: form({ ...params, decision: 'allow' }),
+    });
+    const code = new URL(allowed.headers.location as string).searchParams.get('code')!;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/oauth/token',
+      headers: FORM,
+      payload: form({ grant_type: 'authorization_code', client_id: clientId, redirect_uri: CALLBACK, code, code_verifier: verifier }),
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ token_type: 'Bearer', expires_in: 3600 });
+    return { ...res.json(), clientId, cookie } as { access_token: string; refresh_token: string; clientId: string; cookie: string };
+  }
+
+  let rpcId = 0;
+  async function mcp(token: string, method: string, params: object = {}) {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/mcp',
+      headers: { authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream', 'content-type': 'application/json' },
+      payload: { jsonrpc: '2.0', id: ++rpcId, method, params },
+    });
+    expect(res.statusCode).toBe(200);
+    return res.json();
+  }
+  async function call(token: string, name: string, args: object = {}) {
+    const { result } = await mcp(token, 'tools/call', { name, arguments: args });
+    const text = result.content[0].text;
+    return result.isError ? { error: text } : JSON.parse(text);
+  }
+
+  it('publishes discovery metadata and asks for sign-in at /mcp', async () => {
+    const res = await app.inject({ method: 'POST', url: '/mcp', payload: {} });
+    expect(res.statusCode).toBe(401);
+    expect(res.headers['www-authenticate']).toBe(`Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp"`);
+    const prm = (await app.inject({ url: '/.well-known/oauth-protected-resource/mcp' })).json();
+    expect(prm).toMatchObject({ resource: `${ORIGIN}/mcp`, authorization_servers: [ORIGIN] });
+    const as = (await app.inject({ url: '/.well-known/oauth-authorization-server' })).json();
+    expect(as).toMatchObject({ issuer: ORIGIN, code_challenge_methods_supported: ['S256'], token_endpoint: `${ORIGIN}/oauth/token` });
+    expect((await app.inject({ url: '/mcp' })).statusCode).toBe(405);
+  });
+
+  it('only lets Claude, ChatGPT and local apps register, and checks the authorize request', async () => {
+    expect((await register('https://evil.example/cb')).statusCode).toBe(400);
+    expect((await register('https://chatgpt.com/connector_platform_oauth_redirect')).statusCode).toBe(201);
+    expect((await register('http://localhost:6274/oauth/callback')).statusCode).toBe(201);
+
+    const clientId = (await register()).json().client_id;
+    const { cookie } = await login('peter', 'password-1');
+    const base = { response_type: 'code', client_id: clientId, code_challenge: 'abc', code_challenge_method: 'S256' };
+    // Unknown redirect: shown as a page, never redirected to.
+    const bad = await app.inject({ url: `/oauth/authorize?${form({ ...base, redirect_uri: 'https://claude.ai/other' })}`, headers: { cookie } });
+    expect(bad.statusCode).toBe(400);
+    // No PKCE: sent back to the client with an error.
+    const noPkce = await app.inject({ url: `/oauth/authorize?${form({ ...base, code_challenge_method: 'plain', redirect_uri: CALLBACK })}`, headers: { cookie } });
+    expect(new URL(noPkce.headers.location as string).searchParams.get('error')).toBe('invalid_request');
+    // Signed out: off to the sign-in page, which comes back here.
+    const signedOut = await app.inject({ url: `/oauth/authorize?${form({ ...base, redirect_uri: CALLBACK })}` });
+    expect(signedOut.headers.location).toMatch(/^\/\?next=%2Foauth%2Fauthorize%3F/);
+    // The consent form only accepts posts from our own page.
+    const csrf = await app.inject({
+      method: 'POST',
+      url: '/oauth/authorize',
+      headers: { cookie, origin: 'https://evil.example', ...FORM },
+      payload: form({ ...base, redirect_uri: CALLBACK, decision: 'allow' }),
+    });
+    expect(csrf.statusCode).toBe(403);
+    // Cancel goes back with access_denied.
+    const deny = await app.inject({
+      method: 'POST',
+      url: '/oauth/authorize',
+      headers: { cookie, origin: ORIGIN, ...FORM },
+      payload: form({ ...base, redirect_uri: CALLBACK, decision: 'deny' }),
+    });
+    expect(new URL(deny.headers.location as string).searchParams.get('error')).toBe('access_denied');
+  });
+
+  it('issues tokens that act as the person, refresh, and can be disconnected', async () => {
+    const t = await tokensFor();
+    expect((await app.inject({ url: '/api/me', headers: { authorization: `Bearer ${t.access_token}` } })).json().user.username).toBe('peter');
+
+    const refresh = (token: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/oauth/token',
+        headers: FORM,
+        payload: form({ grant_type: 'refresh_token', client_id: t.clientId, refresh_token: token }),
+      });
+    const r1 = await refresh(t.refresh_token);
+    expect(r1.statusCode).toBe(200);
+    expect((await refresh(t.refresh_token)).statusCode).toBe(400); // rotated: the old one is spent
+
+    const conns = (await app.inject({ url: '/api/oauth/connections', headers: { cookie: t.cookie } })).json().connections;
+    expect(conns).toEqual([expect.objectContaining({ name: 'Claude' })]);
+    await app.inject({ method: 'DELETE', url: `/api/oauth/connections/${conns[0].id}`, headers: { cookie: t.cookie } });
+    expect((await app.inject({ method: 'POST', url: '/mcp', headers: { authorization: `Bearer ${r1.json().access_token}` }, payload: {} })).statusCode).toBe(401);
+    expect((await refresh(r1.json().refresh_token)).statusCode).toBe(400);
+
+    // Disabling the person cuts off their assistants too.
+    const t2 = await tokensFor();
+    setDisabled(db, ids.peter, true);
+    expect((await app.inject({ url: '/api/me', headers: { authorization: `Bearer ${t2.access_token}` } })).statusCode).toBe(401);
+  });
+
+  it('runs to-do, sleep and messages tools as the connected person', async () => {
+    const { access_token: peter } = await tokensFor();
+    const { access_token: wife } = await tokensFor(['wife', 'password-2']);
+    const { result } = await mcp(peter, 'tools/list');
+    expect(result.tools.map((t: any) => t.name)).toEqual(expect.arrayContaining(['add_todo_items', 'log_fell_asleep', 'send_message']));
+
+    // To-do: personal lists stay private; names work instead of ids.
+    await call(peter, 'create_todo_list', { title: 'Shopping', shared: true });
+    await call(peter, 'create_todo_list', { title: 'Presents', shared: false });
+    const added = await call(wife, 'add_todo_items', { list: 'shopping', items: ['Milk', 'Eggs'], assign_to: 'peter' });
+    expect(added.added).toEqual([
+      { id: expect.any(Number), text: 'Milk', done: false, assignedTo: 'Peter' },
+      { id: expect.any(Number), text: 'Eggs', done: false, assignedTo: 'Peter' },
+    ]);
+    expect((await call(wife, 'get_todo_items', { list: 'Presents' })).error).toMatch(/No list matches/);
+    expect((await call(peter, 'update_todo_item', { list: 'Shopping', item: 'milk', done: true })).item.done).toBe(true);
+    expect((await call(peter, 'get_todo_items', { list: 'Shopping' })).items.map((i: any) => i.text)).toEqual(['Eggs']);
+    const row = db.prepare("SELECT created_by FROM todo_items WHERE text = 'Eggs'").get() as any;
+    expect(row.created_by).toBe(ids.wife);
+
+    // Sleep.
+    db.prepare("INSERT INTO children (name, created_at) VALUES ('Ada', 0)").run();
+    const asleep = await call(peter, 'log_fell_asleep', { minutes_ago: 30 });
+    expect(asleep).toMatchObject({ child: 'Ada', state: 'asleep', for: '30m' });
+    expect((await call(peter, 'log_fell_asleep', {})).error).toMatch(/Already asleep/);
+    expect(await call(wife, 'log_woke_up', { minutes_ago: 5 })).toMatchObject({ state: 'awake', for: '5m' });
+    const log = await call(peter, 'list_sleeps', { days: 1 });
+    expect(log.days[0].sleeps).toEqual([expect.objectContaining({ duration: '25m' })]);
+
+    // Messages: find the chat by the other person's name.
+    const sent = await call(peter, 'send_message', { chat: 'Wife', text: 'Running late' });
+    expect(sent.sent.text).toBe('Running late');
+    const read = await call(wife, 'read_messages', { chat: 'peter' });
+    expect(read.messages.at(-1)).toMatchObject({ from: 'Peter', text: 'Running late' });
+    expect((await call(wife, 'list_chats')).chats[0]).toMatchObject({ name: 'Peter', unread: 1 });
+  });
+});

@@ -191,6 +191,7 @@ export function deleteSession(db: DB, token: string) {
 }
 
 export function pruneExpiredSessions(db: DB): number {
+  pruneOAuth(db);
   return db.prepare('DELETE FROM sessions WHERE last_seen_at < ?').run(now() - SESSION_IDLE_MS).changes;
 }
 
@@ -243,12 +244,86 @@ export function revokeCredentials(db: DB, table: 'sessions' | 'api_tokens', user
   return db.prepare(sql).run(...args).changes;
 }
 
+// ---------- OAuth (AI assistants connecting to /mcp) ----------
+
+/** Access tokens are short-lived; the client refreshes them with the refresh token. */
+export const OAUTH_ACCESS_MS = 60 * 60 * 1000;
+/** A connection that isn't used for this long expires (each refresh pushes it out again). */
+export const OAUTH_REFRESH_MS = 90 * 24 * 60 * 60 * 1000;
+export const OAUTH_TOKEN_PREFIX = 'pmo_';
+
+export interface OAuthGrantRow {
+  id: number;
+  client_id: string;
+  client_name: string;
+  user_id: number;
+  created_at: number;
+  last_used_at: number;
+}
+
+/** New access + refresh tokens for a grant. */
+export function issueOAuthTokens(db: DB, grantId: number) {
+  const access = OAUTH_TOKEN_PREFIX + randomToken();
+  const refresh = OAUTH_TOKEN_PREFIX + randomToken();
+  const t = now();
+  const ins = db.prepare('INSERT INTO oauth_tokens (token_hash, grant_id, kind, expires_at) VALUES (?, ?, ?, ?)');
+  ins.run(sha256(access), grantId, 'access', t + OAUTH_ACCESS_MS);
+  ins.run(sha256(refresh), grantId, 'refresh', t + OAUTH_REFRESH_MS);
+  return { access, refresh, expiresIn: OAUTH_ACCESS_MS / 1000 };
+}
+
+export function userForOAuthTokenHash(db: DB, h: string): UserRow | undefined {
+  const row = db
+    .prepare(
+      `SELECT u.*, g.id AS _grant, g.last_used_at AS _used FROM oauth_tokens t
+         JOIN oauth_grants g ON g.id = t.grant_id JOIN users u ON u.id = g.user_id
+       WHERE t.token_hash = ? AND t.kind = 'access' AND t.expires_at > ? AND u.disabled_at IS NULL AND u.is_bot = 0`,
+    )
+    .get(h, now()) as (UserRow & { _grant: number; _used: number }) | undefined;
+  if (!row) return undefined;
+  const t = now();
+  if (t - row._used > TOUCH_EVERY_MS) db.prepare('UPDATE oauth_grants SET last_used_at = ? WHERE id = ?').run(t, row._grant);
+  const { _grant, _used, ...user } = row;
+  return user;
+}
+
+export function listOAuthGrants(db: DB, userId: number): OAuthGrantRow[] {
+  return db
+    .prepare(
+      `SELECT g.*, c.name AS client_name FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id
+       WHERE g.user_id = ? ORDER BY g.created_at`,
+    )
+    .all(userId) as OAuthGrantRow[];
+}
+
+/** Disconnects one of the user's AI connections (or all of them). Returns how many were removed. */
+export function revokeOAuthGrants(db: DB, userId: number, grantId: number | null): number {
+  return grantId === null
+    ? db.prepare('DELETE FROM oauth_grants WHERE user_id = ?').run(userId).changes
+    : db.prepare('DELETE FROM oauth_grants WHERE user_id = ? AND id = ?').run(userId, grantId).changes;
+}
+
+/** Expired codes and tokens, connections with no live token left, and clients nobody connected within a day. */
+export function pruneOAuth(db: DB) {
+  const t = now();
+  db.prepare('DELETE FROM oauth_codes WHERE expires_at < ?').run(t);
+  db.prepare('DELETE FROM oauth_tokens WHERE expires_at < ?').run(t);
+  db.prepare('DELETE FROM oauth_grants WHERE id NOT IN (SELECT grant_id FROM oauth_tokens)').run();
+  db.prepare(
+    `DELETE FROM oauth_clients WHERE created_at < ?
+       AND id NOT IN (SELECT client_id FROM oauth_grants) AND id NOT IN (SELECT client_id FROM oauth_codes)`,
+  ).run(t - 24 * 60 * 60 * 1000);
+}
+
 // ---------- admin: disable / delete ----------
 
 export function setDisabled(db: DB, userId: number, disabled: boolean) {
   db.transaction(() => {
     db.prepare('UPDATE users SET disabled_at = ? WHERE id = ?').run(disabled ? now() : null, userId);
-    if (disabled) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+    if (disabled) {
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+      db.prepare('DELETE FROM oauth_grants WHERE user_id = ?').run(userId);
+    }
   })();
 }
 

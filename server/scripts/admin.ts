@@ -9,9 +9,11 @@ import {
   deletionPlan,
   getUserByName,
   listApiTokens,
+  listOAuthGrants,
   listSessions,
   listUsers,
   revokeCredentials,
+  revokeOAuthGrants,
   setDisabled,
   type UserRow,
 } from '../src/store.js';
@@ -31,6 +33,8 @@ const HELP = `Usage: admin <command> [args]
   session-revoke <user> <id>    Sign out one device (id from 'sessions'), or --all
   tokens <bot>                  List a bot's API tokens
   token-revoke <bot> <id>       Revoke one API token (id from 'tokens'), or --all
+  assistants <user>             List AI assistants (Claude, ChatGPT) the person connected
+  assistant-revoke <user> <id>  Disconnect one assistant (id from 'assistants'), or --all
   unknown-routes [--days N]     Daily request counts for paths the app doesn't serve (default 7 days;
                                 kept for ${UNKNOWN_ROUTE_RETENTION_DAYS})
 
@@ -181,6 +185,26 @@ switch (cmd) {
   case 'token-revoke':
     revoke('api_tokens', need(a1, 'bot'), a2, 'token');
     break;
+  case 'assistants': {
+    const u = need(a1);
+    table(
+      listOAuthGrants(db, u.id).map((g) => ({
+        id: g.id,
+        assistant: g.client_name,
+        connected: fmt(g.created_at),
+        'last used': fmt(g.last_used_at),
+      })),
+    );
+    break;
+  }
+  case 'assistant-revoke': {
+    const u = need(a1);
+    if (!a2 && !values.all) die('Give an assistant id, or --all.');
+    const n = revokeOAuthGrants(db, u.id, values.all ? null : Number(a2));
+    if (!n) die(`No matching assistant for ${u.username}.`);
+    console.log(`Disconnected ${n} assistant${n === 1 ? '' : 's'} for ${u.username}.`);
+    break;
+  }
   case 'unknown-routes': {
     const days = Number(values.days ?? 7);
     if (!Number.isInteger(days) || days < 1) die('--days must be a positive whole number.');

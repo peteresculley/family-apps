@@ -1,0 +1,589 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { resolveUser } from './auth.js';
+import type { DB } from './db.js';
+import { resourceMetadataUrl } from './oauth.js';
+import { dayStats, isNight, lastDays, windowStart } from './sleepDays.js';
+import type { UserRow } from './store.js';
+
+// A remote MCP server (Streamable HTTP, stateless) at /mcp, so AI assistants like Claude and ChatGPT can
+// use the apps for a person who connected them through OAuth (oauth.ts).
+//
+// Every tool goes through the app's own REST API (via app.inject) with the caller's token, so permissions,
+// validation, live updates to open apps and bot webhooks all work exactly as when using the apps.
+
+const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
+const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
+const DELETE = { readOnlyHint: false, destructiveHint: true, openWorldHint: false } as const;
+
+class ToolError extends Error {}
+
+// ---------- the REST API, as the caller ----------
+
+interface Api {
+  <T = any>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: object): Promise<T>;
+}
+
+function apiFor(app: FastifyInstance, authorization: string): Api {
+  return async (method, url, payload) => {
+    const res = await app.inject({ method, url, payload, headers: { authorization } });
+    const body = res.body ? JSON.parse(res.body) : {};
+    if (res.statusCode >= 400) throw new ToolError(body.error ?? `Request failed (${res.statusCode})`);
+    return body;
+  };
+}
+
+// ---------- local time ----------
+
+/** "2026-11-25 13:43" in the server's time zone (TZ). */
+const fmt = (t: number | null) => (t === null ? null : new Date(t).toLocaleString('sv-SE').slice(0, 16));
+const weekday = (t: number) => new Date(t).toLocaleDateString('en-US', { weekday: 'long' });
+const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+const nowLine = () => `${weekday(Date.now())} ${fmt(Date.now())} (${zone()})`;
+
+function duration(ms: number) {
+  const m = Math.round(ms / 60_000);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+/**
+ * A time from the assistant: "HH:MM" (the most recent time it was that o'clock), or a date-time like
+ * "2026-11-25 13:40" / ISO 8601 (local time unless it has an offset).
+ */
+function parseWhen(s: string): number {
+  const v = s.trim();
+  const clock = /^(\d{1,2}):(\d{2})$/.exec(v);
+  if (clock) {
+    const d = new Date();
+    d.setHours(Number(clock[1]), Number(clock[2]), 0, 0);
+    if (d.getTime() > Date.now() + 60_000) d.setDate(d.getDate() - 1);
+    return d.getTime();
+  }
+  const t = Date.parse(v.replace(' ', 'T'));
+  if (Number.isNaN(t)) throw new ToolError(`Can't read the time "${s}". Use HH:MM or YYYY-MM-DD HH:MM.`);
+  return t;
+}
+
+function when(minutesAgo: number | undefined, time: string | undefined): number {
+  if (time !== undefined) return parseWhen(time);
+  return Date.now() - (minutesAgo ?? 0) * 60_000;
+}
+
+// ---------- finding things by name ----------
+
+/** Match by id, exact name, then a unique partial match (all case-insensitive). */
+function pick<T>(things: T[], query: string, id: (t: T) => number, names: (t: T) => string[], what: string): T {
+  const q = query.trim().toLowerCase();
+  const byId = /^\d+$/.test(q) ? things.find((t) => id(t) === Number(q)) : undefined;
+  if (byId) return byId;
+  const exact = things.filter((t) => names(t).some((n) => n.toLowerCase() === q));
+  if (exact.length === 1) return exact[0];
+  const partial = things.filter((t) => names(t).some((n) => n.toLowerCase().includes(q)));
+  if (partial.length === 1) return partial[0];
+  const options = things.map((t) => `${names(t)[0]} (id ${id(t)})`).join(', ') || 'none';
+  throw new ToolError(
+    `${partial.length > 1 || exact.length > 1 ? 'More than one' : 'No'} ${what} matches "${query}". Options: ${options}`,
+  );
+}
+
+// ---------- results ----------
+
+const ok = (data: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(data, null, 1) }] });
+
+/** Wraps a tool body so expected problems come back as a readable tool error, not a protocol error. */
+function tool<A>(fn: (args: A) => Promise<unknown>) {
+  return async (args: A) => {
+    try {
+      return ok(await fn(args));
+    } catch (err) {
+      if (err instanceof ToolError) return { content: [{ type: 'text' as const, text: err.message }], isError: true };
+      throw err;
+    }
+  };
+}
+
+// ---------- the tools ----------
+
+function buildServer(api: Api, me: UserRow) {
+  const server = new McpServer(
+    { name: 'family-apps', title: 'Family apps', version: '1.0.0' },
+    {
+      instructions:
+        `Family apps for ${me.display_name}: Messages (family chat), To-do (shared and personal lists) and Sleep ` +
+        `(the children's sleep log). You act as ${me.display_name}. Times are local (${zone()}); every result ` +
+        `includes "now". Lists, items, children and chats can be named instead of using ids.`,
+    },
+  );
+
+  const people = async () => ((await api('GET', '/api/users')).users as any[]).filter((u) => !u.isBot);
+  const nameOf = (users: any[], id: number | null) =>
+    id === null ? null : id === me.id ? `${me.display_name} (me)` : (users.find((u) => u.id === id)?.displayName ?? 'someone');
+  async function person(query: string) {
+    if (/^(me|myself|i)$/i.test(query.trim())) return me.id;
+    return pick(await people(), query, (u) => u.id, (u) => [u.displayName, u.username], 'person').id as number;
+  }
+
+  // ----- To-do -----
+
+  const lists = async () => (await api('GET', '/api/todo/lists')).lists as any[];
+  const findList = async (q: string) => pick(await lists(), q, (l) => l.id, (l) => [l.title], 'list');
+  const items = async (listId: number) => (await api('GET', `/api/todo/lists/${listId}/items`)).items as any[];
+  const findItem = async (listId: number, q: string) => pick(await items(listId), q, (i) => i.id, (i) => [i.text], 'item');
+  const listOut = (l: any) => ({ id: l.id, title: l.title, shared: l.shared, open: l.openCount, done: l.doneCount });
+  const itemOut = (users: any[]) => (i: any) => ({
+    id: i.id,
+    text: i.text,
+    done: i.done,
+    ...(i.assignedTo !== null && { assignedTo: nameOf(users, i.assignedTo) }),
+  });
+  const assignee = async (v: string | undefined) => (v === undefined ? undefined : /^(nobody|none|no one)$/i.test(v.trim()) ? null : await person(v));
+
+  server.registerTool(
+    'list_todo_lists',
+    {
+      title: 'List to-do lists',
+      description: 'All to-do lists you can see: shared ones (everyone in the family) and your personal ones, with open/done counts.',
+      annotations: READ,
+    },
+    tool(async () => ({ now: nowLine(), lists: (await lists()).map(listOut) })),
+  );
+
+  server.registerTool(
+    'get_todo_items',
+    {
+      title: 'Show a to-do list',
+      description: 'Items on a to-do list: open items in the order added, then done items.',
+      inputSchema: { list: z.string().describe('List name or id'), include_done: z.boolean().default(false).describe('Also show done items') },
+      annotations: READ,
+    },
+    tool(async ({ list, include_done }: { list: string; include_done: boolean }) => {
+      const l = await findList(list);
+      const [all, users] = await Promise.all([items(l.id), people()]);
+      return { list: listOut(l), items: all.filter((i) => include_done || !i.done).map(itemOut(users)) };
+    }),
+  );
+
+  server.registerTool(
+    'add_todo_items',
+    {
+      title: 'Add to-do items',
+      description: 'Add one or more items to a to-do list, optionally assigned to a person.',
+      inputSchema: {
+        list: z.string().describe('List name or id'),
+        items: z.array(z.string().min(1).max(500)).min(1).max(50).describe('Item texts, one per item'),
+        assign_to: z.string().optional().describe('Person to assign the new items to (name, or "me")'),
+      },
+      annotations: WRITE,
+    },
+    tool(async ({ list, items: texts, assign_to }: { list: string; items: string[]; assign_to?: string }) => {
+      const l = await findList(list);
+      const who = await assignee(assign_to);
+      const added = [];
+      for (const text of texts) {
+        const { item } = await api('POST', `/api/todo/lists/${l.id}/items`, { text });
+        added.push(who != null ? (await api('PATCH', `/api/todo/items/${item.id}`, { assignedTo: who })).item : item);
+      }
+      return { list: l.title, added: added.map(itemOut(await people())) };
+    }),
+  );
+
+  server.registerTool(
+    'update_todo_item',
+    {
+      title: 'Change a to-do item',
+      description: 'Check off or un-check an item, change its text, or (un)assign it.',
+      inputSchema: {
+        list: z.string().describe('List name or id'),
+        item: z.string().describe('Item text (or part of it) or id'),
+        done: z.boolean().optional(),
+        text: z.string().min(1).max(500).optional().describe('New text'),
+        assign_to: z.string().optional().describe('Person name, "me", or "nobody" to unassign'),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { list: string; item: string; done?: boolean; text?: string; assign_to?: string }) => {
+      const l = await findList(a.list);
+      const i = await findItem(l.id, a.item);
+      const patch = { done: a.done, text: a.text, assignedTo: await assignee(a.assign_to) };
+      const { item } = await api('PATCH', `/api/todo/items/${i.id}`, patch);
+      return { list: l.title, item: itemOut(await people())(item) };
+    }),
+  );
+
+  server.registerTool(
+    'delete_todo_item',
+    {
+      title: 'Delete a to-do item',
+      description: 'Remove an item from a list (to just mark it done, use update_todo_item).',
+      inputSchema: { list: z.string(), item: z.string().describe('Item text (or part of it) or id') },
+      annotations: DELETE,
+    },
+    tool(async ({ list, item }: { list: string; item: string }) => {
+      const l = await findList(list);
+      const i = await findItem(l.id, item);
+      await api('DELETE', `/api/todo/items/${i.id}`);
+      return { list: l.title, deleted: i.text };
+    }),
+  );
+
+  server.registerTool(
+    'clear_done_items',
+    {
+      title: 'Clear done items',
+      description: 'Remove all done (checked-off) items from a list.',
+      inputSchema: { list: z.string() },
+      annotations: DELETE,
+    },
+    tool(async ({ list }: { list: string }) => {
+      const l = await findList(list);
+      const { removed } = await api('POST', `/api/todo/lists/${l.id}/clear-done`);
+      return { list: l.title, removed };
+    }),
+  );
+
+  server.registerTool(
+    'create_todo_list',
+    {
+      title: 'Create a to-do list',
+      description: 'Create a new list. Shared lists are visible to the whole family; personal lists only to you.',
+      inputSchema: { title: z.string().min(1).max(100), shared: z.boolean().describe('true = whole family, false = only me') },
+      annotations: WRITE,
+    },
+    tool(async ({ title, shared }: { title: string; shared: boolean }) => listOut((await api('POST', '/api/todo/lists', { title, shared })).list)),
+  );
+
+  server.registerTool(
+    'update_todo_list',
+    {
+      title: 'Rename or share a to-do list',
+      description: 'Rename a list, or make it shared/personal. Making a shared list personal hides it from everyone else.',
+      inputSchema: { list: z.string(), title: z.string().min(1).max(100).optional(), shared: z.boolean().optional() },
+      annotations: WRITE,
+    },
+    tool(async ({ list, title, shared }: { list: string; title?: string; shared?: boolean }) => {
+      const l = await findList(list);
+      return listOut((await api('PATCH', `/api/todo/lists/${l.id}`, { title, shared })).list);
+    }),
+  );
+
+  server.registerTool(
+    'delete_todo_list',
+    {
+      title: 'Delete a to-do list',
+      description: 'Delete a list and all its items (for everyone, if it is shared).',
+      inputSchema: { list: z.string() },
+      annotations: DELETE,
+    },
+    tool(async ({ list }: { list: string }) => {
+      const l = await findList(list);
+      await api('DELETE', `/api/todo/lists/${l.id}`);
+      return { deleted: l.title, items: l.openCount + l.doneCount };
+    }),
+  );
+
+  // ----- Sleep -----
+
+  const children = async () => (await api('GET', '/api/sleep/children')).children as any[];
+  async function findChild(q: string | undefined) {
+    const all = await children();
+    if (q === undefined) {
+      if (all.length === 1) return all[0];
+      throw new ToolError(all.length ? `Which child? ${all.map((c) => c.name).join(', ')}` : 'No children are set up in the Sleep app yet.');
+    }
+    return pick(all, q, (c) => c.id, (c) => [c.name], 'child');
+  }
+  const sleepsSince = async (childId: number, from: number) =>
+    (await api('GET', `/api/sleep/children/${childId}/sleeps?from=${from}&to=${Date.now() + 86_400_000}`)).sleeps as any[];
+  const sleepOut = (s: any) => ({
+    id: s.id,
+    fellAsleep: fmt(s.startAt),
+    wokeUp: s.endAt === null ? 'still asleep' : fmt(s.endAt),
+    duration: duration((s.endAt ?? Date.now()) - s.startAt),
+    kind: isNight(s) ? 'night' : 'nap',
+    ...(s.note && { note: s.note }),
+  });
+  const childArg = z.string().optional().describe('Child name or id (can be left out if there is only one child)');
+  const whenArgs = {
+    minutes_ago: z.number().int().min(0).max(24 * 60).optional().describe('How many minutes ago (default 0 = now)'),
+    time: z.string().optional().describe('Or a clock time "HH:MM" (most recent), or "YYYY-MM-DD HH:MM" local time'),
+  };
+
+  async function status(child: any) {
+    const now = Date.now();
+    const recent = await sleepsSince(child.id, now - 3 * 86_400_000);
+    const current = recent.find((s) => s.endAt === null);
+    const lastWake = recent.reduce<number | null>((t, s) => (s.endAt && (!t || s.endAt > t) ? s.endAt : t), null);
+    const today = dayStats(recent, windowStart(now), now);
+    return {
+      now: nowLine(),
+      child: child.name,
+      state: current ? 'asleep' : 'awake',
+      since: fmt(current ? current.startAt : lastWake),
+      for: current ? duration(now - current.startAt) : lastWake ? duration(now - lastWake) : null,
+      today: {
+        note: 'A day runs 7 pm to 7 pm, so it includes the night before.',
+        night: duration(today.nightMs),
+        naps: `${today.naps} (${duration(today.napMs)})`,
+        total: duration(today.nightMs + today.napMs),
+      },
+    };
+  }
+
+  server.registerTool(
+    'list_children',
+    { title: 'List children', description: 'The children in the Sleep app.', annotations: READ },
+    tool(async () => ({ children: (await children()).map((c) => ({ id: c.id, name: c.name, birthDate: c.birthDate })) })),
+  );
+
+  server.registerTool(
+    'sleep_status',
+    {
+      title: 'Sleep status',
+      description: "Whether a child is asleep or awake right now, since when, and today's sleep totals.",
+      inputSchema: { child: childArg },
+      annotations: READ,
+    },
+    tool(async ({ child }: { child?: string }) => status(await findChild(child))),
+  );
+
+  server.registerTool(
+    'log_fell_asleep',
+    {
+      title: 'Log fell asleep',
+      description: 'Record that a child fell asleep now or a little while ago.',
+      inputSchema: { child: childArg, ...whenArgs },
+      annotations: WRITE,
+    },
+    tool(async ({ child, minutes_ago, time }: { child?: string; minutes_ago?: number; time?: string }) => {
+      const c = await findChild(child);
+      await api('POST', `/api/sleep/children/${c.id}/sleeps`, { startAt: when(minutes_ago, time), endAt: null });
+      return status(c);
+    }),
+  );
+
+  server.registerTool(
+    'log_woke_up',
+    {
+      title: 'Log woke up',
+      description: 'Record that a sleeping child woke up now or a little while ago.',
+      inputSchema: { child: childArg, ...whenArgs },
+      annotations: WRITE,
+    },
+    tool(async ({ child, minutes_ago, time }: { child?: string; minutes_ago?: number; time?: string }) => {
+      const c = await findChild(child);
+      const current = (await sleepsSince(c.id, Date.now() - 2 * 86_400_000)).find((s) => s.endAt === null);
+      if (!current) throw new ToolError(`${c.name} isn't logged as asleep.`);
+      await api('PATCH', `/api/sleep/sleeps/${current.id}`, { endAt: when(minutes_ago, time) });
+      return status(c);
+    }),
+  );
+
+  server.registerTool(
+    'list_sleeps',
+    {
+      title: 'Sleep log',
+      description: 'Sleeps per day for the last few days, with totals. A day runs 7 pm to 7 pm.',
+      inputSchema: { child: childArg, days: z.number().int().min(1).max(14).default(3) },
+      annotations: READ,
+    },
+    tool(async ({ child, days }: { child?: string; days: number }) => {
+      const c = await findChild(child);
+      const now = Date.now();
+      const all = await sleepsSince(c.id, now - (days + 1) * 86_400_000);
+      return {
+        now: nowLine(),
+        child: c.name,
+        days: lastDays(all, days, now)
+          .reverse()
+          .map((d) => ({
+            day: new Date(d.date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }),
+            from: fmt(d.start),
+            to: fmt(d.end),
+            night: duration(d.nightMs),
+            naps: duration(d.napMs),
+            sleeps: d.blocks.filter((b) => b.sleep.startAt >= d.start).map((b) => sleepOut(b.sleep)),
+          })),
+      };
+    }),
+  );
+
+  server.registerTool(
+    'add_sleep',
+    {
+      title: 'Add a past sleep',
+      description: 'Log a whole sleep after the fact, with start and end times.',
+      inputSchema: {
+        child: childArg,
+        fell_asleep: z.string().describe('"YYYY-MM-DD HH:MM" local time, or "HH:MM" for the most recent such time'),
+        woke_up: z.string().describe('Same format as fell_asleep'),
+        note: z.string().max(500).optional(),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { child?: string; fell_asleep: string; woke_up: string; note?: string }) => {
+      const c = await findChild(a.child);
+      const { sleep } = await api('POST', `/api/sleep/children/${c.id}/sleeps`, {
+        startAt: parseWhen(a.fell_asleep),
+        endAt: parseWhen(a.woke_up),
+        note: a.note,
+      });
+      return { child: c.name, added: sleepOut(sleep) };
+    }),
+  );
+
+  server.registerTool(
+    'edit_sleep',
+    {
+      title: 'Edit a sleep',
+      description: 'Change the times or note of a logged sleep (ids come from list_sleeps).',
+      inputSchema: {
+        sleep_id: z.number().int(),
+        fell_asleep: z.string().optional().describe('"YYYY-MM-DD HH:MM" or "HH:MM"'),
+        woke_up: z.string().optional().describe('"YYYY-MM-DD HH:MM" or "HH:MM"'),
+        note: z.string().max(500).optional(),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { sleep_id: number; fell_asleep?: string; woke_up?: string; note?: string }) => {
+      const { sleep } = await api('PATCH', `/api/sleep/sleeps/${a.sleep_id}`, {
+        startAt: a.fell_asleep === undefined ? undefined : parseWhen(a.fell_asleep),
+        endAt: a.woke_up === undefined ? undefined : parseWhen(a.woke_up),
+        note: a.note,
+      });
+      return { updated: sleepOut(sleep) };
+    }),
+  );
+
+  server.registerTool(
+    'delete_sleep',
+    {
+      title: 'Delete a sleep',
+      description: 'Delete a logged sleep (ids come from list_sleeps).',
+      inputSchema: { sleep_id: z.number().int() },
+      annotations: DELETE,
+    },
+    tool(async ({ sleep_id }: { sleep_id: number }) => {
+      await api('DELETE', `/api/sleep/sleeps/${sleep_id}`);
+      return { deleted: sleep_id };
+    }),
+  );
+
+  // ----- Messages -----
+
+  const conversations = async (): Promise<{ id: number; name: string; with: string[]; unread: number; last: unknown }[]> => {
+    const [convs, { users: all }] = await Promise.all([api('GET', '/api/conversations'), api('GET', '/api/users')]);
+    return (convs.conversations as any[]).map((c) => {
+      const others = (c.memberIds as number[])
+        .filter((id) => id !== me.id)
+        .map((id) => (all as any[]).find((u) => u.id === id)?.displayName ?? '?');
+      return {
+        id: c.id as number,
+        name: (c.title as string | null) ?? (others.length ? others.join(', ') : 'Notes to self'),
+        with: others,
+        unread: c.unread as number,
+        last: c.lastMessage ? messageOut(all)(c.lastMessage) : null,
+      };
+    });
+  };
+  const messageOut = (users: any[]) => (m: any) => ({
+    from: m.senderId === me.id ? `${me.display_name} (me)` : (users.find((u) => u.id === m.senderId)?.displayName ?? '?'),
+    at: fmt(m.createdAt),
+    text: m.body,
+    ...(m.attachment && { attachment: m.attachment.filename }),
+  });
+  /** By id, chat title, or the name of the person a 1:1 chat is with (1:1 chats win over groups). */
+  async function findConversation(q: string) {
+    const all = await conversations();
+    const direct = all.filter((c) => c.with.length === 1);
+    try {
+      return pick(direct, q, (c) => c.id, (c) => [c.name, ...c.with], 'chat');
+    } catch {
+      return pick(all, q, (c) => c.id, (c) => [c.name, ...c.with], 'chat');
+    }
+  }
+
+  server.registerTool(
+    'list_chats',
+    {
+      title: 'List chats',
+      description: 'Your chats in the Messages app, most recent first, with unread counts and the last message.',
+      annotations: READ,
+    },
+    tool(async () => ({
+      now: nowLine(),
+      chats: await conversations(),
+    })),
+  );
+
+  server.registerTool(
+    'read_messages',
+    {
+      title: 'Read messages',
+      description: "Recent messages in a chat, oldest first. Doesn't mark them as read.",
+      inputSchema: {
+        chat: z.string().describe('Chat name, the person it is with, or id'),
+        limit: z.number().int().min(1).max(100).default(20),
+      },
+      annotations: READ,
+    },
+    tool(async ({ chat, limit }: { chat: string; limit: number }) => {
+      const c = await findConversation(chat);
+      const [{ messages }, { users }] = await Promise.all([
+        api('GET', `/api/conversations/${c.id}/messages?limit=${limit}`),
+        api('GET', '/api/users'),
+      ]);
+      return { now: nowLine(), chat: c.name, messages: (messages as any[]).map(messageOut(users)) };
+    }),
+  );
+
+  server.registerTool(
+    'send_message',
+    {
+      title: 'Send a message',
+      description: `Send a text message in a chat, as ${me.display_name}.`,
+      inputSchema: {
+        chat: z.string().describe('Chat name, the person it is with, or id'),
+        text: z.string().min(1).max(20_000),
+      },
+      annotations: { ...WRITE, openWorldHint: true },
+    },
+    tool(async ({ chat, text }: { chat: string; text: string }) => {
+      const c = await findConversation(chat);
+      const { message } = await api('POST', `/api/conversations/${c.id}/messages`, { body: text });
+      return { chat: c.name, sent: { at: fmt(message.createdAt), text: message.body } };
+    }),
+  );
+
+  return server;
+}
+
+// ---------- the endpoint ----------
+
+export function registerMcp(app: FastifyInstance, db: DB) {
+  app.post('/mcp', async (req, reply) => {
+    const r = resolveUser(db, req);
+    if (!r || r.method !== 'oauth') {
+      return reply
+        .code(401)
+        .header('www-authenticate', `Bearer resource_metadata="${resourceMetadataUrl(req)}"`)
+        .send({ error: 'Not connected' });
+    }
+    // Stateless: a fresh server + transport per request, answering with plain JSON (no streams).
+    const server = buildServer(apiFor(app, req.headers.authorization!), r.user);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    reply.hijack();
+    reply.raw.on('close', () => {
+      void transport.close();
+      void server.close();
+    });
+    await server.connect(transport);
+    await transport.handleRequest(req.raw, reply.raw, req.body);
+  });
+
+  // No server-initiated streams or sessions in stateless mode.
+  const notAllowed = async (_req: unknown, reply: any) => reply.code(405).header('allow', 'POST').send({ error: 'Method not allowed' });
+  app.get('/mcp', notAllowed);
+  app.delete('/mcp', notAllowed);
+}
