@@ -659,6 +659,26 @@ describe('AI assistants (OAuth + MCP)', () => {
   const form = (o: Record<string, string>) => new URLSearchParams(o).toString();
   const FORM = { 'content-type': 'application/x-www-form-urlencoded' };
 
+  /**
+   * Opens the consent page and submits its form the way a browser does: the page's own hidden fields, and
+   * "Origin: null", which is what browsers send for form posts under our Referrer-Policy: no-referrer.
+   */
+  async function consent(cookie: string, params: Record<string, string>, decision: 'allow' | 'deny', origin = 'null') {
+    const pageRes = await app.inject({ url: `/oauth/authorize?${form(params)}`, headers: { cookie } });
+    expect(pageRes.statusCode).toBe(200);
+    expect(pageRes.body).toContain('Allow');
+    const fields = Object.fromEntries(
+      [...pageRes.body.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)].map((m) => [m[1], m[2].replace(/&amp;/g, '&')]),
+    );
+    expect(fields.csrf).toBeTruthy();
+    return app.inject({
+      method: 'POST',
+      url: '/oauth/authorize',
+      headers: { cookie, origin, ...FORM },
+      payload: form({ ...fields, decision }),
+    });
+  }
+
   async function register(redirect = CALLBACK) {
     return app.inject({ method: 'POST', url: '/oauth/register', payload: { redirect_uris: [redirect], client_name: 'Claude' } });
   }
@@ -677,15 +697,7 @@ describe('AI assistants (OAuth + MCP)', () => {
       resource: `${ORIGIN}/mcp`,
     };
     const { cookie } = await login(who[0], who[1]);
-    const consent = await app.inject({ url: `/oauth/authorize?${form(params)}`, headers: { cookie } });
-    expect(consent.statusCode).toBe(200);
-    expect(consent.body).toContain('Allow');
-    const allowed = await app.inject({
-      method: 'POST',
-      url: '/oauth/authorize',
-      headers: { cookie, origin: ORIGIN, ...FORM },
-      payload: form({ ...params, decision: 'allow' }),
-    });
+    const allowed = await consent(cookie, params, 'allow');
     expect(allowed.statusCode).toBe(302);
     const back = new URL(allowed.headers.location as string);
     expect(back.origin + back.pathname).toBe(CALLBACK);
@@ -708,12 +720,7 @@ describe('AI assistants (OAuth + MCP)', () => {
   /** connect() but finishing with a fresh, correctly verified code. */
   async function tokensFor(who = ['peter', 'password-1'] as const) {
     const { clientId, cookie, params, verifier } = await connect(who);
-    const allowed = await app.inject({
-      method: 'POST',
-      url: '/oauth/authorize',
-      headers: { cookie, origin: ORIGIN, ...FORM },
-      payload: form({ ...params, decision: 'allow' }),
-    });
+    const allowed = await consent(cookie, params, 'allow', ORIGIN); // browsers that do send Origin work too
     const code = new URL(allowed.headers.location as string).searchParams.get('code')!;
     const res = await app.inject({
       method: 'POST',
@@ -771,21 +778,27 @@ describe('AI assistants (OAuth + MCP)', () => {
     // Signed out: off to the sign-in page, which comes back here.
     const signedOut = await app.inject({ url: `/oauth/authorize?${form({ ...base, redirect_uri: CALLBACK })}` });
     expect(signedOut.headers.location).toMatch(/^\/\?next=%2Foauth%2Fauthorize%3F/);
-    // The consent form only accepts posts from our own page.
-    const csrf = await app.inject({
+    // The consent form only accepts posts from our own page: a forged form has no valid csrf token,
+    // and another site's Origin is refused even with one.
+    const forged = (payload: Record<string, string>, origin = 'null') =>
+      app.inject({ method: 'POST', url: '/oauth/authorize', headers: { cookie, origin, ...FORM }, payload: form(payload) });
+    const params = { ...base, redirect_uri: CALLBACK };
+    expect((await forged({ ...params, decision: 'allow' })).statusCode).toBe(403);
+    expect((await forged({ ...params, decision: 'allow', csrf: 'x'.repeat(64) })).statusCode).toBe(403);
+    const pageBody = (await app.inject({ url: `/oauth/authorize?${form(params)}`, headers: { cookie } })).body;
+    const token = /name="csrf" value="([^"]+)"/.exec(pageBody)![1];
+    expect((await forged({ ...params, decision: 'allow', csrf: token }, 'https://evil.example')).statusCode).toBe(403);
+    // Another person's session can't use this token.
+    const other = await login('wife', 'password-2');
+    const crossUser = await app.inject({
       method: 'POST',
       url: '/oauth/authorize',
-      headers: { cookie, origin: 'https://evil.example', ...FORM },
-      payload: form({ ...base, redirect_uri: CALLBACK, decision: 'allow' }),
+      headers: { cookie: other.cookie, origin: 'null', ...FORM },
+      payload: form({ ...params, decision: 'allow', csrf: token }),
     });
-    expect(csrf.statusCode).toBe(403);
+    expect(crossUser.statusCode).toBe(403);
     // Cancel goes back with access_denied.
-    const deny = await app.inject({
-      method: 'POST',
-      url: '/oauth/authorize',
-      headers: { cookie, origin: ORIGIN, ...FORM },
-      payload: form({ ...base, redirect_uri: CALLBACK, decision: 'deny' }),
-    });
+    const deny = await consent(cookie, params, 'deny');
     expect(new URL(deny.headers.location as string).searchParams.get('error')).toBe('access_denied');
   });
 

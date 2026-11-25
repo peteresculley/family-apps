@@ -147,19 +147,25 @@ export function registerOAuthRoutes(app: FastifyInstance, db: DB) {
     return r === baseUrl(req) || r === `${baseUrl(req)}/mcp`;
   }
 
-  /** The signed-in person (browser session only), or null. */
+  /**
+   * The signed-in person (browser session only), or null, with the anti-forgery token for their consent form.
+   * The token is derived from the session, which another site can't read. (We can't rely on the Origin header:
+   * with Caddy's Referrer-Policy: no-referrer, browsers send "Origin: null" on form posts.)
+   */
   function sessionPerson(req: FastifyRequest) {
     const r = resolveUser(db, req);
-    return r && r.method === 'cookie' && !r.user.is_bot ? r.user : null;
+    if (!r || r.method !== 'cookie' || r.user.is_bot) return null;
+    return { user: r.user, csrf: sha256(`oauth-consent:${r.credentialHash}`) };
   }
 
   app.get<{ Querystring: AuthorizeParams }>('/oauth/authorize', async (req, reply) => {
     const check = checkAuthorize(req, req.query);
     if ('page' in check) return page(reply, 400, 'Can’t connect', `<p>${esc(check.page!)}</p>`);
     if ('redirect' in check) return reply.redirect(check.redirect!);
-    const user = sessionPerson(req);
+    const session = sessionPerson(req);
     // Not signed in: the normal sign-in page brings them back here afterwards.
-    if (!user) return reply.redirect(`/?next=${encodeURIComponent(req.url)}`);
+    if (!session) return reply.redirect(`/?next=${encodeURIComponent(req.url)}`);
+    const user = session.user;
 
     const hidden = Object.entries(req.query)
       .filter(([k, v]) => typeof v === 'string' && AUTHORIZE_FIELDS.has(k))
@@ -172,7 +178,7 @@ export function registerOAuthRoutes(app: FastifyInstance, db: DB) {
       `Connect ${check.client.name}?`,
       `<p><strong>${name}</strong> wants to use your <strong>Messages, To-do and Sleep</strong> apps as
        <strong>${esc(user.display_name)}</strong>. It will be able to read and change them, and send messages as you.</p>
-       <form method="post" action="/oauth/authorize">${hidden}
+       <form method="post" action="/oauth/authorize">${hidden}<input type="hidden" name="csrf" value="${session.csrf}">
          <button name="decision" value="allow" class="primary">Allow</button>
          <button name="decision" value="deny">Cancel</button>
        </form>
@@ -180,16 +186,22 @@ export function registerOAuthRoutes(app: FastifyInstance, db: DB) {
     );
   });
 
-  app.post<{ Body: AuthorizeParams & { decision?: string } }>('/oauth/authorize', async (req, reply) => {
-    // Only our own consent page may post here: form posts always carry Origin.
+  app.post<{ Body: AuthorizeParams & { decision?: string; csrf?: string } }>('/oauth/authorize', async (req, reply) => {
+    const again = (status: number, title: string) => page(reply, status, title, '<p>Please start again from Claude or ChatGPT.</p>');
+    // Only our own consent page may post here. A real cross-site Origin is refused outright; "null" is what
+    // browsers send under our no-referrer policy, so the csrf token is what proves the form is ours.
     const origin = req.headers.origin;
-    if (!origin || origin !== baseUrl(req)) return page(reply, 403, 'Can’t connect', '<p>Please start again from the app.</p>');
+    if (origin && origin !== 'null' && origin !== baseUrl(req)) return again(403, 'Can’t connect');
     const p = req.body ?? {};
+    const session = sessionPerson(req);
+    if (!session) return again(401, 'Signed out');
+    const csrf = typeof p.csrf === 'string' ? p.csrf : '';
+    if (csrf.length !== session.csrf.length || !crypto.timingSafeEqual(Buffer.from(csrf), Buffer.from(session.csrf)))
+      return again(403, 'Can’t connect');
+    const user = session.user;
     const check = checkAuthorize(req, p);
     if ('page' in check) return page(reply, 400, 'Can’t connect', `<p>${esc(check.page!)}</p>`);
     if ('redirect' in check) return reply.redirect(check.redirect!);
-    const user = sessionPerson(req);
-    if (!user) return page(reply, 401, 'Signed out', '<p>Please start again from the app.</p>');
     const iss = baseUrl(req);
     if (p.decision !== 'allow')
       return reply.redirect(withParams(check.redirectUri, { error: 'access_denied', state: p.state, iss }));
