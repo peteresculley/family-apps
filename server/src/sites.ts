@@ -46,6 +46,14 @@ export async function registerSites(app: FastifyInstance, config: Config) {
 
   await app.register(fastifyStatic, { root: routes[0].index.root, serve: false });
 
+  // Before the split, Messages was a PWA at / with a service worker at /sw.js (scope /) that answered every
+  // page on the site with its cached app, including pages like /oauth/authorize. Phones that installed it
+  // still check /sw.js for updates; this replacement removes itself and its cache, then reloads open pages
+  // from the server. The apps' own workers (/c/sw.js, ...) and their caches are untouched.
+  app.get('/sw.js', (_req, reply) =>
+    reply.type('text/javascript').header('cache-control', 'no-cache').send(RETIRED_ROOT_SW),
+  );
+
   // An app's own address without the trailing slash.
   for (const p of ['/c', '/t', '/s']) app.get(p, (_req, reply) => reply.redirect(`${p}/`));
 
@@ -63,3 +71,16 @@ export async function registerSites(app: FastifyInstance, config: Config) {
     return reply.sendFile(file.rel, file.root, { cacheControl: false });
   });
 }
+
+const RETIRED_ROOT_SW = `// Retired: see server/src/sites.ts.
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const scope = self.registration.scope; // e.g. https://example.com/
+    // Workbox names its caches after the scope; leave other apps' caches (and 'attachments') alone.
+    for (const key of await caches.keys()) if (key.endsWith(scope)) await caches.delete(key);
+    await self.registration.unregister();
+    for (const client of await self.clients.matchAll({ type: 'window' })) client.navigate(client.url);
+  })());
+});
+`;

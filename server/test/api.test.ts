@@ -406,6 +406,13 @@ describe('web app routes', () => {
     const webApp = await buildApp(db, config, { logger: false });
     const get = (url: string) => webApp.inject({ url });
     try {
+      // The pre-split Messages service worker at / is replaced by one that removes itself.
+      const sw = await get('/sw.js');
+      expect(sw.statusCode).toBe(200);
+      expect(sw.headers['content-type']).toMatch(/javascript/);
+      expect(sw.headers['cache-control']).toBe('no-cache');
+      expect(sw.body).toContain('registration.unregister()');
+
       const cases: [string, string][] = [
         ['/', 'home'],
         ['/?next=/s/', 'home'],
