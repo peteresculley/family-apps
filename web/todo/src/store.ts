@@ -6,6 +6,8 @@ import { api, type TodoItem, type TodoList } from './api';
 interface State {
   phase: 'loading' | 'ready';
   me: User | null;
+  /** People (not bots), for assigning items. */
+  people: User[];
   lists: TodoList[];
   /** Items per list, for lists that have been opened. */
   items: Record<number, TodoItem[]>;
@@ -16,6 +18,7 @@ interface State {
 export const store = createStore<State>({
   phase: 'loading',
   me: null,
+  people: [],
   lists: [],
   items: {},
   connected: false,
@@ -43,8 +46,8 @@ export function logout() {
 }
 
 async function enter(me: User) {
-  const { lists } = await api.lists();
-  set({ phase: 'ready', me, lists });
+  const [{ lists }, { users }] = await Promise.all([api.lists(), api.users()]);
+  set({ phase: 'ready', me, lists, people: users.filter((u) => !u.isBot) });
   stopLive?.();
   stopLive = startLive({
     onEvent: (evt) => evt.type === 'todo.changed' && void refresh(evt.listId),
@@ -121,6 +124,11 @@ export function toggleItem(item: TodoItem) {
 export function editItem(item: TodoItem, text: string) {
   patchItems(item.listId, (items) => items.map((i) => (i.id === item.id ? { ...i, text } : i)));
   void attempt(item.listId, () => api.updateItem(item.id, { text }));
+}
+
+export function assignItem(item: TodoItem, assignedTo: number | null) {
+  patchItems(item.listId, (items) => items.map((i) => (i.id === item.id ? { ...i, assignedTo } : i)));
+  void attempt(item.listId, () => api.updateItem(item.id, { assignedTo }));
 }
 
 export function deleteItem(item: TodoItem) {

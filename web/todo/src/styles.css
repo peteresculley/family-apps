@@ -36,6 +36,12 @@
 .item-edit { flex: 1; }
 .items.done .item-text { text-decoration: line-through; color: var(--muted); }
 .remove { font-size: 0.95rem; }
+.item .menu + .remove { margin-left: -8px; }
+.assignee {
+  width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent); color: var(--accent-text); font-size: 0.8rem; font-weight: 700;
+}
+.items.done .assignee { opacity: 0.5; }
 .done-header { display: flex; justify-content: space-between; padding: 8px 12px 6px; }
 .dialog-form { display: flex; flex-direction: column; gap: 12px; }
 

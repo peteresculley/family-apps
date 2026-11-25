@@ -116,6 +116,10 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX sleeps_child ON sleeps(child_id, start_at);
   `,
+  `
+  -- Optional person a to-do item is assigned to.
+  ALTER TABLE todo_items ADD COLUMN assigned_to INTEGER REFERENCES users(id) ON DELETE SET NULL;
+  `,
 ];
 
 export function openDb(file: string): DB {

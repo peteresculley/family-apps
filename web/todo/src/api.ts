@@ -17,6 +17,8 @@ export interface TodoItem {
   done: boolean;
   doneAt: number | null;
   createdBy: number | null;
+  /** The person the item is assigned to, if any. */
+  assignedTo: number | null;
   createdAt: number;
 }
 
@@ -29,7 +31,7 @@ export const api = {
   deleteList: (id: number) => request('DELETE', `/api/todo/lists/${id}`),
   items: (listId: number) => request<{ items: TodoItem[] }>('GET', `/api/todo/lists/${listId}/items`),
   addItem: (listId: number, text: string) => request<{ item: TodoItem }>('POST', `/api/todo/lists/${listId}/items`, { text }),
-  updateItem: (id: number, patch: { text?: string; done?: boolean }) =>
+  updateItem: (id: number, patch: { text?: string; done?: boolean; assignedTo?: number | null }) =>
     request<{ item: TodoItem }>('PATCH', `/api/todo/items/${id}`, patch),
   deleteItem: (id: number) => request('DELETE', `/api/todo/items/${id}`),
   clearDone: (listId: number) => request('POST', `/api/todo/lists/${listId}/clear-done`),

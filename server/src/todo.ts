@@ -32,6 +32,8 @@ export interface TodoItemDTO {
   done: boolean;
   doneAt: number | null;
   createdBy: number | null;
+  /** The person the item is assigned to, if any. */
+  assignedTo: number | null;
   createdAt: number;
 }
 
@@ -71,6 +73,7 @@ function rowToItem(r: any): TodoItemDTO {
     done: r.done_at !== null,
     doneAt: r.done_at,
     createdBy: r.created_by,
+    assignedTo: r.assigned_to,
     createdAt: r.created_at,
   };
 }
@@ -99,6 +102,16 @@ function cleanText(v: unknown, max: number, what: string): string {
   if (!s) throw new HttpError(400, `${what} is empty`);
   if (s.length > max) throw new HttpError(400, `${what} is too long`);
   return s;
+}
+
+/** An assignee must be a person who can see the list: anyone for a shared list, only the owner for a personal one. */
+function checkAssignee(db: DB, v: unknown, list: ListRow): number | null {
+  if (v === null) return null;
+  const ok =
+    typeof v === 'number' &&
+    (list.owner_id === null ? personIds(db).includes(v) : v === list.owner_id);
+  if (!ok) throw new HttpError(400, 'Can’t assign to that person');
+  return v;
 }
 
 export function registerTodoRoutes(app: FastifyInstance, db: DB, hub: Hub) {
@@ -147,6 +160,9 @@ export function registerTodoRoutes(app: FastifyInstance, db: DB, hub: Hub) {
         if (typeof req.body?.shared === 'boolean') {
           owner = req.body.shared ? null : req.user!.id;
           db.prepare('UPDATE todo_lists SET owner_id = ? WHERE id = ?').run(owner, list.id);
+          // On a personal list only the owner can be assigned.
+          if (owner !== null)
+            db.prepare('UPDATE todo_items SET assigned_to = NULL WHERE list_id = ? AND assigned_to != ?').run(list.id, owner);
         }
         changed({ id: list.id, owner_id: owner }, list.owner_id === null);
         return { list: listLists(db, req.user!.id).find((l) => l.id === list.id) };
@@ -185,7 +201,7 @@ export function registerTodoRoutes(app: FastifyInstance, db: DB, hub: Hub) {
     }
   });
 
-  app.patch<{ Params: { id: string }; Body: { text?: string; done?: boolean } }>(
+  app.patch<{ Params: { id: string }; Body: { text?: string; done?: boolean; assignedTo?: number | null } }>(
     '/api/todo/items/:id',
     auth,
     async (req, reply) => {
@@ -193,10 +209,12 @@ export function registerTodoRoutes(app: FastifyInstance, db: DB, hub: Hub) {
       const list = listOfItem(id, req.user!.id);
       if (!list) return notFound(reply);
       try {
+        const assignee = req.body?.assignedTo === undefined ? undefined : checkAssignee(db, req.body.assignedTo, list);
         if (req.body?.text !== undefined)
           db.prepare('UPDATE todo_items SET text = ? WHERE id = ?').run(cleanText(req.body.text, MAX_TEXT, 'Item'), id);
         if (req.body?.done === true) db.prepare('UPDATE todo_items SET done_at = COALESCE(done_at, ?) WHERE id = ?').run(now(), id);
         if (req.body?.done === false) db.prepare('UPDATE todo_items SET done_at = NULL WHERE id = ?').run(id);
+        if (assignee !== undefined) db.prepare('UPDATE todo_items SET assigned_to = ? WHERE id = ?').run(assignee, id);
         changed(list);
         return { item: getItem(db, id) };
       } catch (err) {

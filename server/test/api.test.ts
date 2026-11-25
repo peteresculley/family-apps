@@ -509,6 +509,37 @@ describe('todo', () => {
     expect(db.prepare('SELECT COUNT(*) AS n FROM todo_items').get()).toEqual({ n: 0 });
   });
 
+  it('optionally assigns items to a person who can see the list', async () => {
+    const p = await asPeter();
+    const w = await login('wife', 'password-2');
+    const ours = (await create(p, { title: 'Chores', shared: true })).json().list;
+    const item = (await app.inject({ method: 'POST', url: `/api/todo/lists/${ours.id}/items`, headers: p, payload: { text: 'Bins' } })).json().item;
+    expect(item.assignedTo).toBeNull();
+    const patch = (payload: object, headers = p) => app.inject({ method: 'PATCH', url: `/api/todo/items/${item.id}`, headers, payload });
+
+    expect((await patch({ assignedTo: ids.wife })).json().item.assignedTo).toBe(ids.wife);
+    expect((await patch({ assignedTo: ids.bot, text: 'Changed' })).statusCode).toBe(400); // bots can't be assigned
+    expect((await patch({ assignedTo: 'x' })).statusCode).toBe(400);
+    expect((await patch({ done: true }, w)).json().item).toMatchObject({ text: 'Bins', assignedTo: ids.wife, done: true });
+    expect((await patch({ assignedTo: null }, w)).json().item.assignedTo).toBeNull();
+
+    // On a personal list only the owner can be assigned; making a list personal drops other assignees.
+    await patch({ assignedTo: ids.wife });
+    await app.inject({ method: 'PATCH', url: `/api/todo/lists/${ours.id}`, headers: p, payload: { shared: false } });
+    const items = (await app.inject({ url: `/api/todo/lists/${ours.id}/items`, headers: p })).json().items;
+    expect(items[0].assignedTo).toBeNull();
+    expect((await patch({ assignedTo: ids.wife })).statusCode).toBe(400);
+    expect((await patch({ assignedTo: ids.peter })).json().item.assignedTo).toBe(ids.peter);
+
+    // Deleting the assignee leaves the item unassigned.
+    deleteUser(db, ids.wife);
+    await app.inject({ method: 'PATCH', url: `/api/todo/lists/${ours.id}`, headers: p, payload: { shared: true } });
+    await patch({ assignedTo: ids.stranger });
+    expect(db.prepare('SELECT assigned_to FROM todo_items').get()).toEqual({ assigned_to: ids.stranger });
+    deleteUser(db, ids.stranger);
+    expect(db.prepare('SELECT assigned_to FROM todo_items').get()).toEqual({ assigned_to: null });
+  });
+
   it('sends live updates for shared lists to everyone and for personal lists to the owner only', async () => {
     await app.listen({ port: 0, host: '127.0.0.1' });
     const port = (app.server.address() as any).port;

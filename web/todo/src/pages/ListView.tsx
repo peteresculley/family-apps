@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Dialog } from '../../../shared/Dialog';
 import { Menu } from '../../../shared/Menu';
 import { back, navigate } from '../../../shared/router';
-import type { TodoItem } from '../api';
-import { addItem, clearDone, deleteItem, deleteList, editItem, loadItems, toggleItem, updateList, useStore } from '../store';
+import type { TodoItem, TodoList } from '../api';
+import { addItem, assignItem, clearDone, deleteItem, deleteList, editItem, loadItems, toggleItem, updateList, useStore } from '../store';
 
 export function ListView({ id }: { id: number }) {
   const list = useStore((s) => s.lists.find((l) => l.id === id));
@@ -96,7 +96,7 @@ export function ListView({ id }: { id: number }) {
           <>
             <ul className="items">
               {open.map((i) => (
-                <Item key={i.id} item={i} />
+                <Item key={i.id} item={i} list={list} />
               ))}
             </ul>
             {open.length === 0 && <p className="hint">{done.length ? 'All done 🎉' : 'Nothing here yet.'}</p>}
@@ -113,7 +113,7 @@ export function ListView({ id }: { id: number }) {
                 {showDone && (
                   <ul className="items done">
                     {done.map((i) => (
-                      <Item key={i.id} item={i} />
+                      <Item key={i.id} item={i} list={list} />
                     ))}
                   </ul>
                 )}
@@ -127,7 +127,7 @@ export function ListView({ id }: { id: number }) {
   );
 }
 
-function Item({ item }: { item: TodoItem }) {
+function Item({ item, list }: { item: TodoItem; list: TodoList }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(item.text);
 
@@ -162,10 +162,40 @@ function Item({ item }: { item: TodoItem }) {
           {item.text}
         </button>
       )}
+      <Assignee item={item} list={list} />
       <button className="icon remove" aria-label={`Delete ${item.text}`} onClick={() => deleteItem(item)}>
         ✕
       </button>
     </li>
+  );
+}
+
+/** Who the item is assigned to: a person outline when nobody, else their initial. Opens a picker. */
+function Assignee({ item, list }: { item: TodoItem; list: TodoList }) {
+  const people = useStore((s) => s.people);
+  const me = useStore((s) => s.me);
+  // On a personal list only its owner (you) can be assigned.
+  const choices = list.shared ? people : people.filter((p) => p.id === me?.id);
+  const who = people.find((p) => p.id === item.assignedTo);
+  const mark = (on: boolean) => (on ? '✓ ' : '\u2003');
+  return (
+    <Menu
+      label={who ? `Assigned to ${who.displayName}` : 'Assign'}
+      button={
+        who ? (
+          <span className="assignee">{who.displayName.trim().charAt(0).toUpperCase() || '?'}</span>
+        ) : (
+          <PersonIcon />
+        )
+      }
+      items={[
+        { label: `${mark(item.assignedTo === null)}Nobody`, onClick: () => assignItem(item, null) },
+        ...choices.map((p) => ({
+          label: `${mark(item.assignedTo === p.id)}${p.id === me?.id ? `${p.displayName} (me)` : p.displayName}`,
+          onClick: () => assignItem(item, p.id),
+        })),
+      ]}
+    />
   );
 }
 
@@ -200,6 +230,13 @@ function RenameDialog({ title, onSave, onClose }: { title: string; onSave: (t: s
     </Dialog>
   );
 }
+
+const PersonIcon = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="8" r="4" />
+    <path d="M4 21c0-4 4-6 8-6s8 2 8 6" />
+  </svg>
+);
 
 const BackIcon = () => (
   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
