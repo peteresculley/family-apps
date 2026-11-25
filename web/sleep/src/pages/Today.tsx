@@ -97,17 +97,16 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** The big button logs "now"; "Earlier…" lets you pick a time in the last day. */
+const AGO_MINUTES = [5, 10, 15];
+
+/** The big button logs "now"; the row below logs 5, 10 or 15 minutes ago. */
 function QuickLog({ label, minTime, onLog }: { label: string; minTime: number; onLog: (t: number) => Promise<unknown> }) {
   const [busy, setBusy] = useState(false);
-  const [picking, setPicking] = useState(false);
-  const [time, setTime] = useState('');
 
   async function log(t: number) {
     setBusy(true);
     try {
       await onLog(t);
-      setPicking(false);
     } catch {
       // the store shows the error
     } finally {
@@ -115,46 +114,25 @@ function QuickLog({ label, minTime, onLog }: { label: string; minTime: number; o
     }
   }
 
-  /** "HH:MM" → the most recent moment with that clock time (today, or yesterday if that's in the future). */
-  function fromClock(hhmm: string) {
-    const [h, m] = hhmm.split(':').map(Number);
-    const d = new Date();
-    d.setHours(h, m, 0, 0);
-    if (d.getTime() > Date.now()) d.setDate(d.getDate() - 1);
-    return d.getTime();
-  }
-
-  const picked = time ? fromClock(time) : null;
   return (
     <div className="quick-log">
-      {!picking ? (
-        <>
-          <button className="big-button" disabled={busy} onClick={() => log(Date.now())}>
-            {label}
-          </button>
+      <button className="big-button" disabled={busy} onClick={() => log(Date.now())}>
+        {label}
+      </button>
+      <div className="ago-row">
+        {AGO_MINUTES.map((m) => (
           <button
-            className="ghost"
-            onClick={() => {
-              const d = new Date();
-              setTime(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
-              setPicking(true);
-            }}
+            key={m}
+            className="ago-button"
+            aria-label={`${label} ${m} minutes ago`}
+            // Can't log a time before the last entry (e.g. waking before falling asleep).
+            disabled={busy || Date.now() - m * 60_000 < minTime}
+            onClick={() => log(Date.now() - m * 60_000)}
           >
-            Earlier…
+            {m} min ago
           </button>
-        </>
-      ) : (
-        <div className="pick-time">
-          <input className="text-input" type="time" value={time} onChange={(e) => setTime(e.target.value)} autoFocus />
-          <button className="primary" disabled={busy || !picked || picked < minTime} onClick={() => picked && log(picked)}>
-            {label} at {picked ? formatTime(picked) : '…'}
-          </button>
-          <button className="ghost" onClick={() => setPicking(false)}>
-            Cancel
-          </button>
-          {picked !== null && picked < minTime && <p className="error small">That's before the last entry.</p>}
-        </div>
-      )}
+        ))}
+      </div>
     </div>
   );
 }
