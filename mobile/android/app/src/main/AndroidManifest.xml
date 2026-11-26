@@ -25,11 +25,17 @@
 
         </activity>
 
-        <!-- Full-screen RTSP camera view, opened from the web page through RtspPlayerPlugin. -->
+        <!-- Full-screen RTSP camera view, opened from the web page through RtspPlayerPlugin. It can shrink into a
+             floating picture-in-picture window. Its own task, so the app itself stays usable next to that window. -->
         <activity
             android:name=".RtspPlayerActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:theme="@style/CameraTheme"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.camera"
+            android:excludeFromRecents="true"
             android:exported="false" />
 
         <provider

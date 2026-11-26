@@ -86,7 +86,9 @@ as usual updates them too. A new APK is only needed when something in `mobile/` 
 What they add over the PWAs:
 - **Sleep: the baby camera.** A camera button opens the camera's RTSP stream full screen, with sound. Browsers
   can't play RTSP, so the phone plays it directly from the camera. It works on the home Wi-Fi, and nothing goes
-  through the server. The camera address (**⋮ → Camera address**) is saved on that phone only.
+  through the server. The camera address (**⋮ → Camera address**) is saved on that phone only. The minimize
+  button, Back, or going home shrinks it into a floating window that keeps playing, with sound, while you use the
+  phone; drag the window to the bottom (or tap it, then ✕) to close it.
 - Each app has its own sign-in, separate from the browser and from the other apps.
 
 **Build** (on a laptop; needs Node 22, JDK 21 and the Android SDK, by default at `~/Android/Sdk`):
