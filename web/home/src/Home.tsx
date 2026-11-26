@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ApiError, authApi, request, signOut, type User } from '../../shared/api';
+import { isNativeApp } from '../../shared/native';
 import { Login } from './Login';
 
 const APPS = [
@@ -66,11 +67,56 @@ export function Home() {
         ))}
       </ul>
       <p className="tip">Open an app, then use your browser's “Install app” or “Add to Home screen” to put it on your phone.</p>
+      {!isNativeApp && <AndroidApps />}
       <Connections />
       <button className="ghost" onClick={() => confirm('Sign out on this device?') && signOut()}>
         Sign out
       </button>
     </main>
+  );
+}
+
+interface Apk {
+  app: string;
+  size: number;
+  updatedAt: number;
+}
+
+/** The Android apps (mobile/) the server has, for installing by hand; hidden when there are none. */
+function AndroidApps() {
+  const [apks, setApks] = useState<Apk[]>([]);
+  useEffect(() => {
+    request<{ apks: Apk[] }>('GET', '/api/apks')
+      .then((r) => setApks(r.apks))
+      .catch(() => {});
+  }, []);
+  if (!apks.length) return null;
+
+  const names: Record<string, string> = { messages: 'Messages', todo: 'To-do', sleep: 'Sleep' };
+  const date = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  return (
+    <section className="connections">
+      <h2>Android apps</h2>
+      <p className="tip">
+        Needed for the baby camera in Sleep. Each app signs in separately. Open the file on the phone to install it,
+        allowing installs from your browser if asked. Reinstall the same way when the date here changes.
+      </p>
+      <ul>
+        {apks.map((a) => (
+          <li key={a.app}>
+            <span>
+              <strong>{names[a.app] ?? a.app}</strong>
+              <small>
+                {date(a.updatedAt)} · {(a.size / 1024 / 1024).toFixed(0)} MB
+              </small>
+            </span>
+            <a className="ghost" href={`/apk/${a.app}.apk`} download>
+              Download
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

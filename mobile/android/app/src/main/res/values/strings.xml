@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <!-- app_name comes from each flavor in app/build.gradle. -->
+    <string name="title_activity_main">@string/app_name</string>
+    <string name="package_name">family.apps</string>
+    <string name="custom_url_scheme">family.apps</string>
+</resources>

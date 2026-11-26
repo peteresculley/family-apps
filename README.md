@@ -77,6 +77,35 @@ Tests: `npm test`.
    and choose ⋮ → **Install app** (or "Add to Home screen"). Each one installs separately.
 5. Backups: put `deploy/backup.sh` in cron (see the comments in the file) and copy the archives off the server.
 
+## Android apps (and the baby camera)
+
+`mobile/` builds three Android apps, Messages, To-do and Sleep, as an alternative to installing the PWAs. Each is a
+thin [Capacitor](https://capacitorjs.com) shell that shows the live web app from your server. Deploying the server
+as usual updates them too. A new APK is only needed when something in `mobile/` changes.
+
+What they add over the PWAs:
+- **Sleep: the baby camera.** A camera button opens the camera's RTSP stream full screen, with sound. Browsers
+  can't play RTSP, so the phone plays it directly from the camera. It works on the home Wi-Fi, and nothing goes
+  through the server. The camera address (**⋮ → Camera address**) is saved on that phone only.
+- Each app has its own sign-in, separate from the browser and from the other apps.
+
+**Build** (on a laptop; needs Node 22, JDK 21 and the Android SDK, by default at `~/Android/Sdk`):
+```bash
+cd mobile && npm install
+printf 'SERVER_URL=https://chat.example.com\nUPLOAD_TO=me@server:messages/data/apks/\n' > .env
+npm run build      # → mobile/dist/messages.apk, todo.apk, sleep.apk
+npm run upload     # scp them to the server (first time: mkdir -p data/apks on the server)
+```
+The first build creates the signing key, `mobile/release.jks` + `mobile/keystore.properties`. **Back both up.**
+Android only installs an update signed with the same key. Without it, you'd have to uninstall the apps and sign in
+again.
+
+**Install:** on the phone, open the home page in Chrome. Under **Android apps**, tap **Download**, open the file
+and allow installs from Chrome when asked. To update, download and open it again; you stay signed in.
+
+The SDK: unzip Google's [command-line tools](https://developer.android.com/studio#command-line-tools-only) to
+`~/Android/Sdk/cmdline-tools/latest`, then `sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"`.
+
 ## Use from Claude or ChatGPT
 
 The server is a remote MCP server at `https://<your domain>/mcp`. An AI assistant connected to it can use
@@ -131,6 +160,7 @@ web/messages/  React + Vite PWA: chat
 web/todo/      React + Vite PWA: to-do lists
 web/sleep/     React + Vite PWA: sleep tracking
 web/shared/    API client, live updates, dialogs, base styles and Vite config used by the apps
+mobile/        Android apps: Capacitor shells around the web apps, plus the RTSP camera player
 deploy/   docker-compose + Caddy (HTTPS) + backup script
 examples/ echo bot
 ```
@@ -138,4 +168,5 @@ examples/ echo bot
 ## Not yet
 
 - **Push notifications** (Web Push). Today the phone only updates while the app is open, so this is the next thing to add.
-- A Capacitor-wrapped APK, read receipts, search, message edit/delete.
+- Read receipts, search, message edit/delete.
+- Listening to the camera with the screen off (needs a foreground service in the Android app).

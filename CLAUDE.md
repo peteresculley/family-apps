@@ -44,6 +44,17 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   `server/src/sleepDays.ts`). A "day" runs from `DAY_START_HOUR` (19:00, 7 pm) to 19:00 the next day; sleeps
   starting 19:00–06:00 count as night. The server stores epoch-ms start/end times; the MCP tools use its `TZ`.
 
+### Android apps (`mobile/`, Capacitor 8, not an npm workspace)
+- One Gradle project, three product flavors (`messages`, `todo`, `sleep`) = three apps (`family.apps.<flavor>`).
+  Each loads the live site via Capacitor `server.url` (`https://<host>/c/` etc.), so web changes need no new APK.
+- `mobile/build.mjs` (`npm run build` in `mobile/`) writes the gitignored `android/app/src/<flavor>/` (capacitor
+  config with `SERVER_URL` from `mobile/.env`, icon from `web/<app>/public/icon-maskable-512.png`, colour), creates
+  the signing key on first run, and outputs `mobile/dist/<flavor>.apk`. Phones download them from the home page;
+  the server serves `<data>/apks/<app>.apk` (`server/src/apks.ts`).
+- Native code in `android/app/src/main/java/family/apps/`: `MainActivity` (downloads), `RtspPlayerPlugin` +
+  `RtspPlayerActivity` (Media3 RTSP player). The web side detects the app via `web/shared/native.ts`;
+  keep plugin method signatures stable, since installed APKs only change when someone reinstalls.
+
 ## Commands
 - **Node 22 is required** (`.nvmrc`). A SessionStart hook (`.claude/hooks/use-nvmrc-node.sh`) puts it on
   PATH for Claude Code's Bash commands. If `node -v` still shows an older version, run
@@ -55,5 +66,5 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 - Type-check a frontend: `npx tsc --noEmit -p web/<app>`.
 
 ## Deploy
-`Dockerfile` + `deploy/docker-compose.yml` (Caddy for HTTPS, `deploy/backup.sh`). Adding a new app means
+`Dockerfile` + `deploy/docker-compose.yml` (Caddy for HTTPS, `deploy/backup.sh`). `mobile/` is not part of the image. Adding a new app means
 updating the root `package.json` workspaces and `build` script, the `Dockerfile` COPY lines, and `sites.ts`.

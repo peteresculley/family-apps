@@ -27,3 +27,4 @@
 }
 .connections li span { display: flex; flex-direction: column; }
 .connections small { color: var(--muted); font-size: 0.85rem; }
+.connections a.ghost { text-decoration: none; }

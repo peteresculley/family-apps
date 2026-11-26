@@ -1,0 +1,85 @@
+apply plugin: 'com.android.application'
+
+// Build with mobile/build.mjs, which writes each flavor's src/<flavor>/ (server URL, icon, colour) and
+// passes the version. One project, three apps: each flavor is its own app with its own sign-in.
+
+def keystoreProps = new Properties()
+def keystoreFile = rootProject.file('../keystore.properties')
+if (keystoreFile.exists()) keystoreFile.withInputStream { keystoreProps.load(it) }
+
+android {
+    namespace = "family.apps"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "family.apps"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode((project.findProperty('versionCode') ?: '1') as int)
+        versionName project.findProperty('versionName') ?: 'dev'
+        // Plain http:// is only for testing against a laptop (SERVER_URL=http://…); build.mjs sets it then.
+        manifestPlaceholders = [usesCleartextTraffic: project.findProperty('cleartext') ?: 'false']
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+
+    flavorDimensions = ['app']
+    productFlavors {
+        messages {
+            dimension 'app'
+            applicationId 'family.apps.messages'
+            resValue 'string', 'app_name', 'Messages'
+        }
+        todo {
+            dimension 'app'
+            applicationId 'family.apps.todo'
+            resValue 'string', 'app_name', 'To-do'
+        }
+        sleep {
+            dimension 'app'
+            applicationId 'family.apps.sleep'
+            resValue 'string', 'app_name', 'Sleep'
+        }
+    }
+
+    signingConfigs {
+        release {
+            if (keystoreProps['storeFile']) {
+                storeFile rootProject.file("../${keystoreProps['storeFile']}")
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.release
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation "androidx.media3:media3-exoplayer:$media3Version"
+    implementation "androidx.media3:media3-exoplayer-rtsp:$media3Version"
+    implementation "androidx.media3:media3-ui:$media3Version"
+    implementation project(':capacitor-android')
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'

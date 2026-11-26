@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Menu } from '../../shared/Menu';
 import { navigate, usePath } from '../../shared/router';
 import { formatAge } from './analysis';
+import { cameraAvailable, cameraUrl, playCamera } from './camera';
+import { CameraDialog } from './pages/CameraDialog';
 import { ChildDialog } from './pages/ChildDialog';
 import { Today } from './pages/Today';
 import { Trends } from './pages/Trends';
@@ -34,7 +36,7 @@ function Main() {
   const childId = useStore((s) => s.childId);
   const connected = useStore((s) => s.connected);
   const path = usePath();
-  const [dialog, setDialog] = useState<'add' | 'edit' | null>(null);
+  const [dialog, setDialog] = useState<'add' | 'edit' | 'camera' | null>(null);
   const child = children.find((c) => c.id === childId);
 
   return (
@@ -54,12 +56,26 @@ function Main() {
         {child?.birthDate && <span className="age">{formatAge(child.birthDate)}</span>}
         <span className="spacer" />
         {!connected && <span className="status">connecting…</span>}
+        {cameraAvailable && (
+          <button
+            className="icon"
+            aria-label="Camera"
+            title="Camera"
+            onClick={() => (cameraUrl() ? playCamera().catch(() => setDialog('camera')) : setDialog('camera'))}
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M15 10l5-3v10l-5-3z" />
+              <rect x="3" y="6" width="12" height="12" rx="2" />
+            </svg>
+          </button>
+        )}
         <Menu
           items={[
             ...(child
               ? [{ label: `Edit ${child.name}`, onClick: () => setDialog('edit') }]
               : []),
             { label: 'Add a child', onClick: () => setDialog('add') },
+            ...(cameraAvailable ? [{ label: 'Camera address', onClick: () => setDialog('camera') }] : []),
             { label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() },
           ]}
         />
@@ -89,6 +105,7 @@ function Main() {
         )}
       </main>
       {dialog === 'add' && <ChildDialog onClose={() => setDialog(null)} />}
+      {dialog === 'camera' && <CameraDialog onClose={() => setDialog(null)} />}
       {dialog === 'edit' && child && (
         <ChildDialog
           child={child}

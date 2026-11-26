@@ -451,6 +451,32 @@ describe('web app routes', () => {
   });
 });
 
+describe('android apps', () => {
+  it('lists and serves the APKs in <data>/apks to people only', async () => {
+    const headers = await login('peter', 'password-1');
+    const list = async () => (await app.inject({ url: '/api/apks', headers })).json().apks;
+    expect(await list()).toEqual([]);
+
+    fs.mkdirSync(path.join(dir, 'apks'));
+    fs.writeFileSync(path.join(dir, 'apks', 'sleep.apk'), 'PK-sleep');
+    fs.writeFileSync(path.join(dir, 'apks', 'other.apk'), 'PK-other');
+    expect(await list()).toEqual([{ app: 'sleep', size: 8, updatedAt: expect.any(Number) }]);
+
+    const res = await app.inject({ url: '/apk/sleep.apk', headers });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toBe('PK-sleep');
+    expect(res.headers['content-type']).toBe('application/vnd.android.package-archive');
+    expect(res.headers['content-disposition']).toBe('attachment; filename="family-sleep.apk"');
+
+    for (const url of ['/apk/todo.apk', '/apk/other.apk', '/apk/..%2Fapks%2Fsleep.apk'])
+      expect((await app.inject({ url, headers })).statusCode, url).toBe(404);
+    expect((await app.inject({ url: '/apk/sleep.apk' })).statusCode).toBe(401);
+    expect((await app.inject({ url: '/api/apks' })).statusCode).toBe(401);
+    const bot = { authorization: `Bearer ${createApiToken(db, ids.bot, 'test')}` };
+    expect((await app.inject({ url: '/apk/sleep.apk', headers: bot })).statusCode).toBe(403);
+  });
+});
+
 describe('todo', () => {
   const asPeter = () => login('peter', 'password-1');
   const create = (headers: object, payload: object) => app.inject({ method: 'POST', url: '/api/todo/lists', headers, payload });

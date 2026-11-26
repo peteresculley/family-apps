@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.env
+# The signing key. Back these two up somewhere safe: without them, phones can't update the apps.
+keystore.properties
+*.jks

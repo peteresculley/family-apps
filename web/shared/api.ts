@@ -1,3 +1,5 @@
+import { isNativeApp } from './native';
+
 export interface User {
   id: number;
   username: string;
@@ -43,9 +45,13 @@ export function goToLogin() {
   location.replace(`/?next=${encodeURIComponent(location.pathname)}`);
 }
 
-/** Sign out on this device (all apps share the session) and land on the sign-in page. */
+/**
+ * Sign out on this device (all apps share the session) and land on the sign-in page. In an Android app,
+ * which only shows its own app, signing in again comes back here.
+ */
 export async function signOut() {
   await authApi.logout().catch(() => {});
   if ('caches' in window) await caches.delete('attachments').catch(() => {});
-  location.replace('/');
+  const base = import.meta.env.BASE_URL;
+  location.replace(isNativeApp && base !== '/' ? `/?next=${encodeURIComponent(base)}` : '/');
 }
