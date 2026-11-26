@@ -97,7 +97,7 @@ npm run build      # → mobile/dist/messages.apk, todo.apk, sleep.apk
 npm run upload     # scp them to the server (first time: mkdir -p data/apks on the server)
 ```
 The first build creates the signing key, `mobile/release.jks` + `mobile/keystore.properties`. **Back both up.**
-Android only installs an update signed with the same key. Without it, you'd have to uninstall the apps and sign in
+(A copy is kept on the server in `/root/backups/android-signing/`, root-only.) Android only installs an update signed with the same key. Without it, you'd have to uninstall the apps and sign in
 again.
 
 **Install:** on the phone, open the home page in Chrome. Under **Android apps**, tap **Download**, open the file
