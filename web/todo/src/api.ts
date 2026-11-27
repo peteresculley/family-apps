@@ -58,8 +58,8 @@ export const api = {
 
   shopping: () => request<{ items: ShoppingItem[] }>('GET', '/api/shopping/items'),
   shoppingHistory: () => request<{ items: ShoppingPast[] }>('GET', '/api/shopping/history'),
-  addShopping: (text: string, labels?: string[]) =>
-    request<{ item: ShoppingItem; existing?: boolean; matched?: boolean }>('POST', '/api/shopping/items', { text, labels }),
+  addShopping: (text: string, quantity: string) =>
+    request<{ item: ShoppingItem; existing?: boolean; matched?: boolean }>('POST', '/api/shopping/items', { text, quantity }),
   updateShopping: (id: number, patch: { text?: string; labels?: string[]; quantity?: string; bought?: boolean }) =>
     request<{ item: ShoppingItem }>('PATCH', `/api/shopping/items/${id}`, patch),
   deleteShopping: (id: number) => request('DELETE', `/api/shopping/items/${id}`),

@@ -139,7 +139,14 @@ export function registerShoppingRoutes(app: FastifyInstance, db: DB, hub: Hub) {
       const open = db
         .prepare('SELECT id FROM shopping_items WHERE name_key = ? AND bought_at IS NULL AND cleared_at IS NULL ORDER BY id LIMIT 1')
         .get(key) as { id: number } | undefined;
-      if (open) return { item: getItem(db, open.id), existing: true };
+      if (open) {
+        // Already on the list: a quantity given now replaces the old one.
+        if (quantity) {
+          db.prepare('UPDATE shopping_items SET quantity = ? WHERE id = ?').run(quantity, open.id);
+          changed();
+        }
+        return { item: getItem(db, open.id), existing: true };
+      }
       const last = db.prepare('SELECT labels FROM shopping_items WHERE name_key = ? ORDER BY id DESC LIMIT 1').get(key) as
         | { labels: string }
         | undefined;

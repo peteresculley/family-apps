@@ -14,14 +14,14 @@ import {
 
 type Sort = 'added' | 'name' | 'label';
 const SORTS: { value: Sort; label: string }[] = [
+  { value: 'added', label: 'Order added' },
   { value: 'label', label: 'By label' },
   { value: 'name', label: 'A–Z' },
-  { value: 'added', label: 'Order added' },
 ];
 const SORT_KEY = 'todo.shopping.sort';
 const savedSort = (): Sort => {
   const v = localStorage.getItem(SORT_KEY);
-  return SORTS.some((s) => s.value === v) ? (v as Sort) : 'label';
+  return SORTS.some((s) => s.value === v) ? (v as Sort) : 'added';
 };
 
 const byName = (a: { text: string }, b: { text: string }) => a.text.localeCompare(b.text, undefined, { sensitivity: 'base' });
@@ -159,6 +159,7 @@ function AddItem() {
   const items = useStore((s) => s.shopping);
   const history = useStore((s) => s.history);
   const [text, setText] = useState('');
+  const [quantity, setQuantity] = useState('');
   const [focused, setFocused] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
@@ -184,12 +185,16 @@ function AddItem() {
   async function add(t: string) {
     t = t.trim();
     if (!t) return;
+    const q = quantity.trim();
     setText('');
+    setQuantity('');
     input.current?.focus(); // keep the keyboard up for the next item
     try {
-      await addShopping(t);
+      await addShopping(t, q);
     } catch {
-      setText((cur) => cur || t); // give the text back so nothing is lost
+      // Give it back so nothing is lost.
+      setText((cur) => cur || t);
+      setQuantity((cur) => cur || q);
     }
   }
 
@@ -213,6 +218,16 @@ function AddItem() {
           maxLength={200}
           enterKeyHint="done"
           autoComplete="off"
+        />
+        <input
+          className="text-input qty-add"
+          placeholder="1"
+          value={quantity}
+          onChange={(e) => setQuantity(e.target.value)}
+          maxLength={30}
+          enterKeyHint="done"
+          autoComplete="off"
+          aria-label="Quantity"
         />
         <button className="primary" disabled={!text.trim()}>
           Add

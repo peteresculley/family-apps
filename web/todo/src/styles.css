@@ -100,6 +100,8 @@
 }
 .qty::placeholder { color: var(--muted); opacity: 0.45; }
 .qty:focus { border-color: var(--accent); background: var(--panel); }
+.add-row .qty-add { flex: 0 0 64px; width: 64px; text-align: center; }
+.qty-add::placeholder { color: var(--muted); opacity: 0.45; }
 .qty-done { color: var(--muted); font-size: 0.9rem; padding: 0 4px; }
 .label-editor { display: flex; flex-direction: column; gap: 8px; }
 .field-name { font-size: 0.85rem; color: var(--muted); }

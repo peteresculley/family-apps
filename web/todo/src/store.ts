@@ -198,11 +198,13 @@ async function attemptShopping(f: () => Promise<unknown>) {
   void refreshShopping(); // the history changes too
 }
 
-/** Adds an item; without labels the server reuses those from the last time it was bought. */
-export async function addShopping(text: string, labels?: string[]) {
-  const res = await api.addShopping(text, labels);
-  patchShopping((items) => (items.some((i) => i.id === res.item.id) ? items : [...items, res.item]));
-  if (res.existing) set({ error: `${res.item.text} is already on the list` });
+/** Adds an item; the server reuses its labels from the last time it was bought. */
+export async function addShopping(text: string, quantity = '') {
+  const res = await api.addShopping(text, quantity);
+  patchShopping((items) =>
+    items.some((i) => i.id === res.item.id) ? items.map((i) => (i.id === res.item.id ? res.item : i)) : [...items, res.item],
+  );
+  if (res.existing) set({ error: `${res.item.text} is already on the list${quantity.trim() ? ', quantity updated' : ''}` });
   void refreshShopping();
   return res;
 }

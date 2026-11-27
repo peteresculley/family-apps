@@ -635,7 +635,8 @@ describe('shopping', () => {
     // The same thing again, while it's still on the list: no duplicate.
     const again = await add(w, { text: 'milk' });
     expect(again.statusCode).toBe(200);
-    expect(again.json()).toMatchObject({ existing: true, item: { id: milk.id } });
+    expect(again.json()).toMatchObject({ existing: true, item: { id: milk.id, quantity: '' } });
+    expect((await add(w, { text: 'Milk', quantity: '2' })).json()).toMatchObject({ existing: true, item: { id: milk.id, quantity: '2' } });
 
     // Bought, then cleared: off the list, but in the history.
     expect((await patch(w, milk.id, { bought: true })).json().item).toMatchObject({ bought: true });
