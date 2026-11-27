@@ -61,7 +61,7 @@ export function Shopping() {
   const activeFilter = filter && openLabels.some((l) => nameKey(l) === nameKey(filter)) ? filter : null;
   const shown = activeFilter ? open.filter((i) => hasLabel(i, activeFilter)) : open;
 
-  // In label order, each item goes under its first label; unlabelled ones come last.
+  // By label: each item goes under its first label (labels A–Z, unlabelled last), in the order added within each.
   const groups: { title: string | null; items: ShoppingItem[] }[] =
     sort === 'added'
       ? [{ title: null, items: shown }]
@@ -81,9 +81,8 @@ export function Shopping() {
               map.set(nameKey(first), g);
             }
             const out: { title: string | null; items: ShoppingItem[] }[] = [...map.values()]
-              .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))
-              .map((g) => ({ ...g, items: g.items.sort(byName) }));
-            if (none.length) out.push({ title: map.size ? 'No label' : null, items: none.sort(byName) });
+              .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
+            if (none.length) out.push({ title: map.size ? 'No label' : null, items: none });
             return out;
           })();
 
