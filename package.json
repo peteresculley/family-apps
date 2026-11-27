@@ -1,5 +1,5 @@
 {
-  "name": "personal-messaging",
+  "name": "family-apps",
   "private": true,
   "workspaces": [
     "server",
