@@ -89,6 +89,9 @@ What they add over the PWAs:
   through the server. The camera address (**⋮ → Camera address**) is saved on that phone only. The minimize
   button, Back, or going home shrinks it into a floating window that keeps playing, with sound, while you use the
   phone; drag the window to the bottom (or tap it, then ✕) to close it.
+  If no new picture has arrived for 2 seconds, a big red **NOT LIVE** sign covers it, saying how long it has been.
+  The app reconnects by itself (a full reset, like closing and reopening it) when the picture stops for 3 seconds,
+  a connection shows nothing within 10 seconds, or the stream fails. Tap the sign to reconnect at once.
 - Each app has its own sign-in, separate from the browser and from the other apps.
 
 **Build** (on a laptop; needs Node 22, JDK 21 and the Android SDK, by default at `~/Android/Sdk`):
