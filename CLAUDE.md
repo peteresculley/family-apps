@@ -12,7 +12,7 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 | Sign-in + app list | `/` | `web/home/` | `auth.ts`, login routes in `routes.ts` | `users`, `sessions` |
 | AI assistants (MCP) | `/mcp`, `/oauth/*`, `/.well-known/*` | consent page in `oauth.ts`; list on `web/home/` | `oauth.ts`, `mcp.ts` | `oauth_clients`, `oauth_codes`, `oauth_grants`, `oauth_tokens` |
 | Messages | `/c/` (chats `/c/<id>`) | `web/messages/` | `routes.ts`, `uploads.ts`, `webhook.ts` | `conversations`, `members`, `messages`, `attachments`, `api_tokens` |
-| To-do | `/t/` (lists `/t/<id>`) | `web/todo/` | `todo.ts` | `todo_lists`, `todo_items` |
+| To-do | `/t/` = Shopping, `/t/lists` = to-do lists (`/t/<id>`) | `web/todo/` | `shopping.ts`, `todo.ts` | `shopping_items`, `todo_lists`, `todo_items` |
 | Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts` | `children`, `sleeps`, `cameras` |
 
 ### Server (`server/src/`, Fastify + better-sqlite3)
@@ -28,6 +28,8 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   after an OAuth sign-in + consent page. Tokens (`pmo_…`, auth method `'oauth'`) act as that person. Each tool calls
   the REST API through `app.inject` with the caller's token, so new REST rules apply to the tools automatically.
   When adding app features, consider adding a matching tool in `mcp.ts`.
+- `shopping.ts`: the one shared shopping list. Bought items are cleared, not deleted (`cleared_at`): they are the
+  buying history. A new item without labels copies them from the latest row with the same `name_key`.
 - `sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
 - `store.ts`: shared helpers (`HttpError`, `now`, `personIds`, session pruning).
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.

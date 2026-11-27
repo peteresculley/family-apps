@@ -1,7 +1,7 @@
 import { ApiError, goToLogin, signOut, type User } from '../../shared/api';
 import { startLive } from '../../shared/live';
 import { createStore } from '../../shared/store';
-import { api, type TodoItem, type TodoList } from './api';
+import { api, type ShoppingItem, type ShoppingPast, type TodoItem, type TodoList } from './api';
 
 interface State {
   phase: 'loading' | 'ready';
@@ -11,6 +11,10 @@ interface State {
   lists: TodoList[];
   /** Items per list, for lists that have been opened. */
   items: Record<number, TodoItem[]>;
+  /** The shopping list: open items, then bought ones not yet cleared. */
+  shopping: ShoppingItem[];
+  /** Everything ever on the shopping list, most often first. */
+  history: ShoppingPast[];
   connected: boolean;
   error: string | null;
 }
@@ -21,6 +25,8 @@ export const store = createStore<State>({
   people: [],
   lists: [],
   items: {},
+  shopping: [],
+  history: [],
   connected: false,
   error: null,
 });
@@ -46,12 +52,18 @@ export function logout() {
 }
 
 async function enter(me: User) {
-  const [{ lists }, { users }] = await Promise.all([api.lists(), api.users()]);
-  set({ phase: 'ready', me, lists, people: users.filter((u) => !u.isBot) });
+  const [{ lists }, { users }, shop, past] = await Promise.all([api.lists(), api.users(), api.shopping(), api.shoppingHistory()]);
+  set({ phase: 'ready', me, lists, people: users.filter((u) => !u.isBot), shopping: shop.items, history: past.items });
   stopLive?.();
   stopLive = startLive({
-    onEvent: (evt) => evt.type === 'todo.changed' && void refresh(evt.listId),
-    onReconnect: () => void refresh(),
+    onEvent: (evt) => {
+      if (evt.type === 'todo.changed') void refresh(evt.listId);
+      if (evt.type === 'shopping.changed') void refreshShopping();
+    },
+    onReconnect: () => {
+      void refresh();
+      void refreshShopping();
+    },
     onStatus: (connected) => set({ connected }),
     onUnauthorized: () => void boot(),
   });
@@ -155,6 +167,71 @@ export async function updateList(id: number, patch: { title?: string; shared?: b
 export async function deleteList(id: number) {
   await api.deleteList(id);
   set((s) => ({ lists: s.lists.filter((l) => l.id !== id) }));
+}
+
+// ---------- shopping ----------
+
+/** Same as the server: case and spacing don't matter when matching names. */
+export const nameKey = (text: string) => text.toLocaleLowerCase().replace(/\s+/g, ' ').trim();
+
+export async function refreshShopping() {
+  const [shop, past] = await Promise.all([api.shopping(), api.shoppingHistory()]);
+  set({ shopping: shop.items, history: past.items });
+}
+
+/** Same order as the server: open items in the order added, then bought ones, latest first. */
+const sortShopping = (items: ShoppingItem[]) =>
+  [...items].sort((a, b) =>
+    a.bought !== b.bought ? (a.bought ? 1 : -1) : a.bought ? (b.boughtAt ?? 0) - (a.boughtAt ?? 0) || b.id - a.id : a.id - b.id,
+  );
+
+function patchShopping(f: (items: ShoppingItem[]) => ShoppingItem[]) {
+  set((s) => ({ shopping: sortShopping(f(s.shopping)) }));
+}
+
+async function attemptShopping(f: () => Promise<unknown>) {
+  try {
+    await f();
+  } catch (e) {
+    set({ error: e instanceof Error ? e.message : 'Something went wrong' });
+  }
+  void refreshShopping(); // the history changes too
+}
+
+/** Adds an item; without labels the server reuses those from the last time it was bought. */
+export async function addShopping(text: string, labels?: string[]) {
+  const res = await api.addShopping(text, labels);
+  patchShopping((items) => (items.some((i) => i.id === res.item.id) ? items : [...items, res.item]));
+  if (res.existing) set({ error: `${res.item.text} is already on the list` });
+  void refreshShopping();
+  return res;
+}
+
+export function toggleBought(item: ShoppingItem) {
+  const bought = !item.bought;
+  patchShopping((items) => items.map((i) => (i.id === item.id ? { ...i, bought, boughtAt: bought ? Date.now() : null } : i)));
+  void attemptShopping(() => api.updateShopping(item.id, { bought }));
+}
+
+export function editShopping(item: ShoppingItem, patch: { text?: string; labels?: string[] }) {
+  patchShopping((items) => items.map((i) => (i.id === item.id ? { ...i, ...patch } : i)));
+  void attemptShopping(() => api.updateShopping(item.id, patch));
+}
+
+export function deleteShopping(item: ShoppingItem) {
+  patchShopping((items) => items.filter((i) => i.id !== item.id));
+  void attemptShopping(() => api.deleteShopping(item.id));
+}
+
+export function clearBought() {
+  patchShopping((items) => items.filter((i) => !i.bought));
+  void attemptShopping(() => api.clearBought());
+}
+
+/** Removes a name from the buying history, so it's no longer suggested. */
+export function forgetShopping(text: string) {
+  set((s) => ({ history: s.history.filter((h) => nameKey(h.text) !== nameKey(text)) }));
+  void attemptShopping(() => api.forgetShopping(text));
 }
 
 export const clearError = () => set({ error: null });

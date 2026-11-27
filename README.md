@@ -7,7 +7,7 @@ Each installs on Android as its own PWA and works in any laptop browser.
 |---|---|
 | `/` | Sign-in page; once signed in, it links to the three apps |
 | `/c/` | **Messages**: WhatsApp-style chat (below). Chats at `/c/<id>` |
-| `/t/` | **To-do**: shopping lists and small tasks. Each list is *personal* (only you) or *shared* (everyone); changes show up live. Lists at `/t/<id>` |
+| `/t/` | **To-do**, in two sections. **Shopping** (`/t/`): one family shopping list with labels (e.g. a shop or aisle), filter and sort; bought items are kept as history, so adding something bought before suggests it and brings back its labels. **To-do** (`/t/lists`): lists that are *personal* (only you) or *shared* (everyone), each at `/t/<id>`. Changes show up live. |
 | `/s/` | **Sleep**: log when each child falls asleep and wakes up, with daily totals, night vs naps, average bedtime / wake-up, average wake window and charts over 7, 14 or 30 days (`/s/trends`). Every person sees every child |
 
 Signing in once at `/` signs you in to all three. An app opened while signed out sends you to `/` and comes back
@@ -165,7 +165,7 @@ This prints an **API token** and a **webhook secret**.
 server/        Fastify API for all three apps, WebSocket hub, uploads, SQLite (src/), admin CLI (scripts/), tests (test/)
 web/home/      sign-in page and app list at /
 web/messages/  React + Vite PWA: chat
-web/todo/      React + Vite PWA: to-do lists
+web/todo/      React + Vite PWA: shopping list + to-do lists
 web/sleep/     React + Vite PWA: sleep tracking
 web/shared/    API client, live updates, dialogs, base styles and Vite config used by the apps
 mobile/        Android apps: Capacitor shells around the web apps, plus the RTSP camera player

@@ -420,6 +420,7 @@ describe('web app routes', () => {
         ['/c/12', 'messages'],
         ['/t/', 'todo'],
         ['/t/3', 'todo'],
+        ['/t/lists', 'todo'],
         ['/s/', 'sleep'],
         ['/s/trends', 'sleep'],
       ];
@@ -596,6 +597,72 @@ describe('todo', () => {
     expect(deletionPlan(db, ids.peter).removedLists.map((l) => l.name)).toEqual(['Mine']);
     deleteUser(db, ids.peter);
     expect(db.prepare('SELECT title FROM todo_lists').all()).toEqual([{ title: 'Ours' }]);
+  });
+});
+
+describe('shopping', () => {
+  const asPeter = () => login('peter', 'password-1');
+  const add = (headers: object, payload: object) => app.inject({ method: 'POST', url: '/api/shopping/items', headers, payload });
+  const patch = (headers: object, id: number, payload: object) =>
+    app.inject({ method: 'PATCH', url: `/api/shopping/items/${id}`, headers, payload });
+  const list = async (headers: object) => (await app.inject({ url: '/api/shopping/items', headers })).json().items;
+
+  it('is one list shared by every person, and not for bots', async () => {
+    const p = await asPeter();
+    const w = await login('wife', 'password-2');
+    const milk = (await add(p, { text: '  Milk ' })).json().item;
+    expect(milk).toMatchObject({ text: 'Milk', labels: [], bought: false, createdBy: ids.peter });
+    expect((await list(w)).map((i: any) => i.text)).toEqual(['Milk']);
+    expect((await add(p, { text: '  ' })).statusCode).toBe(400);
+    expect((await add(p, { text: 'x', labels: 'dairy' })).statusCode).toBe(400);
+    const token = createApiToken(db, ids.bot, null);
+    expect((await app.inject({ url: '/api/shopping/items', headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(403);
+  });
+
+  it('labels, buys, clears and remembers labels from the buying history', async () => {
+    const p = await asPeter();
+    const w = await login('wife', 'password-2');
+    const milk = (await add(p, { text: 'Milk', labels: [' Dairy ', 'dairy', '', 'Aldi'] })).json().item;
+    expect(milk.labels).toEqual(['Dairy', 'Aldi']);
+    const bread = (await add(p, { text: 'Bread' })).json().item;
+
+    // The same thing again, while it's still on the list: no duplicate.
+    const again = await add(w, { text: 'milk' });
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toMatchObject({ existing: true, item: { id: milk.id } });
+
+    // Bought, then cleared: off the list, but in the history.
+    expect((await patch(w, milk.id, { bought: true })).json().item).toMatchObject({ bought: true });
+    expect((await list(p)).map((i: any) => [i.text, i.bought])).toEqual([['Bread', false], ['Milk', true]]);
+    expect((await app.inject({ method: 'POST', url: '/api/shopping/clear-bought', headers: p })).json()).toEqual({ cleared: 1 });
+    expect((await list(p)).map((i: any) => i.text)).toEqual(['Bread']);
+
+    // Added again: it gets the labels it had last time.
+    const res = await add(w, { text: ' MILK ' });
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({ matched: true, item: { text: 'MILK', labels: ['Dairy', 'Aldi'] } });
+    // Relabelling it teaches the next match; labels given explicitly win.
+    await patch(p, res.json().item.id, { labels: ['Lidl'], bought: true });
+    await app.inject({ method: 'POST', url: '/api/shopping/clear-bought', headers: p });
+    expect((await add(p, { text: 'milk' })).json()).toMatchObject({ matched: true, item: { labels: ['Lidl'] } });
+    expect((await add(p, { text: 'Eggs', labels: ['Dairy'] })).json()).toMatchObject({ matched: false, item: { labels: ['Dairy'] } });
+
+    const history = (await app.inject({ url: '/api/shopping/history', headers: p })).json().items;
+    expect(history.map((h: any) => [h.text, h.count, h.labels])).toEqual([
+      ['milk', 3, ['Lidl']],
+      ['Eggs', 1, ['Dairy']],
+      ['Bread', 1, []],
+    ]);
+
+    // Forgetting a name removes its cleared history, not what's on the list.
+    const forget = await app.inject({ method: 'POST', url: '/api/shopping/history/forget', headers: p, payload: { text: 'Milk' } });
+    expect(forget.json()).toEqual({ removed: 2 });
+    expect((await list(p)).map((i: any) => i.text)).toEqual(['Bread', 'milk', 'Eggs']);
+
+    // Deleting is for mistakes: the item goes, history included.
+    expect((await app.inject({ method: 'DELETE', url: `/api/shopping/items/${bread.id}`, headers: w })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'DELETE', url: `/api/shopping/items/${bread.id}`, headers: w })).statusCode).toBe(404);
+    expect((await app.inject({ url: '/api/shopping/history', headers: p })).json().items.map((h: any) => h.text)).toEqual(['Eggs', 'milk']);
   });
 });
 
@@ -895,6 +962,19 @@ describe('AI assistants (OAuth + MCP)', () => {
     expect((await call(peter, 'get_todo_items', { list: 'Shopping' })).items.map((i: any) => i.text)).toEqual(['Eggs']);
     const row = db.prepare("SELECT created_by FROM todo_items WHERE text = 'Eggs'").get() as any;
     expect(row.created_by).toBe(ids.wife);
+
+    // Shopping: labels come back from the buying history.
+    await call(peter, 'add_shopping_items', { items: [{ text: 'Coffee', labels: ['Aldi'] }] });
+    await call(peter, 'update_shopping_item', { item: 'coff', bought: true });
+    await call(peter, 'clear_bought_items');
+    const again = await call(wife, 'add_shopping_items', { items: [{ text: 'coffee' }, { text: 'Coffee' }] });
+    expect(again.added).toEqual([
+      { id: expect.any(Number), text: 'coffee', labels: ['Aldi'], bought: false, labelsFromHistory: true },
+      { id: expect.any(Number), text: 'coffee', labels: ['Aldi'], bought: false, alreadyOnList: true },
+    ]);
+    const shop = await call(peter, 'get_shopping_list', { include_history: true });
+    expect(shop.items.map((i: any) => i.text)).toEqual(['coffee']);
+    expect(shop.history).toEqual([{ text: 'coffee', labels: ['Aldi'], times: 2 }]);
 
     // Sleep.
     db.prepare("INSERT INTO children (name, created_at) VALUES ('Ada', 0)").run();

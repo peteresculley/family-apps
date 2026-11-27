@@ -17,6 +17,11 @@ export function navigate(path: string, replace = false) {
 
 /** Go back if we navigated here inside the app, else to the app's start page (e.g. opened via a deep link). */
 export function back() {
+  backOr(import.meta.env.BASE_URL);
+}
+
+/** Like back(), but to `fallback` when there's nothing in the app to go back to. */
+export function backOr(fallback: string) {
   if (history.state?.inApp) history.back();
-  else navigate(import.meta.env.BASE_URL, true);
+  else navigate(fallback, true);
 }

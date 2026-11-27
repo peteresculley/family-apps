@@ -1,12 +1,10 @@
 import { useState, type FormEvent } from 'react';
-import { Menu } from '../../../shared/Menu';
 import { navigate } from '../../../shared/router';
 import type { TodoList } from '../api';
-import { createList, logout, useStore } from '../store';
+import { createList, useStore } from '../store';
 
 export function Lists({ activeId }: { activeId: number | null }) {
   const lists = useStore((s) => s.lists);
-  const connected = useStore((s) => s.connected);
   const [title, setTitle] = useState('');
   const [shared, setShared] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -41,15 +39,10 @@ export function Lists({ activeId }: { activeId: number | null }) {
 
   return (
     <aside className="side">
-      <header className="bar">
-        <h1>Lists</h1>
-        {!connected && <span className="status">connecting…</span>}
-        <Menu items={[{ label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() }]} />
-      </header>
       <ul className="lists">
         {section('Shared', lists.filter((l) => l.shared))}
         {section('Personal', lists.filter((l) => !l.shared))}
-        {lists.length === 0 && <li className="hint">No lists yet. Start one below, e.g. “Shopping”.</li>}
+        {lists.length === 0 && <li className="hint">No lists yet. Start one below, e.g. “Chores”.</li>}
       </ul>
       <form className="add-row new-list" onSubmit={add}>
         <input className="text-input" placeholder="New list" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={100} />

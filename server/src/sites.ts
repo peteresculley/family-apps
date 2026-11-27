@@ -15,7 +15,7 @@ import type { Config } from './config.js';
 const APPS = [
   { dir: 'home', prefix: '/', clientRoutes: /^\/$/ },
   { dir: 'messages', prefix: '/c/', clientRoutes: /^\/c\/(\d+)?$/ },
-  { dir: 'todo', prefix: '/t/', clientRoutes: /^\/t\/(\d+)?$/ },
+  { dir: 'todo', prefix: '/t/', clientRoutes: /^\/t\/(\d+|lists)?$/ },
   { dir: 'sleep', prefix: '/s/', clientRoutes: /^\/s\/(trends)?$/ },
 ];
 

@@ -22,6 +22,24 @@ export interface TodoItem {
   createdAt: number;
 }
 
+export interface ShoppingItem {
+  id: number;
+  text: string;
+  labels: string[];
+  bought: boolean;
+  boughtAt: number | null;
+  createdBy: number | null;
+  createdAt: number;
+}
+
+/** A name from the buying history, with its latest spelling and labels. */
+export interface ShoppingPast {
+  text: string;
+  labels: string[];
+  count: number;
+  lastAddedAt: number;
+}
+
 export const api = {
   ...authApi,
   lists: () => request<{ lists: TodoList[] }>('GET', '/api/todo/lists'),
@@ -35,4 +53,14 @@ export const api = {
     request<{ item: TodoItem }>('PATCH', `/api/todo/items/${id}`, patch),
   deleteItem: (id: number) => request('DELETE', `/api/todo/items/${id}`),
   clearDone: (listId: number) => request('POST', `/api/todo/lists/${listId}/clear-done`),
+
+  shopping: () => request<{ items: ShoppingItem[] }>('GET', '/api/shopping/items'),
+  shoppingHistory: () => request<{ items: ShoppingPast[] }>('GET', '/api/shopping/history'),
+  addShopping: (text: string, labels?: string[]) =>
+    request<{ item: ShoppingItem; existing?: boolean; matched?: boolean }>('POST', '/api/shopping/items', { text, labels }),
+  updateShopping: (id: number, patch: { text?: string; labels?: string[]; bought?: boolean }) =>
+    request<{ item: ShoppingItem }>('PATCH', `/api/shopping/items/${id}`, patch),
+  deleteShopping: (id: number) => request('DELETE', `/api/shopping/items/${id}`),
+  clearBought: () => request('POST', '/api/shopping/clear-bought'),
+  forgetShopping: (text: string) => request('POST', '/api/shopping/history/forget', { text }),
 };

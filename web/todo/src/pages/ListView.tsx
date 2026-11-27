@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Dialog } from '../../../shared/Dialog';
 import { Menu } from '../../../shared/Menu';
-import { back, navigate } from '../../../shared/router';
+import { backOr, navigate } from '../../../shared/router';
+
+const toLists = () => backOr('/t/lists');
 import type { TodoItem, TodoList } from '../api';
 import { addItem, assignItem, clearDone, deleteItem, deleteList, editItem, loadItems, toggleItem, updateList, useStore } from '../store';
 
@@ -19,7 +21,7 @@ export function ListView({ id }: { id: number }) {
     return (
       <section className="main">
         <header className="bar">
-          <button className="icon back" aria-label="Back" onClick={back}>
+          <button className="icon back" aria-label="Back" onClick={toLists}>
             <BackIcon />
           </button>
           <h2>Not found</h2>
@@ -48,7 +50,7 @@ export function ListView({ id }: { id: number }) {
   return (
     <section className="main">
       <header className="bar">
-        <button className="icon back" aria-label="Back" onClick={back}>
+        <button className="icon back" aria-label="Back" onClick={toLists}>
           <BackIcon />
         </button>
         <h2>
@@ -71,7 +73,7 @@ export function ListView({ id }: { id: number }) {
               onClick: async () => {
                 if (!confirm(`Delete "${list.title}" and all its items${list.shared ? ' for everyone' : ''}?`)) return;
                 await deleteList(id);
-                navigate('/t/', true);
+                navigate('/t/lists', true);
               },
             },
           ]}

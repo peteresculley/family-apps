@@ -1,0 +1,376 @@
+import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { Dialog } from '../../../shared/Dialog';
+import type { ShoppingItem, ShoppingPast } from '../api';
+import {
+  addShopping,
+  clearBought,
+  deleteShopping,
+  editShopping,
+  forgetShopping,
+  nameKey,
+  toggleBought,
+  useStore,
+} from '../store';
+
+type Sort = 'added' | 'name' | 'label';
+const SORTS: { value: Sort; label: string }[] = [
+  { value: 'label', label: 'By label' },
+  { value: 'name', label: 'A–Z' },
+  { value: 'added', label: 'Order added' },
+];
+const SORT_KEY = 'todo.shopping.sort';
+const savedSort = (): Sort => {
+  const v = localStorage.getItem(SORT_KEY);
+  return SORTS.some((s) => s.value === v) ? (v as Sort) : 'label';
+};
+
+const byName = (a: { text: string }, b: { text: string }) => a.text.localeCompare(b.text, undefined, { sensitivity: 'base' });
+const hasLabel = (i: ShoppingItem, label: string) => i.labels.some((l) => nameKey(l) === nameKey(label));
+
+/** Every label in use, on the list or in the history, alphabetically (one spelling each). */
+function useKnownLabels() {
+  const items = useStore((s) => s.shopping);
+  const history = useStore((s) => s.history);
+  return useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const x of [...items, ...history]) for (const l of x.labels) if (!seen.has(nameKey(l))) seen.set(nameKey(l), l);
+    return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  }, [items, history]);
+}
+
+export function Shopping() {
+  const items = useStore((s) => s.shopping);
+  const [sort, setSortState] = useState<Sort>(savedSort);
+  const [filter, setFilter] = useState<string | null>(null);
+  const [showBought, setShowBought] = useState(false);
+  const [editing, setEditing] = useState<ShoppingItem | null>(null);
+
+  const setSort = (s: Sort) => {
+    localStorage.setItem(SORT_KEY, s);
+    setSortState(s);
+  };
+
+  const open = items.filter((i) => !i.bought);
+  const bought = items.filter((i) => i.bought);
+  // Labels on what's still to buy, for the filter chips.
+  const openLabels = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const i of open) for (const l of i.labels) if (!seen.has(nameKey(l))) seen.set(nameKey(l), l);
+    return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  }, [open]);
+  const activeFilter = filter && openLabels.some((l) => nameKey(l) === nameKey(filter)) ? filter : null;
+  const shown = activeFilter ? open.filter((i) => hasLabel(i, activeFilter)) : open;
+
+  // In label order, each item goes under its first label; unlabelled ones come last.
+  const groups: { title: string | null; items: ShoppingItem[] }[] =
+    sort === 'added'
+      ? [{ title: null, items: shown }]
+      : sort === 'name'
+        ? [{ title: null, items: [...shown].sort(byName) }]
+        : (() => {
+            const map = new Map<string, { title: string; items: ShoppingItem[] }>();
+            const none: ShoppingItem[] = [];
+            for (const i of shown) {
+              const first = i.labels[0];
+              if (!first) {
+                none.push(i);
+                continue;
+              }
+              const g = map.get(nameKey(first)) ?? { title: first, items: [] };
+              g.items.push(i);
+              map.set(nameKey(first), g);
+            }
+            const out: { title: string | null; items: ShoppingItem[] }[] = [...map.values()]
+              .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))
+              .map((g) => ({ ...g, items: g.items.sort(byName) }));
+            if (none.length) out.push({ title: map.size ? 'No label' : null, items: none.sort(byName) });
+            return out;
+          })();
+
+  return (
+    <main className="shopping">
+      <AddItem />
+      {open.length > 0 && (
+        <div className="shop-tools">
+          <div className="chips" role="group" aria-label="Show only">
+            {openLabels.length > 0 && (
+              <>
+                <button className={`chip ${!activeFilter ? 'on' : ''}`} onClick={() => setFilter(null)}>
+                  All
+                </button>
+                {openLabels.map((l) => (
+                  <button
+                    key={l}
+                    className={`chip ${activeFilter === l ? 'on' : ''}`}
+                    onClick={() => setFilter(activeFilter === l ? null : l)}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+          <select className="text-input sort" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
+            {SORTS.map((s) => (
+              <option key={s.value} value={s.value}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {groups.map((g, n) => (
+        <section key={g.title ?? `g${n}`}>
+          {g.title && <h3 className="group-title">{g.title}</h3>}
+          <ul className="items">
+            {g.items.map((i) => (
+              <Row key={i.id} item={i} grouped={sort === 'label'} onEdit={() => setEditing(i)} />
+            ))}
+          </ul>
+        </section>
+      ))}
+      {open.length === 0 && <p className="hint">{bought.length ? 'Got everything 🎉' : 'Nothing to buy. Add something above.'}</p>}
+      {bought.length > 0 && (
+        <>
+          <div className="done-header">
+            <button className="ghost" onClick={() => setShowBought((v) => !v)}>
+              {showBought ? '▾' : '▸'} Bought ({bought.length})
+            </button>
+            <button className="ghost" onClick={clearBought}>
+              Clear
+            </button>
+          </div>
+          {showBought && (
+            <ul className="items done">
+              {bought.map((i) => (
+                <Row key={i.id} item={i} grouped={false} onEdit={() => setEditing(i)} />
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+      {editing && <EditDialog item={items.find((i) => i.id === editing.id) ?? editing} onClose={() => setEditing(null)} />}
+    </main>
+  );
+}
+
+/** The add box. As you type it suggests things bought before; picking one (or typing the same name) brings back its labels. */
+function AddItem() {
+  const items = useStore((s) => s.shopping);
+  const history = useStore((s) => s.history);
+  const [text, setText] = useState('');
+  const [focused, setFocused] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+
+  const suggestions = useMemo(() => {
+    const q = nameKey(text);
+    if (!q) return [];
+    const onList = new Set(items.filter((i) => !i.bought).map((i) => nameKey(i.text)));
+    const rank = (h: ShoppingPast) => {
+      const k = nameKey(h.text);
+      if (k.startsWith(q)) return 0;
+      if (k.split(' ').some((w) => w.startsWith(q))) return 1;
+      return k.includes(q) ? 2 : -1;
+    };
+    return history
+      .filter((h) => !onList.has(nameKey(h.text)))
+      .map((h) => ({ h, r: rank(h) }))
+      .filter((x) => x.r >= 0)
+      .sort((a, b) => a.r - b.r) // stable: most often bought first within a rank
+      .slice(0, 6)
+      .map((x) => x.h);
+  }, [text, items, history]);
+
+  async function add(t: string) {
+    t = t.trim();
+    if (!t) return;
+    setText('');
+    input.current?.focus(); // keep the keyboard up for the next item
+    try {
+      await addShopping(t);
+    } catch {
+      setText((cur) => cur || t); // give the text back so nothing is lost
+    }
+  }
+
+  return (
+    <div className="shop-add">
+      <form
+        className="add-row"
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault();
+          void add(text);
+        }}
+      >
+        <input
+          ref={input}
+          className="text-input"
+          placeholder="Add something to buy"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          maxLength={200}
+          enterKeyHint="done"
+          autoComplete="off"
+        />
+        <button className="primary" disabled={!text.trim()}>
+          Add
+        </button>
+      </form>
+      {focused && suggestions.length > 0 && (
+        // Mouse-down would blur the input (and hide this) before the click lands.
+        <ul className="suggestions" onMouseDown={(e) => e.preventDefault()}>
+          {suggestions.map((h) => (
+            <li key={h.text}>
+              <button className="suggestion" onClick={() => void add(h.text)}>
+                <span className="suggestion-text">{h.text}</span>
+                {h.labels.map((l) => (
+                  <span key={l} className="label">
+                    {l}
+                  </span>
+                ))}
+              </button>
+              <button
+                className="icon forget"
+                aria-label={`Forget ${h.text}`}
+                title="Stop suggesting this"
+                onClick={() => confirm(`Stop suggesting "${h.text}"?`) && forgetShopping(h.text)}
+              >
+                ✕
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function Row({ item, grouped, onEdit }: { item: ShoppingItem; grouped: boolean; onEdit: () => void }) {
+  // Under a label heading, that first label goes without saying.
+  const labels = grouped ? item.labels.slice(1) : item.labels;
+  return (
+    <li className="item">
+      <input type="checkbox" checked={item.bought} onChange={() => toggleBought(item)} aria-label={`Bought: ${item.text}`} />
+      <button className="item-text" onClick={() => (item.bought ? toggleBought(item) : onEdit())}>
+        {item.text}
+        {labels.length > 0 && (
+          <span className="item-labels">
+            {labels.map((l) => (
+              <span key={l} className="label">
+                {l}
+              </span>
+            ))}
+          </span>
+        )}
+      </button>
+      <button className="icon remove" aria-label={`Delete ${item.text}`} onClick={() => deleteShopping(item)}>
+        ✕
+      </button>
+    </li>
+  );
+}
+
+function EditDialog({ item, onClose }: { item: ShoppingItem; onClose: () => void }) {
+  const known = useKnownLabels();
+  const [text, setText] = useState(item.text);
+  const [labels, setLabels] = useState(item.labels);
+  const [newLabel, setNewLabel] = useState('');
+  const has = (l: string) => labels.some((x) => nameKey(x) === nameKey(l));
+  const addLabel = (l: string) => {
+    const v = l.trim().replace(/\s+/g, ' ').slice(0, 30);
+    if (v && !has(v)) setLabels((ls) => [...ls, v]);
+  };
+  const others = known.filter((l) => !has(l));
+
+  function save(e: FormEvent) {
+    e.preventDefault();
+    const t = text.trim();
+    if (!t) return;
+    const all = newLabel.trim() && !has(newLabel) ? [...labels, newLabel.trim()] : labels; // typed but not added yet
+    const patch: { text?: string; labels?: string[] } = {};
+    if (t !== item.text) patch.text = t;
+    if (JSON.stringify(all) !== JSON.stringify(item.labels)) patch.labels = all;
+    if (patch.text !== undefined || patch.labels) editShopping(item, patch);
+    onClose();
+  }
+
+  return (
+    <Dialog title="Edit item" onClose={onClose}>
+      <form className="dialog-form" onSubmit={save}>
+        <label>
+          Name
+          <input className="text-input" value={text} maxLength={200} onChange={(e) => setText(e.target.value)} />
+        </label>
+        <div className="label-editor">
+          <span className="field-name">Labels {labels.length > 1 && <small>(the first one groups it)</small>}</span>
+          {labels.length > 0 && (
+            <div className="chips">
+              {labels.map((l) => (
+                <button type="button" key={l} className="chip on" onClick={() => setLabels((ls) => ls.filter((x) => x !== l))}>
+                  {l} ✕
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="add-label">
+            <input
+              className="text-input"
+              placeholder="New label, e.g. a shop or aisle"
+              value={newLabel}
+              maxLength={30}
+              onChange={(e) => setNewLabel(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  addLabel(newLabel);
+                  setNewLabel('');
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="ghost"
+              disabled={!newLabel.trim()}
+              onClick={() => {
+                addLabel(newLabel);
+                setNewLabel('');
+              }}
+            >
+              Add
+            </button>
+          </div>
+          {others.length > 0 && (
+            <div className="chips">
+              {others.map((l) => (
+                <button type="button" key={l} className="chip" onClick={() => addLabel(l)}>
+                  + {l}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="dialog-actions">
+          <button
+            type="button"
+            className="ghost danger-text"
+            onClick={() => {
+              deleteShopping(item);
+              onClose();
+            }}
+          >
+            Delete
+          </button>
+          <span className="spacer" />
+          <button type="button" className="ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="primary" disabled={!text.trim()}>
+            Save
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

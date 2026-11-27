@@ -162,6 +162,23 @@ const MIGRATIONS: string[] = [
     updated_at INTEGER NOT NULL
   );
   `,
+  `
+  -- The family's one shopping list (To-do app), shared by every person. Rows stay after they are bought and
+  -- cleared from the list: they are the buying history that a newly added item takes its labels from.
+  -- name_key is the text lowercased with spaces collapsed, for matching.
+  CREATE TABLE shopping_items (
+    id INTEGER PRIMARY KEY,
+    text TEXT NOT NULL,
+    name_key TEXT NOT NULL,
+    labels TEXT NOT NULL DEFAULT '[]', -- JSON array of strings
+    bought_at INTEGER,
+    cleared_at INTEGER,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX shopping_items_key ON shopping_items(name_key, id);
+  CREATE INDEX shopping_items_listed ON shopping_items(cleared_at);
+  `,
 ];
 
 export function openDb(file: string): DB {

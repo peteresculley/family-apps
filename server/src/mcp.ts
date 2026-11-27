@@ -111,7 +111,8 @@ function buildServer(api: Api, me: UserRow) {
     { name: 'family-apps', title: 'Family apps', version: '1.0.0' },
     {
       instructions:
-        `Family apps for ${me.display_name}: Messages (family chat), To-do (shared and personal lists) and Sleep ` +
+        `Family apps for ${me.display_name}: Messages (family chat), To-do (the family shopping list, plus shared and ` +
+        `personal to-do lists) and Sleep ` +
         `(the children's sleep log). You act as ${me.display_name}. Times are local (${zone()}); every result ` +
         `includes "now". Lists, items, children and chats can be named instead of using ids.`,
     },
@@ -281,6 +282,105 @@ function buildServer(api: Api, me: UserRow) {
       await api('DELETE', `/api/todo/lists/${l.id}`);
       return { deleted: l.title, items: l.openCount + l.doneCount };
     }),
+  );
+
+  // ----- Shopping (the To-do app's Shopping section) -----
+
+  const shopping = async () => (await api('GET', '/api/shopping/items')).items as any[];
+  const findShopping = async (q: string) => pick(await shopping(), q, (i) => i.id, (i) => [i.text], 'shopping item');
+  const shopOut = (i: any) => ({ id: i.id, text: i.text, labels: i.labels, bought: i.bought });
+
+  server.registerTool(
+    'get_shopping_list',
+    {
+      title: 'Show the shopping list',
+      description:
+        'The family shopping list (one list, shared by everyone; separate from the to-do lists). Items have labels, ' +
+        'e.g. a shop or aisle. Optionally the buying history: everything bought before, most often first.',
+      inputSchema: {
+        include_bought: z.boolean().default(false).describe('Also show items bought but not yet cleared'),
+        include_history: z.boolean().default(false).describe('Also show past purchases with their labels'),
+      },
+      annotations: READ,
+    },
+    tool(async ({ include_bought, include_history }: { include_bought: boolean; include_history: boolean }) => ({
+      now: nowLine(),
+      items: (await shopping()).filter((i) => include_bought || !i.bought).map(shopOut),
+      ...(include_history && {
+        history: ((await api('GET', '/api/shopping/history')).items as any[]).map((h) => ({ text: h.text, labels: h.labels, times: h.count })),
+      }),
+    })),
+  );
+
+  server.registerTool(
+    'add_shopping_items',
+    {
+      title: 'Add to the shopping list',
+      description:
+        'Add things to buy. Leave out labels to reuse the labels the same item had the last time it was bought. ' +
+        'Something already on the list (not yet bought) is not added twice.',
+      inputSchema: {
+        items: z
+          .array(z.object({ text: z.string().min(1).max(200), labels: z.array(z.string().max(30)).max(10).optional() }))
+          .min(1)
+          .max(50)
+          .describe('Things to buy; labels optional'),
+      },
+      annotations: WRITE,
+    },
+    tool(async ({ items: things }: { items: { text: string; labels?: string[] }[] }) => {
+      const out = [];
+      for (const t of things) {
+        const res = await api('POST', '/api/shopping/items', t);
+        out.push({ ...shopOut(res.item), ...(res.existing && { alreadyOnList: true }), ...(res.matched && { labelsFromHistory: true }) });
+      }
+      return { added: out };
+    }),
+  );
+
+  server.registerTool(
+    'update_shopping_item',
+    {
+      title: 'Change a shopping item',
+      description: 'Mark an item bought (or not), rename it, or set its labels (replaces them all).',
+      inputSchema: {
+        item: z.string().describe('Item text (or part of it) or id'),
+        bought: z.boolean().optional(),
+        text: z.string().min(1).max(200).optional(),
+        labels: z.array(z.string().max(30)).max(10).optional(),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { item: string; bought?: boolean; text?: string; labels?: string[] }) => {
+      const i = await findShopping(a.item);
+      const { item } = await api('PATCH', `/api/shopping/items/${i.id}`, { bought: a.bought, text: a.text, labels: a.labels });
+      return shopOut(item);
+    }),
+  );
+
+  server.registerTool(
+    'delete_shopping_item',
+    {
+      title: 'Delete a shopping item',
+      description: 'Remove a mistaken item from the shopping list and its history (to tick it off, use update_shopping_item).',
+      inputSchema: { item: z.string().describe('Item text (or part of it) or id') },
+      annotations: DELETE,
+    },
+    tool(async ({ item }: { item: string }) => {
+      const i = await findShopping(item);
+      await api('DELETE', `/api/shopping/items/${i.id}`);
+      return { deleted: i.text };
+    }),
+  );
+
+  server.registerTool(
+    'clear_bought_items',
+    {
+      title: 'Clear bought items',
+      description: 'Take everything already bought off the shopping list (it stays in the buying history).',
+      annotations: WRITE,
+    },
+    tool(async () => api('POST', '/api/shopping/clear-bought')),
   );
 
   // ----- Sleep -----
