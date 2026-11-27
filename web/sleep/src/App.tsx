@@ -70,7 +70,7 @@ function Main() {
             }
             items={[
               ...cameras.map((c) => ({ label: c.name, onClick: () => watch([c]) })),
-              { label: 'Both, one above the other', onClick: () => watch(cameras) },
+              { label: 'Both', onClick: () => watch(cameras) },
               { label: 'Camera settings', onClick: () => setDialog('camera') },
             ]}
           />
