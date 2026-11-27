@@ -17,6 +17,13 @@ export interface Sleep {
   createdBy: number | null;
 }
 
+export interface Camera {
+  slot: 1 | 2;
+  name: string;
+  /** RTSP address with the camera's password, or '' if not set up. */
+  url: string;
+}
+
 export type SleepInput = { startAt: number; endAt: number | null; note?: string };
 
 export const api = {
@@ -32,4 +39,7 @@ export const api = {
   addSleep: (childId: number, body: SleepInput) => request<{ sleep: Sleep }>('POST', `/api/sleep/children/${childId}/sleeps`, body),
   updateSleep: (id: number, patch: Partial<SleepInput>) => request<{ sleep: Sleep }>('PATCH', `/api/sleep/sleeps/${id}`, patch),
   deleteSleep: (id: number) => request('DELETE', `/api/sleep/sleeps/${id}`),
+  cameras: () => request<{ cameras: Camera[] }>('GET', '/api/sleep/cameras'),
+  setCamera: (slot: 1 | 2, body: { name: string; url: string }) =>
+    request<{ cameras: Camera[] }>('PUT', `/api/sleep/cameras/${slot}`, body),
 };

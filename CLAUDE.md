@@ -13,7 +13,7 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 | AI assistants (MCP) | `/mcp`, `/oauth/*`, `/.well-known/*` | consent page in `oauth.ts`; list on `web/home/` | `oauth.ts`, `mcp.ts` | `oauth_clients`, `oauth_codes`, `oauth_grants`, `oauth_tokens` |
 | Messages | `/c/` (chats `/c/<id>`) | `web/messages/` | `routes.ts`, `uploads.ts`, `webhook.ts` | `conversations`, `members`, `messages`, `attachments`, `api_tokens` |
 | To-do | `/t/` (lists `/t/<id>`) | `web/todo/` | `todo.ts` | `todo_lists`, `todo_items` |
-| Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts` | `children`, `sleeps` |
+| Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts` | `children`, `sleeps`, `cameras` |
 
 ### Server (`server/src/`, Fastify + better-sqlite3)
 - `app.ts` builds the app and registers every app's routes, `/ws`, and `sites.ts`.
@@ -52,7 +52,8 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   the signing key on first run, and outputs `mobile/dist/<flavor>.apk`. Phones download them from the home page;
   the server serves `<data>/apks/<app>.apk` (`server/src/apks.ts`).
 - Native code in `android/app/src/main/java/family/apps/`: `MainActivity` (downloads), `RtspPlayerPlugin` +
-  `RtspPlayerActivity` (Media3 RTSP player). The web side detects the app via `web/shared/native.ts`;
+  `RtspPlayerActivity` (Media3 RTSP player, one or two streams stacked). The two camera addresses are stored on the
+  server (`/api/sleep/cameras`, not available to OAuth/MCP since they hold passwords) and cached in localStorage. The web side detects the app via `web/shared/native.ts`;
   keep plugin method signatures stable, since installed APKs only change when someone reinstalls.
 
 ## Commands

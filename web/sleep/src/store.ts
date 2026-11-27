@@ -1,7 +1,8 @@
 import { ApiError, goToLogin, signOut, type User } from '../../shared/api';
 import { startLive } from '../../shared/live';
 import { createStore } from '../../shared/store';
-import { api, type Child, type Sleep, type SleepInput } from './api';
+import { api, type Camera, type Child, type Sleep, type SleepInput } from './api';
+import { cacheCameras, cachedCameras, cameraAvailable, OLD_URL_KEY } from './camera';
 
 /** How much history is loaded: enough for the longest trends range. */
 export const HISTORY_DAYS = 31;
@@ -14,6 +15,8 @@ interface State {
   childId: number | null;
   sleeps: Record<number, Sleep[]>;
   connected: boolean;
+  /** Both cameras, from this phone's copy until the server's arrives. */
+  cameras: Camera[];
   error: string | null;
 }
 
@@ -24,6 +27,7 @@ export const store = createStore<State>({
   childId: null,
   sleeps: {},
   connected: false,
+  cameras: cachedCameras(),
   error: null,
 });
 export const useStore = store.use;
@@ -52,10 +56,17 @@ async function enter(me: User) {
   set({ me, children });
   selectChild(pickChild(children, Number(localStorage.getItem('childId'))));
   set({ phase: 'ready' });
+  void loadCameras().catch(() => {});
   stopLive?.();
   stopLive = startLive({
-    onEvent: (evt) => evt.type === 'sleep.changed' && void refresh(evt.childId),
-    onReconnect: () => void refresh(),
+    onEvent: (evt) => {
+      if (evt.type === 'sleep.changed') void refresh(evt.childId);
+      if (evt.type === 'cameras.changed') void loadCameras().catch(() => {});
+    },
+    onReconnect: () => {
+      void refresh();
+      void loadCameras().catch(() => {});
+    },
     onStatus: (connected) => set({ connected }),
     onUnauthorized: () => void boot(),
   });
@@ -120,6 +131,25 @@ export async function updateChild(id: number, patch: { name?: string; birthDate?
 export async function deleteChild(id: number) {
   await api.deleteChild(id);
   await refresh();
+}
+
+function useCameras(cameras: Camera[]) {
+  cacheCameras(cameras);
+  set({ cameras });
+}
+
+/** Fetches the camera addresses, moving this phone's old single address to the server if none is set up. */
+export async function loadCameras() {
+  if (!cameraAvailable) return;
+  let { cameras } = await api.cameras();
+  const old = localStorage.getItem(OLD_URL_KEY);
+  if (old && cameras.every((c) => !c.url)) ({ cameras } = await api.setCamera(1, { name: cameras[0].name, url: old }));
+  localStorage.removeItem(OLD_URL_KEY);
+  useCameras(cameras);
+}
+
+export async function saveCamera(slot: 1 | 2, body: { name: string; url: string }) {
+  useCameras((await api.setCamera(slot, body)).cameras);
 }
 
 export const clearError = () => set({ error: null });

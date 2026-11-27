@@ -1,6 +1,7 @@
 package family.apps;
 
 import android.app.PictureInPictureParams;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -23,6 +24,9 @@ import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.OptIn;
 import androidx.appcompat.app.AppCompatActivity;
@@ -42,22 +46,27 @@ import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 
 /**
- * Plays one RTSP stream full screen, with sound, keeping the screen on.
+ * Plays one or two RTSP streams full screen, with sound, keeping the screen on. Two are shown one above the other.
  *
  * Minimize (the button, Back, or going home) shrinks it into a floating picture-in-picture window that keeps
- * playing while the phone is used for other things. The window's X, or the close button, ends it. It runs in its
- * own task (see AndroidManifest.xml), so the app's own page stays usable next to the floating window.
+ * playing while the phone is used for other things, with both streams if two are open. The window's X, or the
+ * close button, ends it. It runs in its own task (see AndroidManifest.xml), so the app's own page stays usable
+ * next to the floating window.
  *
- * It's a baby monitor, so it must never look live when it isn't. A watchdog checks that new video frames keep
- * arriving: after STALE_MS without one, a red "NOT LIVE" sign covers the picture. It also reconnects by itself,
- * by throwing the whole player away and building a new one (the same as closing and reopening, which is what
- * reliably recovers a stream ExoPlayer has got stuck on), when frames stop, a connection doesn't produce a
+ * It's a baby monitor, so it must never look live when it isn't. Each stream has a watchdog that checks new video
+ * frames keep arriving: after STALE_MS without one, a red "NOT LIVE" sign covers that picture. It also reconnects
+ * by itself, by throwing the whole player away and building a new one (the same as closing and reopening, which is
+ * what reliably recovers a stream ExoPlayer has got stuck on), when frames stop, a connection doesn't produce a
  * picture in time, or the player fails.
  */
 @OptIn(markerClass = UnstableApi.class)
 public class RtspPlayerActivity extends AppCompatActivity {
 
+    /** One camera (older pages). */
     static final String EXTRA_URL = "url";
+    /** One or two cameras, with names of the same length. */
+    static final String EXTRA_URLS = "urls";
+    static final String EXTRA_NAMES = "names";
     /** No new frame for this long → the red sign. */
     private static final long STALE_MS = 2000;
     /** A stream that was playing and has had no frame for this long gets a fresh connection. */
@@ -70,81 +79,36 @@ public class RtspPlayerActivity extends AppCompatActivity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::tick;
-    private PlayerView playerView;
-    private LinearLayout alert;
-    private TextView alertTitle;
-    private TextView alertText;
+    private final List<Feed> feeds = new ArrayList<>();
+    private LinearLayout stack;
     private View buttons;
-    private ExoPlayer player;
-    private String url;
     private boolean pipSupported;
-    private Rational aspect = new Rational(16, 9);
-
-    // Watchdog state, in SystemClock.elapsedRealtime() ms. lastFrameAt is written on the playback thread.
-    private volatile long lastFrameAt;
-    /** The last frame shown, or when the camera was opened if none yet. */
-    private long lastPictureAt;
-    private long attemptStartedAt;
-    private long errorAt;
-    private String errorName;
-    /** Connection attempts since the picture was last live. */
-    private int attempts;
-    /** RTP over TCP (interleaved on the RTSP connection) or UDP. Flipped after an attempt that shows nothing. */
-    private boolean useTcp = true;
+    private boolean started;
+    private float density;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        url = getIntent().getStringExtra(EXTRA_URL);
         pipSupported = getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
-        float density = getResources().getDisplayMetrics().density;
+        density = getResources().getDisplayMetrics().density;
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
-        playerView = new PlayerView(this);
-        playerView.setUseController(false);
-        playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
-        playerView.setKeepScreenOn(true);
-        root.addView(playerView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        alert = new LinearLayout(this);
-        alert.setOrientation(LinearLayout.VERTICAL);
-        alert.setGravity(Gravity.CENTER);
-        GradientDrawable red = new GradientDrawable();
-        red.setColor(Color.rgb(0xD0, 0x10, 0x10));
-        red.setStroke((int) (3 * density), Color.WHITE);
-        red.setCornerRadius(12 * density);
-        alert.setBackground(red);
-        alertTitle = new TextView(this);
-        alertTitle.setText("NOT LIVE");
-        alertTitle.setTextColor(Color.WHITE);
-        alertTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        alertTitle.setGravity(Gravity.CENTER);
-        alert.addView(alertTitle);
-        alertText = new TextView(this);
-        alertText.setTextColor(Color.WHITE);
-        alertText.setGravity(Gravity.CENTER);
-        alert.addView(alertText);
-        alert.setVisibility(View.GONE);
-        root.addView(alert, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
-        // Tapping while it's not live reconnects straight away.
-        root.setOnClickListener((v) -> {
-            if (alert.getVisibility() == View.VISIBLE) {
-                attempts = 0;
-                restart();
-            }
-        });
+        root.setKeepScreenOn(true);
+        stack = new LinearLayout(this);
+        stack.setOrientation(LinearLayout.VERTICAL);
+        root.addView(stack, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout row = new LinearLayout(this);
         int margin = (int) (16 * density);
-        if (pipSupported) row.addView(button(R.drawable.ic_camera_minimize, "Minimize", (v) -> minimize()), buttonParams(density, margin));
-        row.addView(button(R.drawable.ic_camera_close, "Close", (v) -> finishAndRemoveTask()), buttonParams(density, margin));
+        if (pipSupported) row.addView(button(R.drawable.ic_camera_minimize, "Minimize", (v) -> minimize()), buttonParams(margin));
+        row.addView(button(R.drawable.ic_camera_close, "Close", (v) -> finishAndRemoveTask()), buttonParams(margin));
         FrameLayout.LayoutParams rowParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
         rowParams.setMargins(0, margin, 0, 0);
         root.addView(row, rowParams);
         buttons = row;
         setContentView(root);
-        showPipLayout(false);
+        setFeeds(getIntent());
 
         WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), root);
         bars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
@@ -157,7 +121,6 @@ public class RtspPlayerActivity extends AppCompatActivity {
                 else finishAndRemoveTask();
             }
         });
-        updatePipParams();
     }
 
     private ImageButton button(int icon, String label, View.OnClickListener onClick) {
@@ -170,41 +133,65 @@ public class RtspPlayerActivity extends AppCompatActivity {
         return b;
     }
 
-    private LinearLayout.LayoutParams buttonParams(float density, int margin) {
+    private LinearLayout.LayoutParams buttonParams(int margin) {
         int size = (int) (48 * density);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(size, size);
         p.setMarginEnd(margin);
         return p;
     }
 
+    private static List<String> urlsOf(Intent intent) {
+        String[] urls = intent.getStringArrayExtra(EXTRA_URLS);
+        if (urls != null && urls.length > 0) return Arrays.asList(urls);
+        String url = intent.getStringExtra(EXTRA_URL);
+        return url == null ? new ArrayList<>() : Arrays.asList(url);
+    }
+
+    private List<String> currentUrls() {
+        List<String> urls = new ArrayList<>();
+        for (Feed f : feeds) urls.add(f.url);
+        return urls;
+    }
+
+    /** Replaces the streams shown with the intent's. */
+    private void setFeeds(Intent intent) {
+        List<String> urls = urlsOf(intent);
+        String[] names = intent.getStringArrayExtra(EXTRA_NAMES);
+        for (Feed f : feeds) f.stop();
+        feeds.clear();
+        stack.removeAllViews();
+        for (int i = 0; i < urls.size(); i++) {
+            String name = names != null && i < names.length ? names[i] : null;
+            Feed f = new Feed(urls.get(i), urls.size() > 1 ? name : null);
+            feeds.add(f);
+            stack.addView(f.view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        }
+        showPipLayout(isInPictureInPictureMode());
+        if (started) for (Feed f : feeds) f.open();
+        updatePipParams();
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        String next = intent.getStringExtra(EXTRA_URL);
-        if (next != null && !next.equals(url)) {
-            url = next;
-            if (player != null) {
-                attempts = 0;
-                restart();
-            }
-        }
+        if (!urlsOf(intent).equals(currentUrls())) setFeeds(intent);
     }
 
     @Override
     protected void onStart() {
         super.onStart();
-        lastPictureAt = SystemClock.elapsedRealtime();
-        attempts = 0;
-        start();
+        started = true;
+        for (Feed f : feeds) f.open();
         handler.post(tick);
     }
 
     @Override
     protected void onStop() {
         super.onStop();
+        started = false;
         handler.removeCallbacks(tick);
-        stop();
+        for (Feed f : feeds) f.stop();
     }
 
     // Android 12+ enters picture-in-picture by itself on going home (setAutoEnterEnabled); older ones need this.
@@ -234,8 +221,18 @@ public class RtspPlayerActivity extends AppCompatActivity {
         }
     }
 
+    /** The window's shape: the streams' pictures stacked, at their own shapes. */
+    private Rational aspect() {
+        float inverse = 0;
+        for (Feed f : feeds) inverse += 1 / f.ratio;
+        float ratio = inverse > 0 ? 1 / inverse : 16 / 9f;
+        // Android only allows window shapes between 1:2.39 and 2.39:1.
+        ratio = Math.max(1 / 2.39f, Math.min(2.39f, ratio));
+        return new Rational(Math.round(ratio * 1000), 1000);
+    }
+
     private PictureInPictureParams pipParams() {
-        PictureInPictureParams.Builder b = new PictureInPictureParams.Builder().setAspectRatio(aspect);
+        PictureInPictureParams.Builder b = new PictureInPictureParams.Builder().setAspectRatio(aspect());
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) b.setAutoEnterEnabled(true);
         return b.build();
     }
@@ -246,53 +243,18 @@ public class RtspPlayerActivity extends AppCompatActivity {
 
     private void showPipLayout(boolean inPip) {
         buttons.setVisibility(inPip ? View.GONE : View.VISIBLE);
-        float density = getResources().getDisplayMetrics().density;
-        alertTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, inPip ? 20 : 44);
-        alertText.setTextSize(TypedValue.COMPLEX_UNIT_SP, inPip ? 11 : 17);
-        int pad = (int) ((inPip ? 4 : 20) * density);
-        alert.setPadding(pad, pad, pad, pad);
-        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) alert.getLayoutParams();
-        int margin = inPip ? 0 : (int) (24 * density);
-        p.setMargins(margin, 0, margin, 0);
-        alert.setLayoutParams(p);
-        updateAlert(SystemClock.elapsedRealtime());
+        long now = SystemClock.elapsedRealtime();
+        for (Feed f : feeds) {
+            f.showPipLayout(inPip);
+            f.updateAlert(now);
+        }
     }
 
-    /** Every TICK_MS while started: shows or hides the red sign, and reconnects when the stream is stuck. */
+    /** Every TICK_MS while started: shows or hides the red signs, and reconnects streams that are stuck. */
     private void tick() {
         long now = SystemClock.elapsedRealtime();
-        if (lastFrameAt > lastPictureAt) {
-            lastPictureAt = lastFrameAt;
-            attempts = 0;
-        }
-        boolean gotFrame = lastFrameAt >= attemptStartedAt;
-        if (errorAt > 0 ? now - errorAt >= ERROR_RETRY_MS
-            : gotFrame ? now - lastFrameAt >= STALL_RESTART_MS
-            : now - attemptStartedAt >= CONNECT_TIMEOUT_MS) {
-            // An attempt that never showed a picture may be using a transport this camera doesn't like.
-            if (!gotFrame) useTcp = !useTcp;
-            restart();
-        }
-        updateAlert(now);
+        for (Feed f : feeds) f.tick(now);
         handler.postDelayed(tick, TICK_MS);
-    }
-
-    private void updateAlert(long now) {
-        long stale = now - lastPictureAt;
-        if (stale < STALE_MS || player == null) {
-            alert.setVisibility(View.GONE);
-            return;
-        }
-        boolean inPip = isInPictureInPictureMode();
-        String age = "No new picture for " + ago(stale);
-        String state;
-        if (errorAt > 0) {
-            state = inPip ? "Can't reach the camera" : "Can't reach the camera (" + errorName + ").\nIs this phone on the home Wi-Fi, and is the address right?";
-        } else {
-            state = "Reconnecting" + (attempts > 1 ? " (try " + attempts + ")" : "") + "…";
-        }
-        alertText.setText(inPip ? age + "\n" + state : age + "\n" + state + "\n\nTap to reconnect now");
-        alert.setVisibility(View.VISIBLE);
     }
 
     private static String ago(long ms) {
@@ -302,60 +264,193 @@ public class RtspPlayerActivity extends AppCompatActivity {
         return (s / 3600) + " h " + (s / 60 % 60) + " min";
     }
 
-    private void restart() {
-        stop();
-        start();
-    }
+    /** One camera: its picture, its red sign, its player and its watchdog. */
+    private class Feed {
+        final String url;
+        /** Shown in a corner when two cameras are open; null for one. */
+        final String name;
+        final FrameLayout view;
+        private final PlayerView playerView;
+        private final LinearLayout alert;
+        private final TextView alertTitle;
+        private final TextView alertText;
+        private final TextView label;
+        private ExoPlayer player;
+        /** The stream's picture shape, width / height. */
+        float ratio = 16 / 9f;
 
-    private void start() {
-        attempts++;
-        attemptStartedAt = SystemClock.elapsedRealtime();
-        errorAt = 0;
-        errorName = null;
-        // Small buffers: this is a live view, so being close to real time matters more than smoothness.
-        DefaultLoadControl loadControl = new DefaultLoadControl.Builder().setBufferDurationsMs(500, 2000, 250, 250).build();
-        player = new ExoPlayer.Builder(this).setLoadControl(loadControl).build();
-        // UDP mode switches to TCP by itself if no packets arrive, but only after a long wait, so TCP goes first.
-        player.setMediaSource(new RtspMediaSource.Factory().setForceUseRtpTcp(useTcp).createMediaSource(MediaItem.fromUri(Uri.parse(url))));
-        // Called on the playback thread for every frame that goes to the screen.
-        player.setVideoFrameMetadataListener((presentationTimeUs, releaseTimeNs, format, mediaFormat) -> lastFrameAt = SystemClock.elapsedRealtime());
-        player.addListener(
-            new Player.Listener() {
-                @Override
-                public void onPlaybackStateChanged(int state) {
-                    if (state == Player.STATE_ENDED) fail("STREAM_ENDED");
-                }
+        // Watchdog state, in SystemClock.elapsedRealtime() ms. lastFrameAt is written on the playback thread.
+        private volatile long lastFrameAt;
+        /** The last frame shown, or when the camera was opened if none yet. */
+        private long lastPictureAt;
+        private long attemptStartedAt;
+        private long errorAt;
+        private String errorName;
+        /** Connection attempts since the picture was last live. */
+        private int attempts;
+        /** RTP over TCP (interleaved on the RTSP connection) or UDP. Flipped after an attempt that shows nothing. */
+        private boolean useTcp = true;
 
-                @Override
-                public void onPlayerError(PlaybackException error) {
-                    fail(error.getErrorCodeName());
-                }
+        Feed(String url, String name) {
+            this.url = url;
+            this.name = name;
+            Context ctx = RtspPlayerActivity.this;
+            view = new FrameLayout(ctx);
+            playerView = new PlayerView(ctx);
+            playerView.setUseController(false);
+            playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+            view.addView(playerView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-                @Override
-                public void onVideoSizeChanged(VideoSize size) {
-                    if (size.width == 0 || size.height == 0) return;
-                    // Android only allows window shapes between 1:2.39 and 2.39:1.
-                    float ratio = Math.max(1 / 2.39f, Math.min(2.39f, size.width * size.pixelWidthHeightRatio / size.height));
-                    aspect = new Rational(Math.round(ratio * 1000), 1000);
-                    updatePipParams();
+            label = new TextView(ctx);
+            label.setText(name);
+            label.setTextColor(Color.WHITE);
+            label.setTypeface(Typeface.DEFAULT_BOLD);
+            label.setShadowLayer(4 * density, 0, 0, Color.BLACK);
+            label.setVisibility(name == null ? View.GONE : View.VISIBLE);
+            view.addView(label, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START));
+
+            alert = new LinearLayout(ctx);
+            alert.setOrientation(LinearLayout.VERTICAL);
+            alert.setGravity(Gravity.CENTER);
+            GradientDrawable red = new GradientDrawable();
+            red.setColor(Color.rgb(0xD0, 0x10, 0x10));
+            red.setStroke((int) (3 * density), Color.WHITE);
+            red.setCornerRadius(12 * density);
+            alert.setBackground(red);
+            alertTitle = new TextView(ctx);
+            alertTitle.setText(name == null ? "NOT LIVE" : name + ": NOT LIVE");
+            alertTitle.setTextColor(Color.WHITE);
+            alertTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            alertTitle.setGravity(Gravity.CENTER);
+            alert.addView(alertTitle);
+            alertText = new TextView(ctx);
+            alertText.setTextColor(Color.WHITE);
+            alertText.setGravity(Gravity.CENTER);
+            alert.addView(alertText);
+            alert.setVisibility(View.GONE);
+            view.addView(alert, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+            // Tapping while it's not live reconnects straight away.
+            view.setOnClickListener((v) -> {
+                if (alert.getVisibility() == View.VISIBLE) {
+                    attempts = 0;
+                    restart();
                 }
+            });
+        }
+
+        void showPipLayout(boolean inPip) {
+            // Two pictures share the small window, so everything on them is smaller still.
+            boolean tiny = inPip && feeds.size() > 1;
+            alertTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, tiny ? 12 : inPip ? 20 : feeds.size() > 1 ? 32 : 44);
+            alertText.setTextSize(TypedValue.COMPLEX_UNIT_SP, tiny ? 9 : inPip ? 11 : 17);
+            int pad = (int) ((inPip ? (tiny ? 2 : 4) : 20) * density);
+            alert.setPadding(pad, pad, pad, pad);
+            FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) alert.getLayoutParams();
+            int margin = inPip ? 0 : (int) (24 * density);
+            p.setMargins(margin, 0, margin, 0);
+            alert.setLayoutParams(p);
+
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, inPip ? 9 : 16);
+            int labelPad = (int) ((inPip ? 3 : 14) * density);
+            label.setPadding(labelPad, labelPad, labelPad, labelPad);
+        }
+
+        /** Starts from scratch, as when the camera is first opened. */
+        void open() {
+            lastPictureAt = SystemClock.elapsedRealtime();
+            attempts = 0;
+            start();
+        }
+
+        void tick(long now) {
+            if (player == null) return;
+            if (lastFrameAt > lastPictureAt) {
+                lastPictureAt = lastFrameAt;
+                attempts = 0;
             }
-        );
-        playerView.setPlayer(player);
-        player.setPlayWhenReady(true);
-        player.prepare();
-    }
+            boolean gotFrame = lastFrameAt >= attemptStartedAt;
+            if (errorAt > 0 ? now - errorAt >= ERROR_RETRY_MS
+                : gotFrame ? now - lastFrameAt >= STALL_RESTART_MS
+                : now - attemptStartedAt >= CONNECT_TIMEOUT_MS) {
+                // An attempt that never showed a picture may be using a transport this camera doesn't like.
+                if (!gotFrame) useTcp = !useTcp;
+                restart();
+            }
+            updateAlert(now);
+        }
 
-    private void fail(String name) {
-        if (errorAt > 0) return;
-        errorAt = SystemClock.elapsedRealtime();
-        errorName = name;
-    }
+        void updateAlert(long now) {
+            long stale = now - lastPictureAt;
+            if (stale < STALE_MS || player == null) {
+                alert.setVisibility(View.GONE);
+                return;
+            }
+            boolean inPip = isInPictureInPictureMode();
+            boolean tiny = inPip && feeds.size() > 1;
+            String age = "No new picture for " + ago(stale);
+            String state;
+            if (errorAt > 0) {
+                state = inPip ? "Can't reach the camera" : "Can't reach the camera (" + errorName + ").\nIs this phone on the home Wi-Fi, and is the address right?";
+            } else {
+                state = "Reconnecting" + (attempts > 1 ? " (try " + attempts + ")" : "") + "…";
+            }
+            alertText.setText(tiny ? age : inPip ? age + "\n" + state : age + "\n" + state + "\n\nTap to reconnect now");
+            alert.setVisibility(View.VISIBLE);
+        }
 
-    private void stop() {
-        if (player == null) return;
-        playerView.setPlayer(null);
-        player.release();
-        player = null;
+        private void restart() {
+            stop();
+            start();
+        }
+
+        private void start() {
+            attempts++;
+            attemptStartedAt = SystemClock.elapsedRealtime();
+            errorAt = 0;
+            errorName = null;
+            // Small buffers: this is a live view, so being close to real time matters more than smoothness.
+            DefaultLoadControl loadControl = new DefaultLoadControl.Builder().setBufferDurationsMs(500, 2000, 250, 250).build();
+            player = new ExoPlayer.Builder(RtspPlayerActivity.this).setLoadControl(loadControl).build();
+            // UDP mode switches to TCP by itself if no packets arrive, but only after a long wait, so TCP goes first.
+            player.setMediaSource(new RtspMediaSource.Factory().setForceUseRtpTcp(useTcp).createMediaSource(MediaItem.fromUri(Uri.parse(url))));
+            // Called on the playback thread for every frame that goes to the screen.
+            player.setVideoFrameMetadataListener((presentationTimeUs, releaseTimeNs, format, mediaFormat) -> lastFrameAt = SystemClock.elapsedRealtime());
+            player.addListener(
+                new Player.Listener() {
+                    @Override
+                    public void onPlaybackStateChanged(int state) {
+                        if (state == Player.STATE_ENDED) fail("STREAM_ENDED");
+                    }
+
+                    @Override
+                    public void onPlayerError(PlaybackException error) {
+                        fail(error.getErrorCodeName());
+                    }
+
+                    @Override
+                    public void onVideoSizeChanged(VideoSize size) {
+                        if (size.width == 0 || size.height == 0) return;
+                        ratio = size.width * size.pixelWidthHeightRatio / size.height;
+                        updatePipParams();
+                    }
+                }
+            );
+            playerView.setPlayer(player);
+            player.setPlayWhenReady(true);
+            player.prepare();
+        }
+
+        private void fail(String name) {
+            if (errorAt > 0) return;
+            errorAt = SystemClock.elapsedRealtime();
+            errorName = name;
+        }
+
+        void stop() {
+            if (player == null) return;
+            playerView.setPlayer(null);
+            player.release();
+            player = null;
+        }
     }
 }

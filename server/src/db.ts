@@ -153,6 +153,15 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX oauth_tokens_grant ON oauth_tokens(grant_id);
   `,
+  `
+  -- The two baby cameras (Sleep app), shared by everyone. url is the RTSP address, with the camera's password.
+  CREATE TABLE cameras (
+    slot INTEGER PRIMARY KEY CHECK (slot IN (1, 2)),
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export function openDb(file: string): DB {

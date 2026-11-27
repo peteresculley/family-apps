@@ -31,9 +31,9 @@ export function Menu({
       </button>
       {open && (
         <div className="menu-items">
-          {items.map((it) => (
+          {items.map((it, i) => (
             <button
-              key={it.label}
+              key={i}
               className={it.danger ? 'danger-text' : undefined}
               onClick={() => {
                 setOpen(false);

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Menu } from '../../shared/Menu';
 import { navigate, usePath } from '../../shared/router';
 import { formatAge } from './analysis';
-import { cameraAvailable, cameraUrl, playCamera } from './camera';
+import { cameraAvailable, playCameras } from './camera';
 import { CameraDialog } from './pages/CameraDialog';
 import { ChildDialog } from './pages/ChildDialog';
 import { Today } from './pages/Today';
@@ -38,6 +38,9 @@ function Main() {
   const path = usePath();
   const [dialog, setDialog] = useState<'add' | 'edit' | 'camera' | null>(null);
   const child = children.find((c) => c.id === childId);
+  const cameras = useStore((s) => s.cameras);
+  // A camera without an address opens the settings instead.
+  const watch = (cams: typeof cameras) => playCameras(cams).catch(() => setDialog('camera'));
 
   return (
     <div className="app">
@@ -57,17 +60,20 @@ function Main() {
         <span className="spacer" />
         {!connected && <span className="status">connecting…</span>}
         {cameraAvailable && (
-          <button
-            className="icon"
-            aria-label="Camera"
-            title="Camera"
-            onClick={() => (cameraUrl() ? playCamera().catch(() => setDialog('camera')) : setDialog('camera'))}
-          >
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M15 10l5-3v10l-5-3z" />
-              <rect x="3" y="6" width="12" height="12" rx="2" />
-            </svg>
-          </button>
+          <Menu
+            label="Camera"
+            button={
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M15 10l5-3v10l-5-3z" />
+                <rect x="3" y="6" width="12" height="12" rx="2" />
+              </svg>
+            }
+            items={[
+              ...cameras.map((c) => ({ label: c.name, onClick: () => watch([c]) })),
+              { label: 'Both, one above the other', onClick: () => watch(cameras) },
+              { label: 'Camera settings', onClick: () => setDialog('camera') },
+            ]}
+          />
         )}
         <Menu
           items={[
@@ -75,7 +81,6 @@ function Main() {
               ? [{ label: `Edit ${child.name}`, onClick: () => setDialog('edit') }]
               : []),
             { label: 'Add a child', onClick: () => setDialog('add') },
-            ...(cameraAvailable ? [{ label: 'Camera address', onClick: () => setDialog('camera') }] : []),
             { label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() },
           ]}
         />

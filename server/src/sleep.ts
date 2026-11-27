@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { requirePerson } from './auth.js';
 import type { DB } from './db.js';
 import type { Hub } from './hub.js';
@@ -107,6 +107,31 @@ function parseNote(v: unknown): string {
   return v.trim();
 }
 
+export interface CameraDTO {
+  slot: 1 | 2;
+  name: string;
+  /** RTSP address including the camera's password, or '' if not set up. */
+  url: string;
+}
+
+const MAX_CAMERA_URL = 500;
+
+/** Always both cameras, set up or not. */
+export function listCameras(db: DB): CameraDTO[] {
+  const rows = db.prepare('SELECT slot, name, url FROM cameras').all() as { slot: 1 | 2; name: string; url: string }[];
+  return ([1, 2] as const).map((slot) => {
+    const r = rows.find((x) => x.slot === slot);
+    return { slot, name: r?.name ?? `Camera ${slot}`, url: r?.url ?? '' };
+  });
+}
+
+function parseCameraUrl(v: unknown): string {
+  const s = typeof v === 'string' ? v.trim() : '';
+  if (s && !/^rtsp:\/\/\S+$/i.test(s)) throw new HttpError(400, 'The camera address must start with rtsp://');
+  if (s.length > MAX_CAMERA_URL) throw new HttpError(400, 'Camera address is too long');
+  return s;
+}
+
 export function registerSleepRoutes(app: FastifyInstance, db: DB, hub: Hub) {
   const auth = { preHandler: requirePerson(db) };
   const changed = (childId: number) => hub.publish(personIds(db), { type: 'sleep.changed', childId });
@@ -118,6 +143,39 @@ export function registerSleepRoutes(app: FastifyInstance, db: DB, hub: Hub) {
     (db.prepare('SELECT child_id FROM sleeps WHERE id = ?').get(sleepId) as { child_id: number } | undefined)?.child_id;
 
   app.get('/api/sleep/children', auth, async () => ({ children: listChildren(db) }));
+
+  // The camera addresses hold the cameras' passwords, so AI assistants (OAuth tokens) don't get them.
+  const cameraAuth = {
+    preHandler: [
+      requirePerson(db),
+      async (req: FastifyRequest, reply: FastifyReply) => {
+        if (req.authMethod === 'oauth') return reply.code(403).send({ error: 'Not available to AI assistants' });
+      },
+    ],
+  };
+
+  app.get('/api/sleep/cameras', cameraAuth, async () => ({ cameras: listCameras(db) }));
+
+  app.put<{ Params: { slot: string }; Body: { name?: string; url?: string } }>(
+    '/api/sleep/cameras/:slot',
+    cameraAuth,
+    async (req, reply) => {
+      const slot = Number(req.params.slot);
+      if (slot !== 1 && slot !== 2) return reply.code(404).send({ error: 'Not found' });
+      try {
+        const name = parseName(req.body?.name);
+        const url = parseCameraUrl(req.body?.url);
+        db.prepare(
+          `INSERT INTO cameras (slot, name, url, updated_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT (slot) DO UPDATE SET name = excluded.name, url = excluded.url, updated_at = excluded.updated_at`,
+        ).run(slot, name, url, now());
+        hub.publish(personIds(db), { type: 'cameras.changed' });
+        return { cameras: listCameras(db) };
+      } catch (err) {
+        return fail(reply, err);
+      }
+    },
+  );
 
   app.post<{ Body: { name?: string; birthDate?: string | null } }>(
     '/api/sleep/children',

@@ -84,14 +84,17 @@ thin [Capacitor](https://capacitorjs.com) shell that shows the live web app from
 as usual updates them too. A new APK is only needed when something in `mobile/` changes.
 
 What they add over the PWAs:
-- **Sleep: the baby camera.** A camera button opens the camera's RTSP stream full screen, with sound. Browsers
-  can't play RTSP, so the phone plays it directly from the camera. It works on the home Wi-Fi, and nothing goes
-  through the server. The camera address (**⋮ → Camera address**) is saved on that phone only. The minimize
-  button, Back, or going home shrinks it into a floating window that keeps playing, with sound, while you use the
-  phone; drag the window to the bottom (or tap it, then ✕) to close it.
-  If no new picture has arrived for 2 seconds, a big red **NOT LIVE** sign covers it, saying how long it has been.
-  The app reconnects by itself (a full reset, like closing and reopening it) when the picture stops for 3 seconds,
-  a connection shows nothing within 10 seconds, or the stream fails. Tap the sign to reconnect at once.
+- **Sleep: the baby cameras.** The camera button is a dropdown: either of the two cameras, or both at once (one
+  above the other), full screen with sound. Browsers can't play RTSP, so the phone plays the streams directly from
+  the cameras. It works on the home Wi-Fi, and no video goes through the server. The cameras' names and RTSP
+  addresses (**camera button → Camera settings**) are shared by everyone: they're stored on the server and each phone
+  keeps a copy so the button works at once. AI assistants can't read them, since they contain the cameras'
+  passwords. The minimize button, Back, or going home shrinks the camera (or both) into a floating window that keeps
+  playing, with sound, while you use the phone; drag the window to the bottom (or tap it, then ✕) to close it.
+  If no new picture has arrived from a camera for 2 seconds, a big red **NOT LIVE** sign covers it, saying how long
+  it has been. Each camera reconnects by itself (a full reset, like closing and reopening it) when its picture stops
+  for 3 seconds, a connection shows nothing within 10 seconds, or the stream fails. Tap the sign to reconnect at once.
+  Watching both needs the APK from this version or later; older ones show only the first camera.
 - Each app has its own sign-in, separate from the browser and from the other apps.
 
 **Build** (on a laptop; needs Node 22, JDK 21 and the Android SDK, by default at `~/Android/Sdk`):

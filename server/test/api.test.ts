@@ -664,6 +664,25 @@ describe('sleep', () => {
     expect(db.prepare('SELECT COUNT(*) AS n FROM sleeps').get()).toEqual({ n: 0 });
   });
 
+  it('shares the two camera addresses between people, but not with bots', async () => {
+    const p = await login('peter', 'password-1');
+    const w = await login('wife', 'password-2');
+    const cams = async (h: object) => (await app.inject({ url: '/api/sleep/cameras', headers: h })).json().cameras;
+    expect(await cams(w)).toEqual([
+      { slot: 1, name: 'Camera 1', url: '' },
+      { slot: 2, name: 'Camera 2', url: '' },
+    ]);
+    const put = (slot: number, payload: object) => app.inject({ method: 'PUT', url: `/api/sleep/cameras/${slot}`, headers: p, payload });
+    expect((await put(2, { name: ' Ada ', url: 'rtsp://u:pw@192.168.1.20:554/s1 ' })).statusCode).toBe(200);
+    expect((await cams(w))[1]).toEqual({ slot: 2, name: 'Ada', url: 'rtsp://u:pw@192.168.1.20:554/s1' });
+    expect((await put(2, { name: 'Ada', url: 'http://x' })).statusCode).toBe(400);
+    expect((await put(2, { name: '', url: '' })).statusCode).toBe(400);
+    expect((await put(3, { name: 'X', url: '' })).statusCode).toBe(404);
+    expect((await put(2, { name: 'Ada', url: '' })).json().cameras[1]).toEqual({ slot: 2, name: 'Ada', url: '' });
+    const bot = { authorization: `Bearer ${createApiToken(db, ids.bot, null)}` };
+    expect((await app.inject({ url: '/api/sleep/cameras', headers: bot })).statusCode).toBe(403);
+  });
+
   it('tells the other parent live when something changes', async () => {
     const { p, child } = await setup();
     await app.listen({ port: 0, host: '127.0.0.1' });
@@ -831,6 +850,8 @@ describe('AI assistants (OAuth + MCP)', () => {
   it('issues tokens that act as the person, refresh, and can be disconnected', async () => {
     const t = await tokensFor();
     expect((await app.inject({ url: '/api/me', headers: { authorization: `Bearer ${t.access_token}` } })).json().user.username).toBe('peter');
+    // Camera addresses hold the cameras' passwords: not for AI assistants.
+    expect((await app.inject({ url: '/api/sleep/cameras', headers: { authorization: `Bearer ${t.access_token}` } })).statusCode).toBe(403);
 
     const refresh = (token: string) =>
       app.inject({
