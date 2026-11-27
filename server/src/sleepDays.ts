@@ -15,6 +15,8 @@ export interface SleepSpan {
 export const DAY_START_HOUR = 19;
 const NIGHT_END_HOUR = 6;
 const MIN = 60_000;
+/** Longer awake gaps are taken to be missing log entries, not wake windows. */
+const MAX_WAKE_WINDOW = 18 * 60 * MIN;
 
 export const isNight = (s: SleepSpan) => {
   const h = new Date(s.startAt).getHours();
@@ -59,8 +61,8 @@ export interface DayStats<S extends SleepSpan = SleepSpan> {
   bedtime: number | null;
   /** When the last night sleep starting in this window ended. */
   wakeUp: number | null;
-  /** Times woken in the night (gaps between night sleeps). */
-  nightWakings: number;
+  /** Wake windows ending in this window: time awake between the previous sleep and each sleep starting here. */
+  wakeWindows: number[];
   hasData: boolean;
 }
 
@@ -75,6 +77,14 @@ export function dayStats<S extends SleepSpan>(sleeps: S[], start: number, now = 
   const startsHere = blocks.filter((b) => b.sleep.startAt >= start);
   const nights = startsHere.filter((b) => b.night);
   const ended = nights.filter((b) => b.sleep.endAt !== null);
+  const sorted = [...sleeps].sort((a, b) => a.startAt - b.startAt);
+  const wakeWindows: number[] = [];
+  for (let i = 1; i < sorted.length; i++) {
+    const s = sorted[i], prev = sorted[i - 1];
+    if (s.startAt < start || s.startAt >= end || prev.endAt === null) continue;
+    const gap = s.startAt - prev.endAt;
+    if (gap > 0 && gap <= MAX_WAKE_WINDOW) wakeWindows.push(gap);
+  }
   const sum = (bs: Block<S>[]) => bs.reduce((n, b) => n + (b.to - b.from), 0);
   return {
     date: start + (36 - DAY_START_HOUR) * 60 * MIN,
@@ -87,7 +97,7 @@ export function dayStats<S extends SleepSpan>(sleeps: S[], start: number, now = 
     naps: startsHere.filter((b) => !b.night).length,
     bedtime: nights.length ? nights[0].sleep.startAt : null,
     wakeUp: ended.length && ended.length === nights.length ? ended[ended.length - 1].sleep.endAt : null,
-    nightWakings: Math.max(0, nights.length - 1),
+    wakeWindows,
     hasData: blocks.length > 0,
   };
 }

@@ -8,7 +8,7 @@ Each installs on Android as its own PWA and works in any laptop browser.
 | `/` | Sign-in page; once signed in, it links to the three apps |
 | `/c/` | **Messages**: WhatsApp-style chat (below). Chats at `/c/<id>` |
 | `/t/` | **To-do**: shopping lists and small tasks. Each list is *personal* (only you) or *shared* (everyone); changes show up live. Lists at `/t/<id>` |
-| `/s/` | **Sleep**: log when each child falls asleep and wakes up, with daily totals, night vs naps, average bedtime / wake-up, night wakings and charts over 7, 14 or 30 days (`/s/trends`). Every person sees every child |
+| `/s/` | **Sleep**: log when each child falls asleep and wakes up, with daily totals, night vs naps, average bedtime / wake-up, average wake window and charts over 7, 14 or 30 days (`/s/trends`). Every person sees every child |
 
 Signing in once at `/` signs you in to all three. An app opened while signed out sends you to `/` and comes back
 afterwards. The apps don't link to each other or to `/`. Bots can only use the messages API.

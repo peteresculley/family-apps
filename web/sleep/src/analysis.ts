@@ -16,7 +16,8 @@ export interface Summary {
   nightMs: number | null;
   napMs: number | null;
   naps: number | null;
-  nightWakings: number | null;
+  /** Average time awake between sleeps. */
+  wakeWindowMs: number | null;
   /** Minutes after the window start (DAY_START_HOUR); format with formatOffset. */
   bedtime: number | null;
   wakeUp: number | null;
@@ -32,7 +33,7 @@ export function summarize(days: DayStats[]): Summary {
     nightMs: avg(d.map((x) => x.nightMs)),
     napMs: avg(d.map((x) => x.napMs)),
     naps: avg(d.map((x) => x.naps)),
-    nightWakings: avg(d.filter((x) => x.bedtime !== null).map((x) => x.nightWakings)),
+    wakeWindowMs: avg(d.flatMap((x) => x.wakeWindows)),
     bedtime: avg(d.filter((x) => x.bedtime !== null).map((x) => offset(x.bedtime!, x))),
     wakeUp: avg(d.filter((x) => x.wakeUp !== null).map((x) => offset(x.wakeUp!, x))),
   };

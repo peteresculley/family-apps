@@ -14,6 +14,7 @@ import { useStore } from '../store';
 import { useNow } from '../useNow';
 
 const RANGES = [7, 14, 30];
+const avgOf = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const H = 3_600_000;
 
 export function Trends({ child }: { child: Child }) {
@@ -50,7 +51,7 @@ export function Trends({ child }: { child: Child }) {
             <Tile label="Naps" value={`${fmt(sum.napMs)}`} sub={sum.naps !== null ? `${sum.naps.toFixed(1)} a day` : undefined} />
             <Tile label="Bedtime" value={sum.bedtime === null ? '—' : formatOffset(sum.bedtime)} />
             <Tile label="Wake-up" value={sum.wakeUp === null ? '—' : formatOffset(sum.wakeUp)} />
-            <Tile label="Night wakings" value={sum.nightWakings === null ? '—' : sum.nightWakings.toFixed(1)} />
+            <Tile label="Wake window" value={fmt(sum.wakeWindowMs)} />
           </section>
         </>
       )}
@@ -217,7 +218,7 @@ function DayTable({ days }: { days: DayStats[] }) {
             <th>Naps</th>
             <th>Bed</th>
             <th>Up</th>
-            <th>Wakings</th>
+            <th>Awake</th>
           </tr>
         </thead>
         <tbody>
@@ -229,7 +230,7 @@ function DayTable({ days }: { days: DayStats[] }) {
               <td>{d.hasData ? `${formatDuration(d.napMs)} (${d.naps})` : '—'}</td>
               <td>{d.bedtime ? formatTime(d.bedtime) : '—'}</td>
               <td>{d.wakeUp ? formatTime(d.wakeUp) : '—'}</td>
-              <td>{d.bedtime ? d.nightWakings : '—'}</td>
+              <td>{d.wakeWindows.length ? formatDuration(avgOf(d.wakeWindows)) : '—'}</td>
             </tr>
           ))}
         </tbody>
