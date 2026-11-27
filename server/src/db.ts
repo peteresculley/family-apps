@@ -179,6 +179,10 @@ const MIGRATIONS: string[] = [
   CREATE INDEX shopping_items_key ON shopping_items(name_key, id);
   CREATE INDEX shopping_items_listed ON shopping_items(cleared_at);
   `,
+  `
+  -- Optional free-text quantity on a shopping item ("2", "500 g"); '' when not given.
+  ALTER TABLE shopping_items ADD COLUMN quantity TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 export function openDb(file: string): DB {

@@ -213,7 +213,7 @@ export function toggleBought(item: ShoppingItem) {
   void attemptShopping(() => api.updateShopping(item.id, { bought }));
 }
 
-export function editShopping(item: ShoppingItem, patch: { text?: string; labels?: string[] }) {
+export function editShopping(item: ShoppingItem, patch: { text?: string; labels?: string[]; quantity?: string }) {
   patchShopping((items) => items.map((i) => (i.id === item.id ? { ...i, ...patch } : i)));
   void attemptShopping(() => api.updateShopping(item.id, patch));
 }

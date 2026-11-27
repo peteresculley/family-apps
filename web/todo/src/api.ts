@@ -26,6 +26,8 @@ export interface ShoppingItem {
   id: number;
   text: string;
   labels: string[];
+  /** Free text, e.g. "2" or "500 g"; '' when not given. */
+  quantity: string;
   bought: boolean;
   boughtAt: number | null;
   createdBy: number | null;
@@ -58,7 +60,7 @@ export const api = {
   shoppingHistory: () => request<{ items: ShoppingPast[] }>('GET', '/api/shopping/history'),
   addShopping: (text: string, labels?: string[]) =>
     request<{ item: ShoppingItem; existing?: boolean; matched?: boolean }>('POST', '/api/shopping/items', { text, labels }),
-  updateShopping: (id: number, patch: { text?: string; labels?: string[]; bought?: boolean }) =>
+  updateShopping: (id: number, patch: { text?: string; labels?: string[]; quantity?: string; bought?: boolean }) =>
     request<{ item: ShoppingItem }>('PATCH', `/api/shopping/items/${id}`, patch),
   deleteShopping: (id: number) => request('DELETE', `/api/shopping/items/${id}`),
   clearBought: () => request('POST', '/api/shopping/clear-bought'),

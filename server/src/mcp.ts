@@ -288,7 +288,7 @@ function buildServer(api: Api, me: UserRow) {
 
   const shopping = async () => (await api('GET', '/api/shopping/items')).items as any[];
   const findShopping = async (q: string) => pick(await shopping(), q, (i) => i.id, (i) => [i.text], 'shopping item');
-  const shopOut = (i: any) => ({ id: i.id, text: i.text, labels: i.labels, bought: i.bought });
+  const shopOut = (i: any) => ({ id: i.id, text: i.text, ...(i.quantity && { quantity: i.quantity }), labels: i.labels, bought: i.bought });
 
   server.registerTool(
     'get_shopping_list',
@@ -321,14 +321,20 @@ function buildServer(api: Api, me: UserRow) {
         'Something already on the list (not yet bought) is not added twice.',
       inputSchema: {
         items: z
-          .array(z.object({ text: z.string().min(1).max(200), labels: z.array(z.string().max(30)).max(10).optional() }))
+          .array(
+            z.object({
+              text: z.string().min(1).max(200),
+              quantity: z.string().max(30).optional().describe('Optional, free text, e.g. "2" or "500 g"'),
+              labels: z.array(z.string().max(30)).max(10).optional(),
+            }),
+          )
           .min(1)
           .max(50)
           .describe('Things to buy; labels optional'),
       },
       annotations: WRITE,
     },
-    tool(async ({ items: things }: { items: { text: string; labels?: string[] }[] }) => {
+    tool(async ({ items: things }: { items: { text: string; quantity?: string; labels?: string[] }[] }) => {
       const out = [];
       for (const t of things) {
         const res = await api('POST', '/api/shopping/items', t);
@@ -342,18 +348,19 @@ function buildServer(api: Api, me: UserRow) {
     'update_shopping_item',
     {
       title: 'Change a shopping item',
-      description: 'Mark an item bought (or not), rename it, or set its labels (replaces them all).',
+      description: 'Mark an item bought (or not), rename it, set its quantity ("" to remove), or set its labels (replaces them all).',
       inputSchema: {
         item: z.string().describe('Item text (or part of it) or id'),
         bought: z.boolean().optional(),
         text: z.string().min(1).max(200).optional(),
+        quantity: z.string().max(30).optional(),
         labels: z.array(z.string().max(30)).max(10).optional(),
       },
       annotations: WRITE,
     },
-    tool(async (a: { item: string; bought?: boolean; text?: string; labels?: string[] }) => {
+    tool(async (a: { item: string; bought?: boolean; text?: string; quantity?: string; labels?: string[] }) => {
       const i = await findShopping(a.item);
-      const { item } = await api('PATCH', `/api/shopping/items/${i.id}`, { bought: a.bought, text: a.text, labels: a.labels });
+      const { item } = await api('PATCH', `/api/shopping/items/${i.id}`, { bought: a.bought, text: a.text, quantity: a.quantity, labels: a.labels });
       return shopOut(item);
     }),
   );

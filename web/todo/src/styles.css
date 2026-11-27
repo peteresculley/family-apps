@@ -94,6 +94,13 @@
   background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
 }
 .items.done .label { text-decoration: none; }
+.qty {
+  flex: 0 0 auto; width: 64px; padding: 7px 8px; text-align: center; font-size: 0.95rem;
+  border: 1px solid transparent; border-radius: 8px; background: var(--panel-2); outline: none;
+}
+.qty::placeholder { color: var(--muted); opacity: 0.45; }
+.qty:focus { border-color: var(--accent); background: var(--panel); }
+.qty-done { color: var(--muted); font-size: 0.9rem; padding: 0 4px; }
 .label-editor { display: flex; flex-direction: column; gap: 8px; }
 .field-name { font-size: 0.85rem; color: var(--muted); }
 .add-label { display: flex; gap: 6px; }

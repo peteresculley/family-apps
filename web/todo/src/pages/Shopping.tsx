@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Dialog } from '../../../shared/Dialog';
 import type { ShoppingItem, ShoppingPast } from '../api';
 import {
@@ -265,10 +265,53 @@ function Row({ item, grouped, onEdit }: { item: ShoppingItem; grouped: boolean; 
           </span>
         )}
       </button>
+      <Quantity item={item} />
       <button className="icon remove" aria-label={`Delete ${item.text}`} onClick={() => deleteShopping(item)}>
         ✕
       </button>
     </li>
+  );
+}
+
+/** Optional, any text. Saved when you leave the box or press Enter. */
+function Quantity({ item }: { item: ShoppingItem }) {
+  const [value, setValue] = useState(item.quantity);
+  const focused = useRef(false);
+  // Follow changes from elsewhere, unless you're typing in it.
+  useEffect(() => {
+    if (!focused.current) setValue(item.quantity);
+  }, [item.quantity]);
+
+  if (item.bought) return item.quantity ? <span className="qty-done">{item.quantity}</span> : null;
+  const save = () => {
+    const v = value.trim().replace(/\s+/g, ' ');
+    setValue(v);
+    if (v !== item.quantity) editShopping(item, { quantity: v });
+  };
+  return (
+    <input
+      className="qty"
+      placeholder="1"
+      value={value}
+      maxLength={30}
+      enterKeyHint="done"
+      autoComplete="off"
+      aria-label={`Quantity of ${item.text}`}
+      onChange={(e) => setValue(e.target.value)}
+      onFocus={() => (focused.current = true)}
+      onBlur={() => {
+        focused.current = false;
+        save();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') {
+          setValue(item.quantity);
+          focused.current = false;
+          e.currentTarget.blur();
+        }
+      }}
+    />
   );
 }
 

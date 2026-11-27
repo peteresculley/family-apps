@@ -611,8 +611,14 @@ describe('shopping', () => {
     const p = await asPeter();
     const w = await login('wife', 'password-2');
     const milk = (await add(p, { text: '  Milk ' })).json().item;
-    expect(milk).toMatchObject({ text: 'Milk', labels: [], bought: false, createdBy: ids.peter });
-    expect((await list(w)).map((i: any) => i.text)).toEqual(['Milk']);
+    expect(milk).toMatchObject({ text: 'Milk', labels: [], quantity: '', bought: false, createdBy: ids.peter });
+    // Quantity: optional free text.
+    expect((await add(p, { text: 'Flour', quantity: ' 2 x 1 kg ' })).json().item.quantity).toBe('2 x 1 kg');
+    expect((await patch(w, milk.id, { quantity: '3' })).json().item.quantity).toBe('3');
+    expect((await patch(w, milk.id, { quantity: '' })).json().item.quantity).toBe('');
+    expect((await patch(w, milk.id, { quantity: 2 })).statusCode).toBe(400);
+    expect((await patch(w, milk.id, { quantity: 'x'.repeat(31) })).statusCode).toBe(400);
+    expect((await list(w)).map((i: any) => i.text)).toEqual(['Milk', 'Flour']);
     expect((await add(p, { text: '  ' })).statusCode).toBe(400);
     expect((await add(p, { text: 'x', labels: 'dairy' })).statusCode).toBe(400);
     const token = createApiToken(db, ids.bot, null);

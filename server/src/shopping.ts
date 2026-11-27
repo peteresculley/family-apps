@@ -9,6 +9,7 @@ import { HttpError, now, personIds } from './store.js';
 // labels from the most recent item with the same name, so "Milk" comes back labelled the way it was last time.
 
 const MAX_TEXT = 200;
+const MAX_QUANTITY = 30;
 const MAX_LABEL = 30;
 const MAX_LABELS = 10;
 const MAX_HISTORY = 1000;
@@ -17,6 +18,8 @@ export interface ShoppingItemDTO {
   id: number;
   text: string;
   labels: string[];
+  /** Free text, e.g. "2" or "500 g"; '' when not given. */
+  quantity: string;
   bought: boolean;
   boughtAt: number | null;
   createdBy: number | null;
@@ -41,6 +44,7 @@ function rowToItem(r: any): ShoppingItemDTO {
     id: r.id,
     text: r.text,
     labels: JSON.parse(r.labels),
+    quantity: r.quantity,
     bought: r.bought_at !== null,
     boughtAt: r.bought_at,
     createdBy: r.created_by,
@@ -85,6 +89,15 @@ function cleanText(v: unknown): string {
   return s;
 }
 
+/** Optional: anything goes, trimmed; '' means none. */
+function cleanQuantity(v: unknown): string {
+  if (v === null) return '';
+  if (typeof v !== 'string') throw new HttpError(400, 'Quantity must be text');
+  const s = v.trim().replace(/\s+/g, ' ');
+  if (s.length > MAX_QUANTITY) throw new HttpError(400, 'Quantity is too long');
+  return s;
+}
+
 /** Trimmed, without empty ones or repeats (ignoring case), in the order given. */
 function cleanLabels(v: unknown): string[] {
   if (!Array.isArray(v)) throw new HttpError(400, 'Labels must be a list');
@@ -117,11 +130,12 @@ export function registerShoppingRoutes(app: FastifyInstance, db: DB, hub: Hub) {
    * Adds an item. Without labels it gets those of the latest item with the same name (matched: true).
    * If the same thing is already on the list, not yet bought, that item is returned instead (existing: true).
    */
-  app.post<{ Body: { text?: string; labels?: string[] } }>('/api/shopping/items', auth, async (req, reply) => {
+  app.post<{ Body: { text?: string; labels?: string[]; quantity?: string } }>('/api/shopping/items', auth, async (req, reply) => {
     try {
       const text = cleanText(req.body?.text);
       const key = nameKey(text);
       const given = req.body?.labels === undefined ? undefined : cleanLabels(req.body.labels);
+      const quantity = req.body?.quantity === undefined ? '' : cleanQuantity(req.body.quantity);
       const open = db
         .prepare('SELECT id FROM shopping_items WHERE name_key = ? AND bought_at IS NULL AND cleared_at IS NULL ORDER BY id LIMIT 1')
         .get(key) as { id: number } | undefined;
@@ -131,8 +145,8 @@ export function registerShoppingRoutes(app: FastifyInstance, db: DB, hub: Hub) {
         | undefined;
       const labels = given ?? (last ? JSON.parse(last.labels) : []);
       const { lastInsertRowid } = db
-        .prepare('INSERT INTO shopping_items (text, name_key, labels, created_by, created_at) VALUES (?, ?, ?, ?, ?)')
-        .run(text, key, JSON.stringify(labels), req.user!.id, now());
+        .prepare('INSERT INTO shopping_items (text, name_key, labels, quantity, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(text, key, JSON.stringify(labels), quantity, req.user!.id, now());
       changed();
       return reply.code(201).send({ item: getItem(db, Number(lastInsertRowid)), matched: given === undefined && !!last });
     } catch (err) {
@@ -140,7 +154,7 @@ export function registerShoppingRoutes(app: FastifyInstance, db: DB, hub: Hub) {
     }
   });
 
-  app.patch<{ Params: { id: string }; Body: { text?: string; labels?: string[]; bought?: boolean } }>(
+  app.patch<{ Params: { id: string }; Body: { text?: string; labels?: string[]; quantity?: string | null; bought?: boolean } }>(
     '/api/shopping/items/:id',
     auth,
     async (req, reply) => {
@@ -150,9 +164,11 @@ export function registerShoppingRoutes(app: FastifyInstance, db: DB, hub: Hub) {
         const b = req.body ?? {};
         const text = b.text === undefined ? undefined : cleanText(b.text);
         const labels = b.labels === undefined ? undefined : cleanLabels(b.labels);
+        const quantity = b.quantity === undefined ? undefined : cleanQuantity(b.quantity);
         db.transaction(() => {
           if (text !== undefined) db.prepare('UPDATE shopping_items SET text = ?, name_key = ? WHERE id = ?').run(text, nameKey(text), id);
           if (labels !== undefined) db.prepare('UPDATE shopping_items SET labels = ? WHERE id = ?').run(JSON.stringify(labels), id);
+          if (quantity !== undefined) db.prepare('UPDATE shopping_items SET quantity = ? WHERE id = ?').run(quantity, id);
           if (b.bought === true) db.prepare('UPDATE shopping_items SET bought_at = COALESCE(bought_at, ?) WHERE id = ?').run(now(), id);
           if (b.bought === false) db.prepare('UPDATE shopping_items SET bought_at = NULL, cleared_at = NULL WHERE id = ?').run(id);
         })();
