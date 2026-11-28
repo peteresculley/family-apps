@@ -89,8 +89,9 @@ What they add over the PWAs:
   the cameras. It works on the home Wi-Fi, and no video goes through the server. The cameras' names and RTSP
   addresses (**camera button → Camera settings**) are shared by everyone: they're stored on the server and each phone
   keeps a copy so the button works at once. AI assistants can't read them, since they contain the cameras'
-  passwords. The minimize button, Back, or going home shrinks the camera (or both) into a floating window that keeps
+  passwords. The minimize button or going home shrinks the camera (or both) into a floating window that keeps
   playing, with sound, while you use the phone; drag the window to the bottom (or tap it, then ✕) to close it.
+  Back (button or gesture) closes the camera.
   If no new picture has arrived from a camera for 2 seconds, a big red **NOT LIVE** sign covers it, saying how long
   it has been. Each camera reconnects by itself (a full reset, like closing and reopening it) when its picture stops
   for 3 seconds, a connection shows nothing within 10 seconds, or the stream fails. Tap the sign to reconnect at once.

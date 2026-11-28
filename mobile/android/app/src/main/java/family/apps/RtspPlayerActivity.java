@@ -48,9 +48,9 @@ import androidx.media3.ui.PlayerView;
 /**
  * Plays one or two RTSP streams full screen, with sound, keeping the screen on. Two are shown one above the other.
  *
- * Minimize (the button, Back, or going home) shrinks it into a floating picture-in-picture window that keeps
- * playing while the phone is used for other things, with both streams if two are open. The window's X, or the
- * close button, ends it. It runs in its own task (see AndroidManifest.xml), so the app's own page stays usable
+ * Minimize (the button, or going home) shrinks it into a floating picture-in-picture window that keeps
+ * playing while the phone is used for other things, with both streams if two are open. Back, the close button, or
+ * the window's X ends it. It runs in its own task (see AndroidManifest.xml), so the app's own page stays usable
  * next to the floating window.
  *
  * It's a baby monitor, so it must never look live when it isn't. Each stream has a watchdog that checks new video
@@ -102,7 +102,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
         LinearLayout row = new LinearLayout(this);
         int margin = (int) (16 * density);
         if (pipSupported) row.addView(button(R.drawable.ic_camera_minimize, "Minimize", (v) -> minimize()), buttonParams(margin));
-        row.addView(button(R.drawable.ic_camera_close, "Close", (v) -> finishAndRemoveTask()), buttonParams(margin));
+        row.addView(button(R.drawable.ic_camera_close, "Close", (v) -> close()), buttonParams(margin));
         FrameLayout.LayoutParams rowParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
         rowParams.setMargins(0, margin, 0, 0);
         root.addView(row, rowParams);
@@ -117,8 +117,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (pipSupported) minimize();
-                else finishAndRemoveTask();
+                close();
             }
         });
     }
@@ -207,6 +206,14 @@ public class RtspPlayerActivity extends AppCompatActivity {
         showPipLayout(inPip);
         // Leaving picture-in-picture while stopped means the window's X was tapped (expanding keeps it started).
         if (!inPip && getLifecycle().getCurrentState() == Lifecycle.State.CREATED) finishAndRemoveTask();
+    }
+
+    /** Ends it, without first going into picture-in-picture (which auto-enter could do as the window leaves). */
+    private void close() {
+        if (pipSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            setPictureInPictureParams(new PictureInPictureParams.Builder().setAutoEnterEnabled(false).build());
+        }
+        finishAndRemoveTask();
     }
 
     private void minimize() {
