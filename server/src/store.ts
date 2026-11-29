@@ -569,3 +569,41 @@ export function canReadAttachment(db: DB, a: AttachmentRow, userId: number): boo
     | undefined;
   return !!msg && isMember(db, msg.conversation_id, userId);
 }
+
+/**
+ * Manual ordering (to-do items, the shopping list): moves row `id` to just after row `afterId` among the rows that
+ * `scope` selects (or first when afterId is null), by giving it a `position` halfway between its new neighbours.
+ * When those get too close, the rows are renumbered first. Throws 400 if afterId isn't one of those rows.
+ */
+export function placeAfter(
+  db: DB,
+  table: 'todo_items' | 'shopping_items',
+  scope: { where: string; params: unknown[] },
+  id: number,
+  afterId: number | null,
+) {
+  db.transaction(() => {
+    const rows = () =>
+      db
+        .prepare(`SELECT id, position FROM ${table} WHERE ${scope.where} AND id != ? ORDER BY position, id`)
+        .all(...scope.params, id) as { id: number; position: number }[];
+    let list = rows();
+    const at = afterId === null ? -1 : list.findIndex((r) => r.id === afterId);
+    if (at === -1 && afterId !== null) throw new HttpError(400, 'That item isn’t open on this list');
+    const between = () => {
+      const prev = at >= 0 ? list[at].position : null;
+      const next = at + 1 < list.length ? list[at + 1].position : null;
+      if (prev === null) return { pos: next === null ? 1 : next - 1, ok: true };
+      if (next === null) return { pos: prev + 1, ok: true };
+      return { pos: (prev + next) / 2, ok: next - prev > 1e-6 };
+    };
+    let { pos, ok } = between();
+    if (!ok) {
+      const renumber = db.prepare(`UPDATE ${table} SET position = ? WHERE id = ?`);
+      list.forEach((r, n) => renumber.run(n + 1, r.id));
+      list = rows();
+      pos = between().pos;
+    }
+    db.prepare(`UPDATE ${table} SET position = ? WHERE id = ?`).run(pos, id);
+  })();
+}

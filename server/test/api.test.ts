@@ -651,6 +651,30 @@ describe('shopping', () => {
     expect((await app.inject({ url: '/api/shopping/items', headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(403);
   });
 
+  it('keeps a manual order that everyone shares', async () => {
+    const p = await asPeter();
+    const w = await login('wife', 'password-2');
+    const shopIds = [];
+    for (const t of ['A', 'B', 'C']) shopIds.push((await add(p, { text: t })).json().item.id);
+    const move = (id: number, afterId: number | null, headers = p) =>
+      app.inject({ method: 'POST', url: `/api/shopping/items/${id}/move`, headers, payload: { afterId } });
+    const order = async () => (await list(p)).filter((i: any) => !i.bought).map((i: any) => i.text);
+    expect((await move(shopIds[2], null, w)).statusCode).toBe(200);
+    expect(await order()).toEqual(['C', 'A', 'B']);
+    await move(shopIds[2], shopIds[0]);
+    expect(await order()).toEqual(['A', 'C', 'B']);
+    expect((await move(shopIds[0], 99999)).statusCode).toBe(400);
+    expect((await move(99999, null)).statusCode).toBe(404);
+    // A bought item isn't a valid neighbour; buying and un-buying keeps the place.
+    await patch(p, shopIds[1], { bought: true });
+    expect((await move(shopIds[0], shopIds[1])).statusCode).toBe(400);
+    await patch(p, shopIds[1], { bought: false });
+    for (let n = 0; n < 60; n++) await move(n % 2 ? shopIds[2] : shopIds[1], shopIds[0]);
+    expect(await order()).toEqual(['A', 'C', 'B']);
+    expect((await add(p, { text: 'D' })).json().item.text).toBe('D');
+    expect(await order()).toEqual(['A', 'C', 'B', 'D']);
+  });
+
   it('labels, buys, clears and remembers labels from the buying history', async () => {
     const p = await asPeter();
     const w = await login('wife', 'password-2');
@@ -1010,6 +1034,10 @@ describe('AI assistants (OAuth + MCP)', () => {
       { id: expect.any(Number), text: 'coffee', labels: ['Aldi'], bought: false, labelsFromHistory: true },
       { id: expect.any(Number), text: 'coffee', labels: ['Aldi'], bought: false, alreadyOnList: true },
     ]);
+    await call(peter, 'add_shopping_items', { items: [{ text: 'Tea' }, { text: 'Jam' }] });
+    expect((await call(peter, 'move_shopping_item', { item: 'jam', to: 'first' })).items.map((i: any) => i.text)).toEqual(['Jam', 'coffee', 'Tea']);
+    expect((await call(peter, 'move_shopping_item', { item: 'jam', to: 'after', after_item: 'tea' })).items.map((i: any) => i.text)).toEqual(['coffee', 'Tea', 'Jam']);
+    for (const t of ['Tea', 'Jam']) await call(peter, 'delete_shopping_item', { item: t });
     const shop = await call(peter, 'get_shopping_list', { include_history: true });
     expect(shop.items.map((i: any) => i.text)).toEqual(['coffee']);
     expect(shop.history).toEqual([{ text: 'coffee', labels: ['Aldi'], times: 2 }]);

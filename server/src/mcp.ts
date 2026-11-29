@@ -396,6 +396,34 @@ function buildServer(api: Api, me: UserRow) {
   );
 
   server.registerTool(
+    'move_shopping_item',
+    {
+      title: 'Move a shopping item',
+      description:
+        'Change where an item still to buy sits on the shopping list (the "My order" view, also the order within each ' +
+        'label): first, last, or right after another item.',
+      inputSchema: {
+        item: z.string().describe('Item text (or part of it) or id'),
+        to: z.enum(['first', 'last', 'after']).describe('"after" needs after_item'),
+        after_item: z.string().optional().describe('The item still to buy it should come right after (text or id)'),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { item: string; to: 'first' | 'last' | 'after'; after_item?: string }) => {
+      const i = await findShopping(a.item);
+      const open = (await shopping()).filter((x) => !x.bought && x.id !== i.id);
+      let afterId: number | null = null;
+      if (a.to === 'last') afterId = open.length ? open[open.length - 1].id : null;
+      if (a.to === 'after') {
+        if (!a.after_item) throw new Error('after_item is needed with to: "after"');
+        afterId = pick(open, a.after_item, (x) => x.id, (x) => [x.text], 'item still to buy').id;
+      }
+      await api('POST', `/api/shopping/items/${i.id}/move`, { afterId });
+      return { items: (await shopping()).filter((x) => !x.bought).map(shopOut) };
+    }),
+  );
+
+  server.registerTool(
     'delete_shopping_item',
     {
       title: 'Delete a shopping item',

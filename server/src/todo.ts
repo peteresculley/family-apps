@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { requirePerson } from './auth.js';
 import type { DB } from './db.js';
 import type { Hub } from './hub.js';
-import { HttpError, now, personIds } from './store.js';
+import { HttpError, now, personIds, placeAfter } from './store.js';
 
 // To-do lists are either shared (everyone can see and change them) or personal (only the owner).
 
@@ -91,38 +91,6 @@ export function listItems(db: DB, listId: number): TodoItemDTO[] {
       )
       .all(listId) as any[]
   ).map(rowToItem);
-}
-
-/**
- * Moves an item to just after another open item on its list (or to the top when afterId is null), by giving it a
- * position halfway between its new neighbours. When those get too close, the list is renumbered first.
- */
-function moveItem(db: DB, id: number, listId: number, afterId: number | null) {
-  db.transaction(() => {
-    const open = () =>
-      db
-        .prepare('SELECT id, position FROM todo_items WHERE list_id = ? AND done_at IS NULL AND id != ? ORDER BY position, id')
-        .all(listId, id) as { id: number; position: number }[];
-    let rows = open();
-    const at = afterId === null ? -1 : rows.findIndex((r) => r.id === afterId);
-    if (at === -1 && afterId !== null) throw new HttpError(400, 'That item isn’t open on this list');
-    const between = () => {
-      const prev = at >= 0 ? rows[at].position : null;
-      const next = at + 1 < rows.length ? rows[at + 1].position : null;
-      if (prev === null && next === null) return { pos: 1, ok: true };
-      if (prev === null) return { pos: next! - 1, ok: true };
-      if (next === null) return { pos: prev + 1, ok: true };
-      return { pos: (prev + next) / 2, ok: next - prev > 1e-6 };
-    };
-    let { pos, ok } = between();
-    if (!ok) {
-      const renumber = db.prepare('UPDATE todo_items SET position = ? WHERE id = ?');
-      rows.forEach((r, n) => renumber.run(n + 1, r.id));
-      rows = open();
-      pos = between().pos;
-    }
-    db.prepare('UPDATE todo_items SET position = ? WHERE id = ?').run(pos, id);
-  })();
 }
 
 function getItem(db: DB, id: number) {
@@ -269,7 +237,7 @@ export function registerTodoRoutes(app: FastifyInstance, db: DB, hub: Hub) {
     const afterId = req.body?.afterId ?? null;
     try {
       if (afterId !== null && typeof afterId !== 'number') throw new HttpError(400, 'afterId must be an item id or null');
-      moveItem(db, id, list.id, afterId);
+      placeAfter(db, 'todo_items', { where: 'list_id = ? AND done_at IS NULL', params: [list.id] }, id, afterId);
       changed(list);
       return { item: getItem(db, id) };
     } catch (err) {

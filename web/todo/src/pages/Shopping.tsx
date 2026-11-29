@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Dialog } from '../../../shared/Dialog';
 import type { ShoppingItem, ShoppingPast } from '../api';
 import {
@@ -7,14 +7,17 @@ import {
   deleteShopping,
   editShopping,
   forgetShopping,
+  moveShopping,
   nameKey,
   toggleBought,
   useStore,
 } from '../store';
+import { DragHandle } from '../DragHandle';
+import { useReorder } from '../useReorder';
 
 type Sort = 'added' | 'name' | 'label';
 const SORTS: { value: Sort; label: string }[] = [
-  { value: 'added', label: 'Order added' },
+  { value: 'added', label: 'My order' }, // new items go last; drag to change
   { value: 'label', label: 'By label' },
   { value: 'name', label: 'A–Z' },
 ];
@@ -44,6 +47,7 @@ export function Shopping() {
   const [filter, setFilter] = useState<string | null>(null);
   const [showBought, setShowBought] = useState(false);
   const [editing, setEditing] = useState<ShoppingItem | null>(null);
+  const scroller = useRef<HTMLElement>(null);
 
   const setSort = (s: Sort) => {
     localStorage.setItem(SORT_KEY, s);
@@ -87,7 +91,7 @@ export function Shopping() {
           })();
 
   return (
-    <main className="shopping">
+    <main className="shopping" ref={scroller}>
       <AddItem />
       {open.length > 0 && (
         <div className="shop-tools">
@@ -121,11 +125,7 @@ export function Shopping() {
       {groups.map((g, n) => (
         <section key={g.title ?? `g${n}`}>
           {g.title && <h3 className="group-title">{g.title}</h3>}
-          <ul className="items">
-            {g.items.map((i) => (
-              <Row key={i.id} item={i} grouped={sort === 'label'} onEdit={() => setEditing(i)} />
-            ))}
-          </ul>
+          <Group items={g.items} grouped={sort === 'label'} draggable={sort !== 'name'} scroller={scroller} onEdit={setEditing} />
         </section>
       ))}
       {open.length === 0 && <p className="hint">{bought.length ? 'Got everything 🎉' : 'Nothing to buy. Add something above.'}</p>}
@@ -261,11 +261,49 @@ function AddItem() {
   );
 }
 
-function Row({ item, grouped, onEdit }: { item: ShoppingItem; grouped: boolean; onEdit: () => void }) {
+/**
+ * Items still to buy, in one group (the whole list, or one label). In "My order" and "By label" they can be dragged
+ * by their handle; that changes the one shared order, so within a group or a filtered view an item lands next to the
+ * items shown around it.
+ */
+function Group(props: {
+  items: ShoppingItem[];
+  grouped: boolean;
+  draggable: boolean;
+  scroller: RefObject<HTMLElement | null>;
+  onEdit: (i: ShoppingItem) => void;
+}) {
+  const reorder = useReorder(props.items, props.scroller, moveShopping);
+  return (
+    <ul className={`items ${reorder.dragging ? 'reordering' : ''}`} ref={reorder.listRef}>
+      {props.items.map((i) => (
+        <Row key={i.id} item={i} grouped={props.grouped} onEdit={() => props.onEdit(i)} reorder={props.draggable ? reorder : undefined} />
+      ))}
+    </ul>
+  );
+}
+
+function Row({
+  item,
+  grouped,
+  onEdit,
+  reorder,
+}: {
+  item: ShoppingItem;
+  grouped: boolean;
+  onEdit: () => void;
+  reorder?: ReturnType<typeof useReorder<ShoppingItem>>;
+}) {
   // Under a label heading, that first label goes without saying.
   const labels = grouped ? item.labels.slice(1) : item.labels;
+  const row = reorder?.rowProps(item.id);
   return (
-    <li className="item">
+    <li
+      className={`item ${reorder ? 'has-handle' : ''} ${row?.className ?? ''}`}
+      data-reorder-id={row?.['data-reorder-id']}
+      style={row?.style}
+    >
+      {reorder && <DragHandle {...reorder.handleProps(item.id)} />}
       <input type="checkbox" checked={item.bought} onChange={() => toggleBought(item)} aria-label={`Bought: ${item.text}`} />
       <button className="item-text" onClick={() => (item.bought ? toggleBought(item) : onEdit())}>
         {item.text}

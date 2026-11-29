@@ -143,14 +143,20 @@ export function toggleItem(item: TodoItem) {
   void attempt(item.listId, () => api.updateItem(item.id, { done }));
 }
 
+/**
+ * Where an item lands when dropped just after `afterId` (or first, when null) among `open` (which leaves it out):
+ * halfway between its new neighbours, like the server, so it shows there at once.
+ */
+function positionAfter(open: { id: number; position: number }[], afterId: number | null) {
+  const at = afterId === null ? -1 : open.findIndex((i) => i.id === afterId);
+  const prev = open[at]?.position, next = open[at + 1]?.position;
+  return prev === undefined ? (next ?? 1) - 1 : next === undefined ? prev + 1 : (prev + next) / 2;
+}
+
 /** Drops an open item just after another one (or first, when afterId is null). */
 export function moveItem(item: TodoItem, afterId: number | null) {
-  // Show it at once with a position between the new neighbours; the server's own value arrives with the refresh.
   patchItems(item.listId, (items) => {
-    const open = items.filter((i) => !i.done && i.id !== item.id);
-    const at = afterId === null ? -1 : open.findIndex((i) => i.id === afterId);
-    const prev = open[at]?.position, next = open[at + 1]?.position;
-    const position = prev === undefined ? (next ?? 1) - 1 : next === undefined ? prev + 1 : (prev + next) / 2;
+    const position = positionAfter(items.filter((i) => !i.done && i.id !== item.id), afterId);
     return items.map((i) => (i.id === item.id ? { ...i, position } : i));
   });
   void attempt(item.listId, () => api.moveItem(item.id, afterId));
@@ -214,10 +220,12 @@ export async function refreshShopping() {
   set({ shopping: shop.items.filter((i) => !deletingShopping.has(i.id)), history: past.items });
 }
 
-/** Same order as the server: open items in the order added, then bought ones, latest first. */
+/** Same order as the server: open items in their manual order, then bought ones, latest first. */
 const sortShopping = (items: ShoppingItem[]) =>
   [...items].sort((a, b) =>
-    a.bought !== b.bought ? (a.bought ? 1 : -1) : a.bought ? (b.boughtAt ?? 0) - (a.boughtAt ?? 0) || b.id - a.id : a.id - b.id,
+    a.bought !== b.bought
+      ? a.bought ? 1 : -1
+      : a.bought ? (b.boughtAt ?? 0) - (a.boughtAt ?? 0) || b.id - a.id : a.position - b.position || a.id - b.id,
   );
 
 function patchShopping(f: (items: ShoppingItem[]) => ShoppingItem[]) {
@@ -250,6 +258,21 @@ export function toggleBought(item: ShoppingItem) {
   void attemptShopping(() => api.updateShopping(item.id, { bought }));
   // The bought section is collapsed, so offer a quick way back.
   if (bought) showUndo(`Bought "${item.text}"`, { undo: () => toggleBought({ ...item, bought: true }) });
+}
+
+/**
+ * Drops an item still to buy just after `afterId`, or, when it went to the top of what's shown (a label group or a
+ * filtered view), just before `beforeId`, so it doesn't jump ahead of items that are hidden or in other groups.
+ */
+export function moveShopping(item: ShoppingItem, afterId: number | null, beforeId: number | null) {
+  const open = store.get().shopping.filter((i) => !i.bought && i.id !== item.id);
+  if (afterId === null && beforeId !== null) {
+    const at = open.findIndex((i) => i.id === beforeId);
+    afterId = at > 0 ? open[at - 1].id : null;
+  }
+  const position = positionAfter(open, afterId);
+  patchShopping((items) => items.map((i) => (i.id === item.id ? { ...i, position } : i)));
+  void attemptShopping(() => api.moveShopping(item.id, afterId));
 }
 
 export function editShopping(item: ShoppingItem, patch: { text?: string; labels?: string[]; quantity?: string }) {

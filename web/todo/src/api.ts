@@ -32,6 +32,8 @@ export interface ShoppingItem {
   quantity: string;
   bought: boolean;
   boughtAt: number | null;
+  /** Sort key for items still to buy (lowest first). */
+  position: number;
   createdBy: number | null;
   createdAt: number;
 }
@@ -65,6 +67,8 @@ export const api = {
     request<{ item: ShoppingItem; existing?: boolean; matched?: boolean }>('POST', '/api/shopping/items', { text, quantity }),
   updateShopping: (id: number, patch: { text?: string; labels?: string[]; quantity?: string; bought?: boolean }) =>
     request<{ item: ShoppingItem }>('PATCH', `/api/shopping/items/${id}`, patch),
+  moveShopping: (id: number, afterId: number | null) =>
+    request<{ item: ShoppingItem }>('POST', `/api/shopping/items/${id}/move`, { afterId }),
   deleteShopping: (id: number) => request('DELETE', `/api/shopping/items/${id}`),
   clearBought: () => request('POST', '/api/shopping/clear-bought'),
   forgetShopping: (text: string) => request('POST', '/api/shopping/history/forget', { text }),

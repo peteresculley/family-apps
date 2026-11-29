@@ -28,7 +28,8 @@ interface Measure {
 export function useReorder<T extends { id: number }>(
   items: T[],
   scroller: RefObject<HTMLElement | null>,
-  onMove: (item: T, afterId: number | null) => void,
+  /** afterId: the shown row it now follows (null when first); beforeId: the shown row it now precedes (null when last). */
+  onMove: (item: T, afterId: number | null, beforeId: number | null) => void,
 ) {
   const listRef = useRef<HTMLUListElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -102,7 +103,7 @@ export function useReorder<T extends { id: number }>(
     const item = items.find((i) => i.id === drag.id);
     if (!item) return;
     const others = d.ids.filter((id) => id !== drag.id);
-    onMove(item, drag.to === 0 ? null : others[drag.to - 1]);
+    onMove(item, drag.to === 0 ? null : others[drag.to - 1], others[drag.to] ?? null);
   }
 
   /** Spread onto each row's drag handle. */

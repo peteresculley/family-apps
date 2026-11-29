@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { requirePerson } from './auth.js';
 import type { DB } from './db.js';
 import type { Hub } from './hub.js';
-import { HttpError, now, personIds } from './store.js';
+import { HttpError, now, personIds, placeAfter } from './store.js';
 
 // The family's one shopping list (the To-do app's Shopping section), shared by every person.
 // Bought items are cleared from the list but kept: they are the buying history. A newly added item takes its
@@ -22,6 +22,8 @@ export interface ShoppingItemDTO {
   quantity: string;
   bought: boolean;
   boughtAt: number | null;
+  /** Sort key for items still to buy (lowest first); they can be dragged into any order. */
+  position: number;
   createdBy: number | null;
   createdAt: number;
 }
@@ -47,18 +49,20 @@ function rowToItem(r: any): ShoppingItemDTO {
     quantity: r.quantity,
     bought: r.bought_at !== null,
     boughtAt: r.bought_at,
+    position: r.position,
     createdBy: r.created_by,
     createdAt: r.created_at,
   };
 }
 
-/** What's on the list: open items in the order added, then bought (not yet cleared) items, latest first. */
+/** What's on the list: open items in their manual order (new ones last), then bought (not yet cleared) items, latest first. */
 export function listShopping(db: DB): ShoppingItemDTO[] {
   return (
     db
       .prepare(
         `SELECT * FROM shopping_items WHERE cleared_at IS NULL
-         ORDER BY bought_at IS NOT NULL, CASE WHEN bought_at IS NULL THEN id END, bought_at DESC, id DESC`,
+         ORDER BY bought_at IS NOT NULL, CASE WHEN bought_at IS NULL THEN position END,
+           CASE WHEN bought_at IS NULL THEN id END, bought_at DESC, id DESC`,
       )
       .all() as any[]
   ).map(rowToItem);
@@ -152,7 +156,10 @@ export function registerShoppingRoutes(app: FastifyInstance, db: DB, hub: Hub) {
         | undefined;
       const labels = given ?? (last ? JSON.parse(last.labels) : []);
       const { lastInsertRowid } = db
-        .prepare('INSERT INTO shopping_items (text, name_key, labels, quantity, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .prepare(
+          `INSERT INTO shopping_items (text, name_key, labels, quantity, created_by, created_at, position)
+           VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM shopping_items))`,
+        )
         .run(text, key, JSON.stringify(labels), quantity, req.user!.id, now());
       changed();
       return reply.code(201).send({ item: getItem(db, Number(lastInsertRowid)), matched: given === undefined && !!last });
@@ -186,6 +193,21 @@ export function registerShoppingRoutes(app: FastifyInstance, db: DB, hub: Hub) {
       }
     },
   );
+
+  /** Reorders: puts the item just after `afterId` (another item still to buy), or first when it's null. */
+  app.post<{ Params: { id: string }; Body: { afterId?: number | null } }>('/api/shopping/items/:id/move', auth, async (req, reply) => {
+    const id = Number(req.params.id);
+    if (!exists(id)) return reply.code(404).send({ error: 'Not found' });
+    const afterId = req.body?.afterId ?? null;
+    try {
+      if (afterId !== null && typeof afterId !== 'number') throw new HttpError(400, 'afterId must be an item id or null');
+      placeAfter(db, 'shopping_items', { where: 'bought_at IS NULL AND cleared_at IS NULL', params: [] }, id, afterId);
+      changed();
+      return { item: getItem(db, id) };
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
 
   /** Deletes the item, history included (for mistakes). Buying and clearing keeps it in the history. */
   app.delete<{ Params: { id: string } }>('/api/shopping/items/:id', auth, async (req, reply) => {

@@ -6,6 +6,7 @@ import { backOr, navigate } from '../../../shared/router';
 const toLists = () => backOr('/t/lists');
 import type { TodoItem, TodoList } from '../api';
 import { addItem, assignItem, clearDone, deleteItem, deleteList, editItem, loadItems, moveItem, toggleItem, updateList, useStore } from '../store';
+import { DragHandle } from '../DragHandle';
 import { useReorder } from '../useReorder';
 
 export function ListView({ id }: { id: number }) {
@@ -100,7 +101,7 @@ export function ListView({ id }: { id: number }) {
           <>
             <ul className={`items ${reorder.dragging ? 'reordering' : ''}`} ref={reorder.listRef}>
               {open.map((i) => (
-                <Item key={i.id} item={i} list={list} reorder={open.length > 1 ? reorder : undefined} />
+                <Item key={i.id} item={i} list={list} reorder={reorder} />
               ))}
             </ul>
             {open.length === 0 && <p className="hint">{done.length ? 'All done 🎉' : 'Nothing here yet.'}</p>}
@@ -151,9 +152,7 @@ function Item({ item, list, reorder }: { item: TodoItem; list: TodoList; reorder
       style={row?.style}
     >
       {reorder && (
-        <span className="drag-handle" aria-hidden="true" title="Drag to move" {...reorder.handleProps(item.id)}>
-          <DotsIcon />
-        </span>
+        <DragHandle {...reorder.handleProps(item.id)} />
       )}
       <input type="checkbox" checked={item.done} onChange={() => toggleItem(item)} aria-label={`Done: ${item.text}`} />
       {editing ? (
@@ -245,13 +244,6 @@ function RenameDialog({ title, onSave, onClose }: { title: string; onSave: (t: s
     </Dialog>
   );
 }
-
-/** Two columns of three dots. */
-const DotsIcon = () => (
-  <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor">
-    {[2, 8, 14].map((y) => [2, 8].map((x) => <circle key={`${x}${y}`} cx={x} cy={y} r="1.6" />))}
-  </svg>
-);
 
 const PersonIcon = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
