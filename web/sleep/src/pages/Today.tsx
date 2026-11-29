@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { dayStats, formatDate, formatDuration, formatTime, isNight, lastDays, windowStart } from '../analysis';
+import { dayStats, formatDate, formatDuration, formatTime, isNight, lastDays, summarize, windowStart } from '../analysis';
 import type { Child, Sleep } from '../api';
 import { addSleep, updateSleep, useStore } from '../store';
 import { useNow } from '../useNow';
 import { SleepDialog } from './SleepDialog';
 
 const LOG_DAYS = 7;
+/** The awake progress bar compares against the average wake window over this many days. */
+const WAKE_WINDOW_DAYS = 14;
 
 export function Today({ child }: { child: Child }) {
   const sleeps = useStore((s) => s.sleeps[child.id]);
@@ -17,6 +19,7 @@ export function Today({ child }: { child: Child }) {
   const lastWake = sleeps.reduce<number | null>((t, s) => (s.endAt && (!t || s.endAt > t) ? s.endAt : t), null);
   const today = dayStats(sleeps, windowStart(now), now);
   const days = lastDays(sleeps, LOG_DAYS, now).reverse();
+  const avgWakeMs = current ? null : summarize(lastDays(sleeps, WAKE_WINDOW_DAYS, now)).wakeWindowMs;
 
   return (
     <div className="today">
@@ -25,13 +28,13 @@ export function Today({ child }: { child: Child }) {
           <>
             <div className="status-label">Asleep</div>
             <div className="status-big">{formatDuration(now - current.startAt)}</div>
-            <div className="status-sub">since {formatTime(current.startAt)}</div>
           </>
         ) : (
           <>
             <div className="status-label">Awake</div>
             <div className="status-big">{lastWake ? formatDuration(now - lastWake) : '—'}</div>
-            <div className="status-sub">{lastWake ? `since ${formatTime(lastWake)}` : 'nothing logged yet'}</div>
+            {!lastWake && <div className="status-sub">nothing logged yet</div>}
+            {lastWake && avgWakeMs && <WakeProgress awakeMs={now - lastWake} avgMs={avgWakeMs} />}
           </>
         )}
         <QuickLog
@@ -84,6 +87,28 @@ export function Today({ child }: { child: Child }) {
         ))}
       </section>
       {editing && <SleepDialog childId={child.id} sleep={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
+    </div>
+  );
+}
+
+/** How far the current wake window is towards the average one. */
+function WakeProgress({ awakeMs, avgMs }: { awakeMs: number; avgMs: number }) {
+  const over = awakeMs - avgMs;
+  return (
+    <div className={`wake-progress ${over > 0 ? 'over' : ''}`}>
+      <div
+        className="wake-bar"
+        role="progressbar"
+        aria-label="Awake time compared with the average wake window"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(Math.min(1, awakeMs / avgMs) * 100)}
+      >
+        <div className="wake-fill" style={{ width: `${Math.min(1, awakeMs / avgMs) * 100}%` }} />
+      </div>
+      <div className="wake-caption">
+        {over > 0 ? `${formatDuration(over)} past` : `${formatDuration(-over)} to go ·`} avg wake window {formatDuration(avgMs)}
+      </div>
     </div>
   );
 }

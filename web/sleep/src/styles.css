@@ -50,6 +50,11 @@
 .status-label { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.85; }
 .status-big { font-size: 2.6rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
 .status-sub { opacity: 0.9; }
+.wake-progress { width: min(320px, 100%); margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+.wake-bar { height: 10px; border-radius: 999px; background: rgb(255 255 255 / 0.3); overflow: hidden; }
+.wake-fill { height: 100%; border-radius: 999px; background: #fff; transition: width 0.5s; }
+.wake-progress.over .wake-fill { background: #7f1d1d; }
+.wake-caption { font-size: 0.85rem; opacity: 0.9; font-variant-numeric: tabular-nums; }
 .quick-log { margin-top: 14px; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; }
 .big-button {
   width: min(320px, 100%); padding: 16px; border-radius: 999px; font-size: 1.2rem; font-weight: 700;
