@@ -68,6 +68,27 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   (`npm run build -w web/home`) since the dev servers proxy `/` to the server.
 - Type-check a frontend: `npx tsc --noEmit -p web/<app>`.
 
+## Working together
+Two people (each with their own Claude) work on this repo and deploy it, straight on `main`.
+- Start each piece of work with `git pull --rebase`, and pull again before pushing.
+- Commit, push, then deploy. Only deploy what is pushed.
+
 ## Deploy
 `Dockerfile` + `deploy/docker-compose.yml` (Caddy for HTTPS, `deploy/backup.sh`). `mobile/` is not part of the image. Adding a new app means
 updating the root `package.json` workspaces and `build` script, the `Dockerfile` COPY lines, and `sites.ts`.
+
+- **Deploy with `deploy/deploy.sh`** (after `npm test` passes and the commit is pushed). It refuses unless the
+  checkout is clean `main` and equal to `origin/main`, so a stale checkout can't roll the live site back. If it
+  refuses, fix the cause it names (pull/rebase, push); don't work around it.
+- It needs the SSH alias `netcup` in `~/.ssh/config` (logs in as root). The app lives in `/opt/apps/messages` on
+  the server: a copied file tree, not a git checkout. Containers `deploy-app-1`, `deploy-caddy-1`.
+- **Never touch the server's `data/` (database, uploads, APKs) or `deploy/.env`.** Don't rsync the whole folder
+  either: that would copy the local dev DB from `server/data/`. The script copies tracked files only.
+- Logs: `ssh netcup 'cd /opt/apps/messages/deploy && docker compose logs --tail 100 app'`.
+- The repo is public: don't commit secrets, server addresses or passwords.
+
+## Android APKs
+Only the person who has the signing key (`mobile/release.jks` + `mobile/keystore.properties`, gitignored) builds
+APKs. **Without that key, don't run `npm run build` in `mobile/`**: its first run creates a new key, and APKs signed
+with a different key can't update the apps already on the phones. Most changes are web-only and need no new APK;
+if a change to `mobile/` is needed, commit it and leave the build and upload to the key holder.
