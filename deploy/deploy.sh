@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Deploy the pushed main branch to the server and rebuild the containers.
 #   deploy/deploy.sh
-# Needs an SSH host alias `netcup` (in ~/.ssh/config) that logs in to the server, and rsync on both ends.
-# Override with DEPLOY_HOST / DEPLOY_DIR if needed.
+# Needs git, bash and ssh (Linux, macOS, or Git Bash on Windows) and an SSH host alias `netcup` (in ~/.ssh/config)
+# that logs in to the server. Override with DEPLOY_HOST / DEPLOY_DIR if needed.
 #
 # It only deploys a clean checkout of main that matches origin/main, so nobody rolls the live site back
 # to older code by deploying from a checkout that hasn't pulled the latest push.
-# Only tracked files are copied (not the local dev DB in server/data/), and never mobile/ or .claude/.
+# What it copies is the commit itself (git archive), not the local files: never the local dev DB in server/data/,
+# uncommitted edits or mobile/ / .claude/. Files deleted from the repo stay on the server (harmless).
 # The server's data/ and deploy/.env are not tracked, so they are never touched.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -31,6 +32,6 @@ if [ "$LOCAL" != "$REMOTE" ]; then
 fi
 
 echo "Deploying $(git log -1 --format='%h %s') to $HOST:$DIR"
-git ls-files -z -- . ':!mobile' ':!.claude' | rsync -a --from0 --files-from=- ./ "$HOST:$DIR/"
+git archive --format=tar HEAD -- . ':!mobile' ':!.claude' | ssh "$HOST" "tar -x --no-same-owner -C '$DIR'"
 ssh "$HOST" "cd '$DIR/deploy' && docker compose up -d --build"
 echo "Deployed $(git rev-parse --short HEAD)."

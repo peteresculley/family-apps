@@ -63,6 +63,9 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   PATH for Claude Code's Bash commands. If `node -v` still shows an older version, run
   `source ~/.nvm/nvm.sh && nvm use` in the same command as `npm test` (not piped, or it runs in a subshell).
   On Node < 22.12 the tests stop with a "Node … is too old" error.
+- Developers use Linux and Windows (Claude Code runs its commands in Git Bash there; the nvm hook does nothing
+  without `~/.nvm`, so Node 22 must be installed normally). Keep scripts working in both: plain `bash`, `git`, `ssh`
+  and npm scripts, no Linux-only tools like `rsync`. `.gitattributes` keeps every checkout LF; don't remove it.
 - `npm run build` builds all frontends, then the server. `npm start` runs it at http://localhost:3000.
 - Dev: `npm run dev:server` plus `dev:messages` / `dev:todo` / `dev:sleep`. Build `web/home` once first
   (`npm run build -w web/home`) since the dev servers proxy `/` to the server.
@@ -82,8 +85,9 @@ updating the root `package.json` workspaces and `build` script, the `Dockerfile`
   refuses, fix the cause it names (pull/rebase, push); don't work around it.
 - It needs the SSH alias `netcup` in `~/.ssh/config` (logs in as root). The app lives in `/opt/apps/messages` on
   the server: a copied file tree, not a git checkout. Containers `deploy-app-1`, `deploy-caddy-1`.
-- **Never touch the server's `data/` (database, uploads, APKs) or `deploy/.env`.** Don't rsync the whole folder
-  either: that would copy the local dev DB from `server/data/`. The script copies tracked files only.
+- **Never touch the server's `data/` (database, uploads, APKs) or `deploy/.env`.** Don't copy the local folder
+  to the server by hand: that would copy the local dev DB from `server/data/`. The script sends the pushed commit
+  (`git archive`) only.
 - Logs: `ssh netcup 'cd /opt/apps/messages/deploy && docker compose logs --tail 100 app'`.
 - The repo is public: don't commit secrets, server addresses or passwords.
 

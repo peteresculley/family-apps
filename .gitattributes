@@ -1,0 +1,5 @@
+# Same line endings on every OS (Linux, Windows): text files are LF in the repo and in every checkout,
+# so shell scripts and deployed files keep working. Git detects binary files (images, jars) by itself.
+* text=auto eol=lf
+# Windows batch files (gradlew.bat) stay exactly as committed (CRLF).
+*.bat -text
