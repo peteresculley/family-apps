@@ -17,6 +17,14 @@ interface State {
   history: ShoppingPast[];
   connected: boolean;
   error: string | null;
+  /** The undo bar at the bottom, for the last delete (or, on the shopping list, purchase). */
+  undo: Undo | null;
+}
+
+export interface Undo {
+  /** Changes for each new undo bar, so it starts fresh. */
+  key: number;
+  message: string;
 }
 
 export const store = createStore<State>({
@@ -29,6 +37,7 @@ export const store = createStore<State>({
   history: [],
   connected: false,
   error: null,
+  undo: null,
 });
 export const useStore = store.use;
 const set = store.set;
@@ -46,6 +55,7 @@ export async function boot() {
 }
 
 export function logout() {
+  closeUndo();
   stopLive?.();
   stopLive = null;
   void signOut();
@@ -87,7 +97,7 @@ export async function refresh(listId?: number) {
 export async function loadItems(listId: number) {
   try {
     const { items } = await api.items(listId);
-    set((s) => ({ items: { ...s.items, [listId]: items } }));
+    set((s) => ({ items: { ...s.items, [listId]: items.filter((i) => !deletingTodo.has(i.id)) } }));
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) set((s) => ({ lists: s.lists.filter((l) => l.id !== listId) }));
   }
@@ -143,9 +153,21 @@ export function assignItem(item: TodoItem, assignedTo: number | null) {
   void attempt(item.listId, () => api.updateItem(item.id, { assignedTo }));
 }
 
+/** Hidden at once, but only deleted on the server once the undo bar closes. */
 export function deleteItem(item: TodoItem) {
+  deletingTodo.add(item.id);
   patchItems(item.listId, (items) => items.filter((i) => i.id !== item.id));
-  void attempt(item.listId, () => api.deleteItem(item.id));
+  showUndo(`Deleted "${item.text}"`, {
+    undo: () => {
+      deletingTodo.delete(item.id);
+      patchItems(item.listId, (items) => (items.some((i) => i.id === item.id) ? items : [...items, item]));
+      void refresh(item.listId);
+    },
+    commit: () => {
+      deletingTodo.delete(item.id);
+      void attempt(item.listId, () => ignoreNotFound(api.deleteItem(item.id)));
+    },
+  });
 }
 
 export function clearDone(listId: number) {
@@ -176,7 +198,7 @@ export const nameKey = (text: string) => text.toLocaleLowerCase().replace(/\s+/g
 
 export async function refreshShopping() {
   const [shop, past] = await Promise.all([api.shopping(), api.shoppingHistory()]);
-  set({ shopping: shop.items, history: past.items });
+  set({ shopping: shop.items.filter((i) => !deletingShopping.has(i.id)), history: past.items });
 }
 
 /** Same order as the server: open items in the order added, then bought ones, latest first. */
@@ -213,6 +235,8 @@ export function toggleBought(item: ShoppingItem) {
   const bought = !item.bought;
   patchShopping((items) => items.map((i) => (i.id === item.id ? { ...i, bought, boughtAt: bought ? Date.now() : null } : i)));
   void attemptShopping(() => api.updateShopping(item.id, { bought }));
+  // The bought section is collapsed, so offer a quick way back.
+  if (bought) showUndo(`Bought "${item.text}"`, { undo: () => toggleBought({ ...item, bought: true }) });
 }
 
 export function editShopping(item: ShoppingItem, patch: { text?: string; labels?: string[]; quantity?: string }) {
@@ -220,9 +244,21 @@ export function editShopping(item: ShoppingItem, patch: { text?: string; labels?
   void attemptShopping(() => api.updateShopping(item.id, patch));
 }
 
+/** Hidden at once, but only deleted on the server once the undo bar closes. */
 export function deleteShopping(item: ShoppingItem) {
+  deletingShopping.add(item.id);
   patchShopping((items) => items.filter((i) => i.id !== item.id));
-  void attemptShopping(() => api.deleteShopping(item.id));
+  showUndo(`Deleted "${item.text}"`, {
+    undo: () => {
+      deletingShopping.delete(item.id);
+      patchShopping((items) => (items.some((i) => i.id === item.id) ? items : [...items, item]));
+      void refreshShopping();
+    },
+    commit: () => {
+      deletingShopping.delete(item.id);
+      void attemptShopping(() => ignoreNotFound(api.deleteShopping(item.id)));
+    },
+  });
 }
 
 export function clearBought() {
@@ -237,3 +273,49 @@ export function forgetShopping(text: string) {
 }
 
 export const clearError = () => set({ error: null });
+
+// ---------- undo ----------
+
+/** Items deleted here whose undo bar is still up: hidden, but not yet deleted on the server. */
+const deletingTodo = new Set<number>();
+const deletingShopping = new Set<number>();
+
+const UNDO_MS = 6000;
+let undoKey = 0;
+let pending: { undo: () => void; commit?: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
+
+/** Shows the undo bar. A bar already showing closes first, so its change goes through. */
+function showUndo(message: string, actions: { undo: () => void; commit?: () => void }) {
+  closeUndo();
+  pending = { ...actions, timer: setTimeout(closeUndo, UNDO_MS) };
+  set({ undo: { key: ++undoKey, message } });
+}
+
+/** Closes the undo bar (timed out, swiped away or replaced) and lets the change go through. */
+export function closeUndo() {
+  const p = pending;
+  pending = null;
+  if (!p) return;
+  clearTimeout(p.timer);
+  set({ undo: null });
+  p.commit?.();
+}
+
+export function undoLast() {
+  const p = pending;
+  pending = null;
+  if (!p) return;
+  clearTimeout(p.timer);
+  set({ undo: null });
+  p.undo();
+}
+
+// Leaving the app (or closing it) shouldn't leave a delete unsent.
+document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && closeUndo());
+window.addEventListener('pagehide', closeUndo);
+
+/** Someone else deleting it first is fine. */
+const ignoreNotFound = (p: Promise<unknown>) =>
+  p.catch((e) => {
+    if (!(e instanceof ApiError && e.status === 404)) throw e;
+  });
