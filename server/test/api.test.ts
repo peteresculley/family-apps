@@ -538,6 +538,32 @@ describe('todo', () => {
     const left = (await app.inject({ url: `/api/todo/lists/${list.id}/items`, headers: p })).json().items;
     expect(left.map((i: any) => i.text)).toEqual(['Milk']);
 
+    // Reordering
+    const a = (await add('A')).json().item;
+    const b = (await add('B')).json().item;
+    const move = (id: number, afterId: number | null, headers = p) =>
+      app.inject({ method: 'POST', url: `/api/todo/items/${id}/move`, headers, payload: { afterId } });
+    const order = async () =>
+      (await app.inject({ url: `/api/todo/lists/${list.id}/items`, headers: p })).json().items.map((i: any) => i.text);
+    expect(await order()).toEqual(['Milk', 'A', 'B']);
+    expect((await move(b.id, null)).statusCode).toBe(200);
+    expect(await order()).toEqual(['B', 'Milk', 'A']);
+    await move(b.id, milk.id);
+    expect(await order()).toEqual(['Milk', 'B', 'A']);
+    expect((await move(b.id, a.id, w)).statusCode).toBe(404); // personal list
+    expect((await move(b.id, 99999)).statusCode).toBe(400);
+    // Many moves into the same gap still keep the order (renumbering when positions get too close).
+    for (let n = 0; n < 60; n++) await move(n % 2 ? b.id : a.id, milk.id);
+    expect(await order()).toEqual(['Milk', 'B', 'A']);
+    expect((await add('C')).json().item.position).toBeGreaterThan(
+      Math.max(...(await app.inject({ url: `/api/todo/lists/${list.id}/items`, headers: p })).json().items.filter((i: any) => i.text !== 'C').map((i: any) => i.position)),
+    );
+    // Unchecking puts an item back in its place.
+    await patch(milk.id, { done: true });
+    await patch(milk.id, { done: false });
+    expect((await order()).slice(0, 3)).toEqual(['Milk', 'B', 'A']);
+    for (const i of [a, b]) await app.inject({ method: 'DELETE', url: `/api/todo/items/${i.id}`, headers: p });
+
     await app.inject({ method: 'DELETE', url: `/api/todo/lists/${list.id}`, headers: p });
     expect((await app.inject({ url: '/api/todo/lists', headers: p })).json().lists).toEqual([]);
     expect(db.prepare('SELECT COUNT(*) AS n FROM todo_items').get()).toEqual({ n: 0 });
@@ -967,6 +993,11 @@ describe('AI assistants (OAuth + MCP)', () => {
     expect((await call(wife, 'get_todo_items', { list: 'Presents' })).error).toMatch(/No list matches/);
     expect((await call(peter, 'update_todo_item', { list: 'Shopping', item: 'milk', done: true })).item.done).toBe(true);
     expect((await call(peter, 'get_todo_items', { list: 'Shopping' })).items.map((i: any) => i.text)).toEqual(['Eggs']);
+    await call(peter, 'add_todo_items', { list: 'Shopping', items: ['Bread', 'Jam'] });
+    await call(peter, 'move_todo_item', { list: 'Shopping', item: 'jam', to: 'first' });
+    const moved = await call(peter, 'move_todo_item', { list: 'Shopping', item: 'eggs', to: 'after', after_item: 'bread' });
+    expect(moved.items.map((i: any) => i.text)).toEqual(['Jam', 'Bread', 'Eggs']);
+    expect((await call(peter, 'move_todo_item', { list: 'Shopping', item: 'jam', to: 'last' })).items.map((i: any) => i.text)).toEqual(['Bread', 'Eggs', 'Jam']);
     const row = db.prepare("SELECT created_by FROM todo_items WHERE text = 'Eggs'").get() as any;
     expect(row.created_by).toBe(ids.wife);
 

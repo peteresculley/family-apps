@@ -19,6 +19,8 @@ export interface TodoItem {
   createdBy: number | null;
   /** The person the item is assigned to, if any. */
   assignedTo: number | null;
+  /** Sort key for open items (lowest first). */
+  position: number;
   createdAt: number;
 }
 
@@ -53,6 +55,7 @@ export const api = {
   addItem: (listId: number, text: string) => request<{ item: TodoItem }>('POST', `/api/todo/lists/${listId}/items`, { text }),
   updateItem: (id: number, patch: { text?: string; done?: boolean; assignedTo?: number | null }) =>
     request<{ item: TodoItem }>('PATCH', `/api/todo/items/${id}`, patch),
+  moveItem: (id: number, afterId: number | null) => request<{ item: TodoItem }>('POST', `/api/todo/items/${id}/move`, { afterId }),
   deleteItem: (id: number) => request('DELETE', `/api/todo/items/${id}`),
   clearDone: (listId: number) => request('POST', `/api/todo/lists/${listId}/clear-done`),
 

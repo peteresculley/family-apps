@@ -155,7 +155,7 @@ function buildServer(api: Api, me: UserRow) {
     'get_todo_items',
     {
       title: 'Show a to-do list',
-      description: 'Items on a to-do list: open items in the order added, then done items.',
+      description: 'Items on a to-do list: open items in their order on the list, then done items.',
       inputSchema: { list: z.string().describe('List name or id'), include_done: z.boolean().default(false).describe('Also show done items') },
       annotations: READ,
     },
@@ -210,6 +210,36 @@ function buildServer(api: Api, me: UserRow) {
       const patch = { done: a.done, text: a.text, assignedTo: await assignee(a.assign_to) };
       const { item } = await api('PATCH', `/api/todo/items/${i.id}`, patch);
       return { list: l.title, item: itemOut(await people())(item) };
+    }),
+  );
+
+  server.registerTool(
+    'move_todo_item',
+    {
+      title: 'Move a to-do item',
+      description: 'Change where an open item sits in its list: first, last, or right after another open item.',
+      inputSchema: {
+        list: z.string().describe('List name or id'),
+        item: z.string().describe('Item text (or part of it) or id'),
+        to: z.enum(['first', 'last', 'after']).describe('"after" needs after_item'),
+        after_item: z.string().optional().describe('The open item it should come right after (text or id)'),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { list: string; item: string; to: 'first' | 'last' | 'after'; after_item?: string }) => {
+      const l = await findList(a.list);
+      const all = await items(l.id);
+      const i = await findItem(l.id, a.item);
+      const open = all.filter((x) => !x.done && x.id !== i.id);
+      let afterId: number | null = null;
+      if (a.to === 'last') afterId = open.length ? open[open.length - 1].id : null;
+      if (a.to === 'after') {
+        if (!a.after_item) throw new Error('after_item is needed with to: "after"');
+        afterId = pick(open, a.after_item, (x) => x.id, (x) => [x.text], 'open item').id;
+      }
+      await api('POST', `/api/todo/items/${i.id}/move`, { afterId });
+      const users = await people();
+      return { list: l.title, items: (await items(l.id)).filter((x) => !x.done).map(itemOut(users)) };
     }),
   );
 

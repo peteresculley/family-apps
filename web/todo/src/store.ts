@@ -103,10 +103,10 @@ export async function loadItems(listId: number) {
   }
 }
 
-/** Same order as the server: open items in the order they were added, then done items, newest first. */
+/** Same order as the server: open items in their manual order, then done items, newest first. */
 const sortItems = (items: TodoItem[]) =>
   [...items].sort((a, b) =>
-    a.done !== b.done ? (a.done ? 1 : -1) : a.done ? (b.doneAt ?? 0) - (a.doneAt ?? 0) : a.id - b.id,
+    a.done !== b.done ? (a.done ? 1 : -1) : a.done ? (b.doneAt ?? 0) - (a.doneAt ?? 0) : a.position - b.position || a.id - b.id,
   );
 
 function patchItems(listId: number, f: (items: TodoItem[]) => TodoItem[]) {
@@ -141,6 +141,19 @@ export function toggleItem(item: TodoItem) {
   const done = !item.done;
   patchItems(item.listId, (items) => items.map((i) => (i.id === item.id ? { ...i, done, doneAt: done ? Date.now() : null } : i)));
   void attempt(item.listId, () => api.updateItem(item.id, { done }));
+}
+
+/** Drops an open item just after another one (or first, when afterId is null). */
+export function moveItem(item: TodoItem, afterId: number | null) {
+  // Show it at once with a position between the new neighbours; the server's own value arrives with the refresh.
+  patchItems(item.listId, (items) => {
+    const open = items.filter((i) => !i.done && i.id !== item.id);
+    const at = afterId === null ? -1 : open.findIndex((i) => i.id === afterId);
+    const prev = open[at]?.position, next = open[at + 1]?.position;
+    const position = prev === undefined ? (next ?? 1) - 1 : next === undefined ? prev + 1 : (prev + next) / 2;
+    return items.map((i) => (i.id === item.id ? { ...i, position } : i));
+  });
+  void attempt(item.listId, () => api.moveItem(item.id, afterId));
 }
 
 export function editItem(item: TodoItem, text: string) {

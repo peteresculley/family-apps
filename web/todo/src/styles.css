@@ -46,6 +46,19 @@
   display: flex; align-items: center; gap: 12px; padding: 4px 4px 4px 12px; min-height: 52px;
   background: var(--panel); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 6px;
 }
+.item.has-handle { padding-left: 0; gap: 6px; }
+.item.has-handle input[type='checkbox'] { margin-right: 6px; }
+.drag-handle {
+  flex-shrink: 0; align-self: stretch; display: grid; place-items: center; width: 26px; margin-left: 2px;
+  color: var(--muted); opacity: 0.6; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.drag-handle:hover { opacity: 1; }
+.items.reordering .item { transition: transform 0.15s ease; }
+.items.reordering .item.dragging {
+  transition: none; position: relative; z-index: 2; cursor: grabbing;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.2); border-color: var(--accent);
+}
+.items.reordering .item.dragging .drag-handle { cursor: grabbing; opacity: 1; color: var(--accent); }
 .item input[type='checkbox'] { width: 22px; height: 22px; accent-color: var(--accent); flex-shrink: 0; }
 .item-text { flex: 1; text-align: left; padding: 10px 0; overflow-wrap: anywhere; }
 .item-edit { flex: 1; }

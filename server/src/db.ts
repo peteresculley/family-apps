@@ -183,6 +183,11 @@ const MIGRATIONS: string[] = [
   -- Optional free-text quantity on a shopping item ("2", "500 g"); '' when not given.
   ALTER TABLE shopping_items ADD COLUMN quantity TEXT NOT NULL DEFAULT '';
   `,
+  `
+  -- Manual order of to-do items (dragged in the app); lower comes first. Starts as the order added.
+  ALTER TABLE todo_items ADD COLUMN position REAL NOT NULL DEFAULT 0;
+  UPDATE todo_items SET position = id;
+  `,
 ];
 
 export function openDb(file: string): DB {

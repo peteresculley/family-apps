@@ -34,6 +34,8 @@ export interface TodoItemDTO {
   createdBy: number | null;
   /** The person the item is assigned to, if any. */
   assignedTo: number | null;
+  /** Sort key for open items (lowest first); items can be dragged into any order. */
+  position: number;
   createdAt: number;
 }
 
@@ -74,20 +76,53 @@ function rowToItem(r: any): TodoItemDTO {
     doneAt: r.done_at,
     createdBy: r.created_by,
     assignedTo: r.assigned_to,
+    position: r.position,
     createdAt: r.created_at,
   };
 }
 
-/** Open items oldest first (the order they were added), then done items most recently done first. */
+/** Open items in their manual order (new ones go last), then done items most recently done first. */
 export function listItems(db: DB, listId: number): TodoItemDTO[] {
   return (
     db
       .prepare(
         `SELECT * FROM todo_items WHERE list_id = ?
-         ORDER BY done_at IS NOT NULL, CASE WHEN done_at IS NULL THEN id END, done_at DESC`,
+         ORDER BY done_at IS NOT NULL, CASE WHEN done_at IS NULL THEN position END, CASE WHEN done_at IS NULL THEN id END, done_at DESC`,
       )
       .all(listId) as any[]
   ).map(rowToItem);
+}
+
+/**
+ * Moves an item to just after another open item on its list (or to the top when afterId is null), by giving it a
+ * position halfway between its new neighbours. When those get too close, the list is renumbered first.
+ */
+function moveItem(db: DB, id: number, listId: number, afterId: number | null) {
+  db.transaction(() => {
+    const open = () =>
+      db
+        .prepare('SELECT id, position FROM todo_items WHERE list_id = ? AND done_at IS NULL AND id != ? ORDER BY position, id')
+        .all(listId, id) as { id: number; position: number }[];
+    let rows = open();
+    const at = afterId === null ? -1 : rows.findIndex((r) => r.id === afterId);
+    if (at === -1 && afterId !== null) throw new HttpError(400, 'That item isn’t open on this list');
+    const between = () => {
+      const prev = at >= 0 ? rows[at].position : null;
+      const next = at + 1 < rows.length ? rows[at + 1].position : null;
+      if (prev === null && next === null) return { pos: 1, ok: true };
+      if (prev === null) return { pos: next! - 1, ok: true };
+      if (next === null) return { pos: prev + 1, ok: true };
+      return { pos: (prev + next) / 2, ok: next - prev > 1e-6 };
+    };
+    let { pos, ok } = between();
+    if (!ok) {
+      const renumber = db.prepare('UPDATE todo_items SET position = ? WHERE id = ?');
+      rows.forEach((r, n) => renumber.run(n + 1, r.id));
+      rows = open();
+      pos = between().pos;
+    }
+    db.prepare('UPDATE todo_items SET position = ? WHERE id = ?').run(pos, id);
+  })();
 }
 
 function getItem(db: DB, id: number) {
@@ -192,8 +227,11 @@ export function registerTodoRoutes(app: FastifyInstance, db: DB, hub: Hub) {
     try {
       const text = cleanText(req.body?.text, MAX_TEXT, 'Item');
       const { lastInsertRowid } = db
-        .prepare('INSERT INTO todo_items (list_id, text, created_by, created_at) VALUES (?, ?, ?, ?)')
-        .run(list.id, text, req.user!.id, now());
+        .prepare(
+          `INSERT INTO todo_items (list_id, text, created_by, created_at, position)
+           VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM todo_items WHERE list_id = ?))`,
+        )
+        .run(list.id, text, req.user!.id, now(), list.id);
       changed(list);
       return reply.code(201).send({ item: getItem(db, Number(lastInsertRowid)) });
     } catch (err) {
@@ -222,6 +260,22 @@ export function registerTodoRoutes(app: FastifyInstance, db: DB, hub: Hub) {
       }
     },
   );
+
+  /** Reorders: puts the item just after `afterId` (an open item on the same list), or first when it's null. */
+  app.post<{ Params: { id: string }; Body: { afterId?: number | null } }>('/api/todo/items/:id/move', auth, async (req, reply) => {
+    const id = Number(req.params.id);
+    const list = listOfItem(id, req.user!.id);
+    if (!list) return notFound(reply);
+    const afterId = req.body?.afterId ?? null;
+    try {
+      if (afterId !== null && typeof afterId !== 'number') throw new HttpError(400, 'afterId must be an item id or null');
+      moveItem(db, id, list.id, afterId);
+      changed(list);
+      return { item: getItem(db, id) };
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
 
   app.delete<{ Params: { id: string } }>('/api/todo/items/:id', auth, async (req, reply) => {
     const id = Number(req.params.id);

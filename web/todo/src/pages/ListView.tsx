@@ -5,7 +5,8 @@ import { backOr, navigate } from '../../../shared/router';
 
 const toLists = () => backOr('/t/lists');
 import type { TodoItem, TodoList } from '../api';
-import { addItem, assignItem, clearDone, deleteItem, deleteList, editItem, loadItems, toggleItem, updateList, useStore } from '../store';
+import { addItem, assignItem, clearDone, deleteItem, deleteList, editItem, loadItems, moveItem, toggleItem, updateList, useStore } from '../store';
+import { useReorder } from '../useReorder';
 
 export function ListView({ id }: { id: number }) {
   const list = useStore((s) => s.lists.find((l) => l.id === id));
@@ -14,6 +15,10 @@ export function ListView({ id }: { id: number }) {
   const [renaming, setRenaming] = useState(false);
   const [showDone, setShowDone] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const open = items?.filter((i) => !i.done) ?? [];
+  const done = items?.filter((i) => i.done) ?? [];
+  const reorder = useReorder(open, scroller, moveItem);
 
   useEffect(() => void loadItems(id), [id]);
 
@@ -43,9 +48,6 @@ export function ListView({ id }: { id: number }) {
       setText((cur) => cur || t); // give the text back so nothing is lost
     }
   }
-
-  const open = items?.filter((i) => !i.done) ?? [];
-  const done = items?.filter((i) => i.done) ?? [];
 
   return (
     <section className="main">
@@ -79,7 +81,7 @@ export function ListView({ id }: { id: number }) {
           ]}
         />
       </header>
-      <div className="items-scroll">
+      <div className="items-scroll" ref={scroller}>
         <form className="add-row" onSubmit={add}>
           <input
             ref={input}
@@ -96,9 +98,9 @@ export function ListView({ id }: { id: number }) {
         </form>
         {items === undefined ? null : (
           <>
-            <ul className="items">
+            <ul className={`items ${reorder.dragging ? 'reordering' : ''}`} ref={reorder.listRef}>
               {open.map((i) => (
-                <Item key={i.id} item={i} list={list} />
+                <Item key={i.id} item={i} list={list} reorder={open.length > 1 ? reorder : undefined} />
               ))}
             </ul>
             {open.length === 0 && <p className="hint">{done.length ? 'All done 🎉' : 'Nothing here yet.'}</p>}
@@ -129,9 +131,11 @@ export function ListView({ id }: { id: number }) {
   );
 }
 
-function Item({ item, list }: { item: TodoItem; list: TodoList }) {
+function Item({ item, list, reorder }: { item: TodoItem; list: TodoList; reorder?: ReturnType<typeof useReorder<TodoItem>> }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(item.text);
+
+  const row = reorder?.rowProps(item.id);
 
   function save() {
     setEditing(false);
@@ -141,7 +145,16 @@ function Item({ item, list }: { item: TodoItem; list: TodoList }) {
   }
 
   return (
-    <li className="item">
+    <li
+      className={`item ${reorder ? 'has-handle' : ''} ${row?.className ?? ''}`}
+      data-reorder-id={row?.['data-reorder-id']}
+      style={row?.style}
+    >
+      {reorder && (
+        <span className="drag-handle" aria-hidden="true" title="Drag to move" {...reorder.handleProps(item.id)}>
+          <DotsIcon />
+        </span>
+      )}
       <input type="checkbox" checked={item.done} onChange={() => toggleItem(item)} aria-label={`Done: ${item.text}`} />
       {editing ? (
         <input
@@ -232,6 +245,13 @@ function RenameDialog({ title, onSave, onClose }: { title: string; onSave: (t: s
     </Dialog>
   );
 }
+
+/** Two columns of three dots. */
+const DotsIcon = () => (
+  <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor">
+    {[2, 8, 14].map((y) => [2, 8].map((x) => <circle key={`${x}${y}`} cx={x} cy={y} r="1.6" />))}
+  </svg>
+);
 
 const PersonIcon = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
