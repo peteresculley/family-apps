@@ -12,7 +12,7 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 | Sign-in + app list | `/` | `web/home/` | `auth.ts`, login routes in `routes.ts` | `users`, `sessions` |
 | AI assistants (MCP) | `/mcp`, `/oauth/*`, `/.well-known/*` | consent page in `oauth.ts`; list on `web/home/` | `oauth.ts`, `mcp.ts` | `oauth_clients`, `oauth_codes`, `oauth_grants`, `oauth_tokens` |
 | Messages | `/c/` (chats `/c/<id>`) | `web/messages/` | `routes.ts`, `uploads.ts`, `webhook.ts` | `conversations`, `members`, `messages`, `attachments`, `api_tokens` |
-| To-do | `/t/` = Shopping, `/t/lists` = to-do lists (`/t/<id>`) | `web/todo/` | `shopping.ts`, `todo.ts` | `shopping_items`, `todo_lists`, `todo_items` |
+| To-do | `/t/` = Shopping, `/t/lists` = to-do lists (`/t/<id>`, repeating items `/t/<id>/repeating`) | `web/todo/` | `shopping.ts`, `todo.ts`, `todoRepeats.ts` | `shopping_items`, `todo_lists`, `todo_items`, `todo_repeats` |
 | Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts` | `children`, `sleeps`, `cameras` |
 
 ### Server (`server/src/`, Fastify + better-sqlite3)
@@ -30,6 +30,8 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   When adding app features, consider adding a matching tool in `mcp.ts`.
 - `shopping.ts`: the one shared shopping list. Bought items are cleared, not deleted (`cleared_at`): they are the
   buying history. A new item without labels copies them from the latest row with the same `name_key`.
+- `todoRepeats.ts`: repeating to-do items. A timer (every 5 min, plus on each change) adds an item for each rule's
+  latest due date (local dates, server `TZ`), once per date, and not while the rule's previous item (`repeat_id`) is open.
 - `sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
 - `store.ts`: shared helpers (`HttpError`, `now`, `personIds`, session pruning).
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.

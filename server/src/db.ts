@@ -193,6 +193,26 @@ const MIGRATIONS: string[] = [
   ALTER TABLE shopping_items ADD COLUMN position REAL NOT NULL DEFAULT 0;
   UPDATE shopping_items SET position = id;
   `,
+  `
+  -- Repeating to-do items: every <every> <unit>s from start_date (local YYYY-MM-DD), a new item with this text
+  -- and assignee is added to the list, unless the one added last time is still open. last_date is the latest
+  -- occurrence already handled. Items keep repeat_id to say which rule added them.
+  CREATE TABLE todo_repeats (
+    id INTEGER PRIMARY KEY,
+    list_id INTEGER NOT NULL REFERENCES todo_lists(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    assigned_to INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    every INTEGER NOT NULL,
+    unit TEXT NOT NULL CHECK (unit IN ('day', 'week', 'month', 'year')),
+    start_date TEXT NOT NULL,
+    last_date TEXT,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX todo_repeats_list ON todo_repeats(list_id);
+  ALTER TABLE todo_items ADD COLUMN repeat_id INTEGER REFERENCES todo_repeats(id) ON DELETE SET NULL;
+  CREATE INDEX todo_items_repeat ON todo_items(repeat_id);
+  `,
 ];
 
 export function openDb(file: string): DB {

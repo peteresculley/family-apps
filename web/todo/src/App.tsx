@@ -3,12 +3,13 @@ import { Menu } from '../../shared/Menu';
 import { navigate, usePath } from '../../shared/router';
 import { ListView } from './pages/ListView';
 import { Lists } from './pages/Lists';
+import { Repeats } from './pages/Repeats';
 import { Shopping } from './pages/Shopping';
 import { clearError, logout, useStore } from './store';
 import { UndoBar } from './UndoBar';
 
 // Two sections, like the Sleep app's Today/Trends: Shopping at /t/ (the start page) and the to-do lists at
-// /t/lists, with each list at /t/<id>.
+// /t/lists, with each list at /t/<id> and its repeating items at /t/<id>/repeating.
 
 export function App() {
   const phase = useStore((s) => s.phase);
@@ -16,8 +17,9 @@ export function App() {
   const connected = useStore((s) => s.connected);
   const undo = useStore((s) => s.undo);
   const path = usePath();
-  const m = path.match(/^\/t\/(\d+)/);
+  const m = path.match(/^\/t\/(\d+)(\/repeating)?/);
   const activeId = m ? Number(m[1]) : null;
+  const repeating = !!m?.[2];
   const todo = activeId !== null || path === '/t/lists';
 
   useEffect(() => {
@@ -43,7 +45,15 @@ export function App() {
       {todo ? (
         <div className={`layout ${activeId ? 'has-active' : ''}`}>
           <Lists activeId={activeId} />
-          {activeId ? <ListView key={activeId} id={activeId} /> : <div className="empty-pane">Pick a list</div>}
+          {activeId ? (
+            repeating ? (
+              <Repeats key={`r${activeId}`} id={activeId} />
+            ) : (
+              <ListView key={activeId} id={activeId} />
+            )
+          ) : (
+            <div className="empty-pane">Pick a list</div>
+          )}
         </div>
       ) : (
         <Shopping />

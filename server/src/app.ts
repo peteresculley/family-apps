@@ -16,6 +16,7 @@ import { registerSleepRoutes } from './sleep.js';
 import { registerSites } from './sites.js';
 import { registerShoppingRoutes } from './shopping.js';
 import { registerTodoRoutes } from './todo.js';
+import { registerTodoRepeatRoutes } from './todoRepeats.js';
 import { registerUploadRoutes } from './uploads.js';
 import { pruneExpiredSessions } from './store.js';
 import { pruneUnknownRoutes, recordUnknownRoute } from './unknownRoutes.js';
@@ -54,6 +55,7 @@ export async function buildApp(db: DB, config: Config, opts: { logger?: boolean 
   app.get('/api/health', async () => ({ ok: true }));
   registerRoutes(app, db, hub, config);
   registerTodoRoutes(app, db, hub);
+  registerTodoRepeatRoutes(app, db, hub);
   registerShoppingRoutes(app, db, hub);
   registerSleepRoutes(app, db, hub);
   registerUploadRoutes(app, db, path.join(config.dataDir, 'uploads'), config.maxUploadBytes);

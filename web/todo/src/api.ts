@@ -7,6 +7,8 @@ export interface TodoList {
   shared: boolean;
   openCount: number;
   doneCount: number;
+  /** How many repeating items are set up on it. */
+  repeatCount: number;
   createdAt: number;
 }
 
@@ -21,8 +23,29 @@ export interface TodoItem {
   assignedTo: number | null;
   /** Sort key for open items (lowest first). */
   position: number;
+  /** The repeating item that added it, if any. */
+  repeatId: number | null;
   createdAt: number;
 }
+
+export type RepeatUnit = 'day' | 'week' | 'month' | 'year';
+
+/** A repeating item: added to its list every `every` `unit`s from startDate, unless the last one is still open. */
+export interface TodoRepeat {
+  id: number;
+  listId: number;
+  text: string;
+  assignedTo: number | null;
+  every: number;
+  unit: RepeatUnit;
+  /** YYYY-MM-DD */
+  startDate: string;
+  /** The next day it adds the item (YYYY-MM-DD). */
+  nextDate: string;
+  createdAt: number;
+}
+
+export type RepeatFields = Pick<TodoRepeat, 'text' | 'every' | 'unit' | 'startDate' | 'assignedTo'>;
 
 export interface ShoppingItem {
   id: number;
@@ -60,6 +83,11 @@ export const api = {
   moveItem: (id: number, afterId: number | null) => request<{ item: TodoItem }>('POST', `/api/todo/items/${id}/move`, { afterId }),
   deleteItem: (id: number) => request('DELETE', `/api/todo/items/${id}`),
   clearDone: (listId: number) => request('POST', `/api/todo/lists/${listId}/clear-done`),
+  repeats: (listId: number) => request<{ repeats: TodoRepeat[] }>('GET', `/api/todo/lists/${listId}/repeats`),
+  addRepeat: (listId: number, fields: RepeatFields) =>
+    request<{ repeat: TodoRepeat }>('POST', `/api/todo/lists/${listId}/repeats`, fields),
+  updateRepeat: (id: number, fields: Partial<RepeatFields>) => request<{ repeat: TodoRepeat }>('PATCH', `/api/todo/repeats/${id}`, fields),
+  deleteRepeat: (id: number) => request('DELETE', `/api/todo/repeats/${id}`),
 
   shopping: () => request<{ items: ShoppingItem[] }>('GET', '/api/shopping/items'),
   shoppingHistory: () => request<{ items: ShoppingPast[] }>('GET', '/api/shopping/history'),

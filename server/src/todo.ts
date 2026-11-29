@@ -22,6 +22,8 @@ export interface TodoListDTO {
   shared: boolean;
   openCount: number;
   doneCount: number;
+  /** How many repeating items are set up on it. */
+  repeatCount: number;
   createdAt: number;
 }
 
@@ -36,6 +38,8 @@ export interface TodoItemDTO {
   assignedTo: number | null;
   /** Sort key for open items (lowest first); items can be dragged into any order. */
   position: number;
+  /** The repeating item that added it, if any. */
+  repeatId: number | null;
   createdAt: number;
 }
 
@@ -48,16 +52,18 @@ export function listLists(db: DB, userId: number): TodoListDTO[] {
     .prepare(
       `SELECT l.*,
          (SELECT COUNT(*) FROM todo_items i WHERE i.list_id = l.id AND i.done_at IS NULL) AS open_count,
-         (SELECT COUNT(*) FROM todo_items i WHERE i.list_id = l.id AND i.done_at IS NOT NULL) AS done_count
+         (SELECT COUNT(*) FROM todo_items i WHERE i.list_id = l.id AND i.done_at IS NOT NULL) AS done_count,
+         (SELECT COUNT(*) FROM todo_repeats r WHERE r.list_id = l.id) AS repeat_count
        FROM todo_lists l WHERE ${VISIBLE} ORDER BY l.created_at, l.id`,
     )
-    .all(userId) as (ListRow & { open_count: number; done_count: number })[];
+    .all(userId) as (ListRow & { open_count: number; done_count: number; repeat_count: number })[];
   return rows.map((r) => ({
     id: r.id,
     title: r.title,
     shared: r.owner_id === null,
     openCount: r.open_count,
     doneCount: r.done_count,
+    repeatCount: r.repeat_count,
     createdAt: r.created_at,
   }));
 }
@@ -77,6 +83,7 @@ function rowToItem(r: any): TodoItemDTO {
     createdBy: r.created_by,
     assignedTo: r.assigned_to,
     position: r.position,
+    repeatId: r.repeat_id,
     createdAt: r.created_at,
   };
 }
@@ -164,8 +171,10 @@ export function registerTodoRoutes(app: FastifyInstance, db: DB, hub: Hub) {
           owner = req.body.shared ? null : req.user!.id;
           db.prepare('UPDATE todo_lists SET owner_id = ? WHERE id = ?').run(owner, list.id);
           // On a personal list only the owner can be assigned.
-          if (owner !== null)
+          if (owner !== null) {
             db.prepare('UPDATE todo_items SET assigned_to = NULL WHERE list_id = ? AND assigned_to != ?').run(list.id, owner);
+            db.prepare('UPDATE todo_repeats SET assigned_to = NULL WHERE list_id = ? AND assigned_to != ?').run(list.id, owner);
+          }
         }
         changed({ id: list.id, owner_id: owner }, list.owner_id === null);
         return { list: listLists(db, req.user!.id).find((l) => l.id === list.id) };

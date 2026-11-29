@@ -7,7 +7,7 @@ import type { Config } from './config.js';
 // The web apps share one hostname and are told apart by path:
 //   /     sign-in and a page linking to the apps (web/home)
 //   /c/   messages, with chats at /c/<id>
-//   /t/   to-do, with lists at /t/<id>
+//   /t/   to-do, with lists at /t/<id> (and their repeating items at /t/<id>/repeating)
 //   /s/   sleep, with /s/trends
 // Each app is built with its prefix as Vite's base, so its assets, manifest and service worker
 // live under that prefix too; that's what lets each one install as its own PWA.
@@ -15,7 +15,7 @@ import type { Config } from './config.js';
 const APPS = [
   { dir: 'home', prefix: '/', clientRoutes: /^\/$/ },
   { dir: 'messages', prefix: '/c/', clientRoutes: /^\/c\/(\d+)?$/ },
-  { dir: 'todo', prefix: '/t/', clientRoutes: /^\/t\/(\d+|lists)?$/ },
+  { dir: 'todo', prefix: '/t/', clientRoutes: /^\/t\/(\d+(\/repeating)?|lists)?$/ },
   { dir: 'sleep', prefix: '/s/', clientRoutes: /^\/s\/(trends)?$/ },
 ];
 

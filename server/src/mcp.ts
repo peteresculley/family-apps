@@ -132,12 +132,13 @@ function buildServer(api: Api, me: UserRow) {
   const findList = async (q: string) => pick(await lists(), q, (l) => l.id, (l) => [l.title], 'list');
   const items = async (listId: number) => (await api('GET', `/api/todo/lists/${listId}/items`)).items as any[];
   const findItem = async (listId: number, q: string) => pick(await items(listId), q, (i) => i.id, (i) => [i.text], 'item');
-  const listOut = (l: any) => ({ id: l.id, title: l.title, shared: l.shared, open: l.openCount, done: l.doneCount });
+  const listOut = (l: any) => ({ id: l.id, title: l.title, shared: l.shared, open: l.openCount, done: l.doneCount, ...(l.repeatCount > 0 && { repeating: l.repeatCount }) });
   const itemOut = (users: any[]) => (i: any) => ({
     id: i.id,
     text: i.text,
     done: i.done,
     ...(i.assignedTo !== null && { assignedTo: nameOf(users, i.assignedTo) }),
+    ...(i.repeatId !== null && { addedByRepeat: true }),
   });
   const assignee = async (v: string | undefined) => (v === undefined ? undefined : /^(nobody|none|no one)$/i.test(v.trim()) ? null : await person(v));
 
@@ -311,6 +312,94 @@ function buildServer(api: Api, me: UserRow) {
       const l = await findList(list);
       await api('DELETE', `/api/todo/lists/${l.id}`);
       return { deleted: l.title, items: l.openCount + l.doneCount };
+    }),
+  );
+
+  // Repeating items: rules that add an item to a list on a schedule.
+  const repeats = async (listId: number) => (await api('GET', `/api/todo/lists/${listId}/repeats`)).repeats as any[];
+  const findRepeat = async (listId: number, q: string) => pick(await repeats(listId), q, (r) => r.id, (r) => [r.text], 'repeating item');
+  const repeatOut = (users: any[]) => (r: any) => ({
+    id: r.id,
+    text: r.text,
+    every: `${r.every} ${r.unit}${r.every === 1 ? '' : 's'}`,
+    startDate: r.startDate,
+    nextDate: r.nextDate,
+    ...(r.assignedTo !== null && { assignedTo: nameOf(users, r.assignedTo) }),
+  });
+  const schedule = {
+    every: z.number().int().min(1).max(999).optional().describe('Repeat every N units (default 1)'),
+    unit: z.enum(['day', 'week', 'month', 'year']).optional().describe('Default week'),
+    start_date: z.string().optional().describe('First day it adds the item, YYYY-MM-DD (default today). Weekly repeats fall on this weekday.'),
+    assign_to: z.string().optional().describe('Person name, "me", or "nobody"'),
+  };
+
+  server.registerTool(
+    'list_repeating_todo_items',
+    {
+      title: 'Show repeating to-do items',
+      description: 'The repeating items set up on a to-do list, with their schedule and the next date each adds its item.',
+      inputSchema: { list: z.string().describe('List name or id') },
+      annotations: READ,
+    },
+    tool(async ({ list }: { list: string }) => {
+      const l = await findList(list);
+      return { now: nowLine(), list: l.title, repeating: (await repeats(l.id)).map(repeatOut(await people())) };
+    }),
+  );
+
+  server.registerTool(
+    'add_repeating_todo_item',
+    {
+      title: 'Add a repeating to-do item',
+      description:
+        'Set up an item that is added to a to-do list on a schedule (e.g. every week). On each date it adds the item, ' +
+        'unless the one it added last time is still open. If the start date is today or earlier, the first item is added now.',
+      inputSchema: { list: z.string().describe('List name or id'), text: z.string().min(1).max(500), ...schedule },
+      annotations: WRITE,
+    },
+    tool(async (a: { list: string; text: string; every?: number; unit?: string; start_date?: string; assign_to?: string }) => {
+      const l = await findList(a.list);
+      const body = { text: a.text, every: a.every, unit: a.unit, startDate: a.start_date, assignedTo: await assignee(a.assign_to) };
+      const { repeat } = await api('POST', `/api/todo/lists/${l.id}/repeats`, body);
+      return { list: l.title, repeating: repeatOut(await people())(repeat) };
+    }),
+  );
+
+  server.registerTool(
+    'update_repeating_todo_item',
+    {
+      title: 'Change a repeating to-do item',
+      description: 'Change the text, schedule or assignee of a repeating item. Its open item, if any, follows text and assignee changes.',
+      inputSchema: {
+        list: z.string().describe('List name or id'),
+        repeating_item: z.string().describe('Its text (or part of it) or id'),
+        text: z.string().min(1).max(500).optional(),
+        ...schedule,
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { list: string; repeating_item: string; text?: string; every?: number; unit?: string; start_date?: string; assign_to?: string }) => {
+      const l = await findList(a.list);
+      const r = await findRepeat(l.id, a.repeating_item);
+      const body = { text: a.text, every: a.every, unit: a.unit, startDate: a.start_date, assignedTo: await assignee(a.assign_to) };
+      const { repeat } = await api('PATCH', `/api/todo/repeats/${r.id}`, body);
+      return { list: l.title, repeating: repeatOut(await people())(repeat) };
+    }),
+  );
+
+  server.registerTool(
+    'delete_repeating_todo_item',
+    {
+      title: 'Stop a repeating to-do item',
+      description: 'Stop an item repeating. Items it already added stay on the list.',
+      inputSchema: { list: z.string(), repeating_item: z.string().describe('Its text (or part of it) or id') },
+      annotations: DELETE,
+    },
+    tool(async ({ list, repeating_item }: { list: string; repeating_item: string }) => {
+      const l = await findList(list);
+      const r = await findRepeat(l.id, repeating_item);
+      await api('DELETE', `/api/todo/repeats/${r.id}`);
+      return { list: l.title, stopped: r.text };
     }),
   );
 

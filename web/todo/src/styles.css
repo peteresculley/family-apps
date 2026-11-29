@@ -73,6 +73,16 @@
 .done-header { display: flex; justify-content: space-between; padding: 8px 12px 6px; }
 .dialog-form { display: flex; flex-direction: column; gap: 12px; }
 
+/* ---------- repeating items ---------- */
+.repeat-mark { display: inline-flex; margin-left: 6px; color: var(--muted); vertical-align: -2px; }
+.repeat-icon { display: grid; place-items: center; color: var(--accent); flex-shrink: 0; }
+.repeat-row { padding-right: 12px; }
+.repeat-when { display: block; margin-top: 2px; font-size: 0.82rem; color: var(--muted); }
+.repeat-every { display: flex; align-items: center; gap: 8px; font-size: 1rem; color: var(--text); }
+.repeat-every select { flex: 1; }
+.every-input { width: 72px; text-align: center; }
+.repeat-summary { padding: 0; font-size: 0.88rem; }
+
 /* ---------- shopping ---------- */
 .shopping {
   flex: 1; overflow-y: auto; width: 100%; max-width: 720px; margin: 0 auto;

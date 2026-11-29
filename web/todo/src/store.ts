@@ -1,7 +1,7 @@
 import { ApiError, goToLogin, signOut, type User } from '../../shared/api';
 import { startLive } from '../../shared/live';
 import { createStore } from '../../shared/store';
-import { api, type ShoppingItem, type ShoppingPast, type TodoItem, type TodoList } from './api';
+import { api, type RepeatFields, type ShoppingItem, type ShoppingPast, type TodoItem, type TodoList, type TodoRepeat } from './api';
 
 interface State {
   phase: 'loading' | 'ready';
@@ -11,6 +11,8 @@ interface State {
   lists: TodoList[];
   /** Items per list, for lists that have been opened. */
   items: Record<number, TodoItem[]>;
+  /** Repeating items per list, for lists whose repeating items have been opened. */
+  repeats: Record<number, TodoRepeat[]>;
   /** The shopping list: open items, then bought ones not yet cleared. */
   shopping: ShoppingItem[];
   /** Everything ever on the shopping list, most often first. */
@@ -33,6 +35,7 @@ export const store = createStore<State>({
   people: [],
   lists: [],
   items: {},
+  repeats: {},
   shopping: [],
   history: [],
   connected: false,
@@ -92,6 +95,9 @@ export async function refresh(listId?: number) {
       });
     } else if (store.get().items[id] || listId === undefined) await loadItems(id);
   }
+  // Repeating items change rarely, so only the ones on screen are refetched.
+  for (const id of listId !== undefined ? [listId] : Object.keys(store.get().repeats).map(Number))
+    if (store.get().repeats[id] && lists.some((l) => l.id === id)) await loadRepeats(id);
 }
 
 export async function loadItems(listId: number) {
@@ -192,6 +198,33 @@ export function deleteItem(item: TodoItem) {
 export function clearDone(listId: number) {
   patchItems(listId, (items) => items.filter((i) => !i.done));
   void attempt(listId, () => api.clearDone(listId));
+}
+
+// ---------- repeating items ----------
+
+export async function loadRepeats(listId: number) {
+  try {
+    const { repeats } = await api.repeats(listId);
+    set((s) => ({ repeats: { ...s.repeats, [listId]: repeats } }));
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) set((s) => ({ lists: s.lists.filter((l) => l.id !== listId) }));
+  }
+}
+
+/** Saves a new repeating item; one starting today (or earlier) also adds its first item to the list. */
+export async function addRepeat(listId: number, fields: RepeatFields) {
+  await api.addRepeat(listId, fields);
+  await refresh(listId);
+}
+
+export async function updateRepeat(repeat: TodoRepeat, fields: Partial<RepeatFields>) {
+  await api.updateRepeat(repeat.id, fields);
+  await refresh(repeat.listId);
+}
+
+export async function deleteRepeat(repeat: TodoRepeat) {
+  await ignoreNotFound(api.deleteRepeat(repeat.id));
+  await refresh(repeat.listId);
 }
 
 export async function createList(title: string, shared: boolean) {

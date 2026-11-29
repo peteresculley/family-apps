@@ -21,6 +21,7 @@ import {
   setDisabled,
   setWebhook,
 } from '../src/store.js';
+import { addDueRepeats, localToday, occurrence } from '../src/todoRepeats.js';
 
 let dir: string;
 let db: DB;
@@ -421,6 +422,7 @@ describe('web app routes', () => {
         ['/t/', 'todo'],
         ['/t/3', 'todo'],
         ['/t/lists', 'todo'],
+        ['/t/3/repeating', 'todo'],
         ['/s/', 'sleep'],
         ['/s/trends', 'sleep'],
       ];
@@ -598,6 +600,73 @@ describe('todo', () => {
     expect(db.prepare('SELECT assigned_to FROM todo_items').get()).toEqual({ assigned_to: ids.stranger });
     deleteUser(db, ids.stranger);
     expect(db.prepare('SELECT assigned_to FROM todo_items').get()).toEqual({ assigned_to: null });
+  });
+
+  it('repeating items add an item on schedule, unless the last one is still open', async () => {
+    const p = await asPeter();
+    const w = await login('wife', 'password-2');
+    const list = (await create(p, { title: 'Chores', shared: true })).json().list;
+    const items = async () => (await app.inject({ url: `/api/todo/lists/${list.id}/items`, headers: p })).json().items;
+    const repeats = async (h = p) => (await app.inject({ url: `/api/todo/lists/${list.id}/repeats`, headers: h })).json().repeats;
+    const addRepeat = (payload: object, headers = p) =>
+      app.inject({ method: 'POST', url: `/api/todo/lists/${list.id}/repeats`, headers, payload });
+    const today = localToday();
+    const later = (days: number) => occurrence(today, days, 'day', 1);
+
+    // Starting today adds the first item at once, with the assignee.
+    const r = (await addRepeat({ text: 'Call about ID card', every: 1, unit: 'week', assignedTo: ids.wife })).json().repeat;
+    expect(r).toMatchObject({ text: 'Call about ID card', every: 1, unit: 'week', startDate: today, nextDate: later(7) });
+    let all = await items();
+    expect(all).toMatchObject([{ text: 'Call about ID card', assignedTo: ids.wife, repeatId: r.id, done: false }]);
+    expect((await app.inject({ url: '/api/todo/lists', headers: p })).json().lists[0].repeatCount).toBe(1);
+    expect(await repeats(w)).toHaveLength(1);
+
+    // Nothing more until next week, and not then either while the item is still open.
+    expect(addDueRepeats(db, later(3))).toEqual([]);
+    expect(addDueRepeats(db, later(7))).toEqual([]);
+    expect(await items()).toHaveLength(1);
+    // Done this week: the week after adds it again.
+    await app.inject({ method: 'PATCH', url: `/api/todo/items/${all[0].id}`, headers: p, payload: { done: true } });
+    expect(addDueRepeats(db, later(10))).toEqual([]);
+    expect(addDueRepeats(db, later(14))).toHaveLength(1);
+    all = await items();
+    expect(all.map((i: any) => [i.text, i.done])).toEqual([['Call about ID card', false], ['Call about ID card', true]]);
+    // Deleting the item leaves the rule.
+    await app.inject({ method: 'DELETE', url: `/api/todo/items/${all[0].id}`, headers: p });
+    expect(addDueRepeats(db, later(21))).toHaveLength(1);
+    expect(addDueRepeats(db, later(21))).toEqual([]); // once per occurrence
+
+    // Editing the rule updates its open item (unless changed by hand); a future start adds nothing yet.
+    const patch = (payload: object) => app.inject({ method: 'PATCH', url: `/api/todo/repeats/${r.id}`, headers: p, payload });
+    expect((await patch({ text: 'Call the town hall', assignedTo: null })).json().repeat).toMatchObject({ text: 'Call the town hall', assignedTo: null });
+    expect((await items()).filter((i: any) => !i.done)).toMatchObject([{ text: 'Call the town hall', assignedTo: null }]);
+    const bins = (await addRepeat({ text: 'Bins', every: 2, unit: 'day', startDate: later(1) })).json().repeat;
+    expect(bins.nextDate).toBe(later(1));
+    expect((await items()).filter((i: any) => i.text === 'Bins')).toHaveLength(0);
+
+    // Validation and access.
+    expect((await addRepeat({ text: ' ' })).statusCode).toBe(400);
+    expect((await addRepeat({ text: 'x', unit: 'fortnight' })).statusCode).toBe(400);
+    expect((await addRepeat({ text: 'x', every: 0 })).statusCode).toBe(400);
+    expect((await addRepeat({ text: 'x', startDate: '2026-02-30' })).statusCode).toBe(400);
+    expect((await addRepeat({ text: 'x', assignedTo: ids.bot })).statusCode).toBe(400);
+    await app.inject({ method: 'PATCH', url: `/api/todo/lists/${list.id}`, headers: p, payload: { shared: false } });
+    expect((await app.inject({ url: `/api/todo/lists/${list.id}/repeats`, headers: w })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'DELETE', url: `/api/todo/repeats/${r.id}`, headers: w })).statusCode).toBe(404);
+
+    // Deleting the rule keeps its items; deleting the list deletes the rules.
+    expect((await app.inject({ method: 'DELETE', url: `/api/todo/repeats/${r.id}`, headers: p })).statusCode).toBe(200);
+    expect((await repeats()).map((x: any) => x.text)).toEqual(['Bins']);
+    expect((await items()).some((i: any) => i.text === 'Call the town hall')).toBe(true);
+    await app.inject({ method: 'DELETE', url: `/api/todo/lists/${list.id}`, headers: p });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM todo_repeats').get()).toEqual({ n: 0 });
+  });
+
+  it('works out repeat dates, keeping month ends', () => {
+    expect([0, 1, 2, 3].map((k) => occurrence('2026-01-31', 1, 'month', k))).toEqual(['2026-01-31', '2026-02-28', '2026-03-31', '2026-04-30']);
+    expect(occurrence('2024-02-29', 1, 'year', 1)).toBe('2025-02-28');
+    expect(occurrence('2026-03-27', 2, 'week', 1)).toBe('2026-04-10');
+    expect(occurrence('2026-12-30', 3, 'day', 1)).toBe('2027-01-02');
   });
 
   it('sends live updates for shared lists to everyone and for personal lists to the owner only', async () => {
@@ -1024,6 +1093,15 @@ describe('AI assistants (OAuth + MCP)', () => {
     expect((await call(peter, 'move_todo_item', { list: 'Shopping', item: 'jam', to: 'last' })).items.map((i: any) => i.text)).toEqual(['Bread', 'Eggs', 'Jam']);
     const row = db.prepare("SELECT created_by FROM todo_items WHERE text = 'Eggs'").get() as any;
     expect(row.created_by).toBe(ids.wife);
+
+    // Repeating items.
+    const rep = await call(peter, 'add_repeating_todo_item', { list: 'Shopping', text: 'Water plants', unit: 'week', assign_to: 'wife' });
+    expect(rep.repeating).toMatchObject({ text: 'Water plants', every: '1 week', assignedTo: 'Wife' });
+    expect((await call(peter, 'get_todo_items', { list: 'Shopping' })).items.at(-1)).toMatchObject({ text: 'Water plants', addedByRepeat: true });
+    expect((await call(wife, 'update_repeating_todo_item', { list: 'Shopping', repeating_item: 'water', every: 2 })).repeating.every).toBe('2 weeks');
+    expect((await call(wife, 'list_repeating_todo_items', { list: 'Shopping' })).repeating).toHaveLength(1);
+    expect(await call(peter, 'delete_repeating_todo_item', { list: 'Shopping', repeating_item: 'water' })).toMatchObject({ stopped: 'Water plants' });
+    await call(peter, 'delete_todo_item', { list: 'Shopping', item: 'water' });
 
     // Shopping: labels come back from the buying history.
     await call(peter, 'add_shopping_items', { items: [{ text: 'Coffee', labels: ['Aldi'] }] });
