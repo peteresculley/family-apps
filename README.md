@@ -92,6 +92,9 @@ What they add over the PWAs:
   passwords. The minimize button or going home shrinks the camera (or both) into a floating window that keeps
   playing, with sound, while you use the phone; drag the window to the bottom (or tap it, then ✕) to close it.
   Back (button or gesture) closes the camera.
+  Full screen, each camera zooms on its own: pinch to zoom, drag to move around a zoomed picture, double-tap to zoom
+  in there (or, when zoomed, back out). It always opens zoomed out, and goes back out for the floating window.
+  Zooming needs the APK from this version or later.
   If no new picture has arrived from a camera for 2 seconds, a big red **NOT LIVE** sign covers it, saying how long
   it has been. Each camera reconnects by itself (a full reset, like closing and reopening it) when its picture stops
   for 3 seconds, a connection shows nothing within 10 seconds, or the stream fails. Tap the sign to reconnect at once.
