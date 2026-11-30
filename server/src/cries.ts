@@ -1,0 +1,153 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { requirePerson } from './auth.js';
+import type { DB } from './db.js';
+import type { Hub } from './hub.js';
+import { listCameras } from './sleep.js';
+import { now, personIds, randomToken, sha256 } from './store.js';
+
+// Baby crying, detected by a camera. The cameras' own cry detection only reaches the parents' phones as a
+// notification of the camera's app, so an automation app on each phone (MacroDroid) forwards that notification
+// here with the person's cry token. Both phones get the same notification, so one cry per camera is kept per
+// DEDUPE_MS. The Android camera player polls GET /api/sleep/cries?since= to flash a sign over the picture.
+
+export const CRY_TOKEN_PREFIX = 'pmc_';
+const DEDUPE_MS = 2 * 60_000;
+const DAY = 86_400_000;
+const MAX_TEXT = 1000;
+
+export interface CryDTO {
+  id: number;
+  at: number;
+  /** null when the notification named neither camera. */
+  cameraSlot: 1 | 2 | null;
+  /** The camera's current name (the addresses aren't given to AI assistants, but the names are). */
+  cameraName: string | null;
+  reportedBy: number | null;
+}
+
+function toCries(db: DB, rows: any[]): CryDTO[] {
+  const cameras = listCameras(db);
+  return rows.map((r) => ({
+    id: r.id,
+    at: r.at,
+    cameraSlot: r.camera_slot,
+    cameraName: cameras.find((c) => c.slot === r.camera_slot)?.name ?? null,
+    reportedBy: r.reported_by,
+  }));
+}
+
+export function listCries(db: DB, from: number, to: number): CryDTO[] {
+  return toCries(db, db.prepare('SELECT * FROM cries WHERE at >= ? AND at < ? ORDER BY at, id').all(from, to) as any[]);
+}
+
+/** The camera whose name appears in the notification; the longest name wins ("Room 2" over "Room"). */
+export function matchCamera(cameras: { slot: 1 | 2; name: string }[], text: string): 1 | 2 | null {
+  const t = text.toLowerCase();
+  const hits = cameras.filter((c) => c.name.trim() && t.includes(c.name.trim().toLowerCase()));
+  hits.sort((a, b) => b.name.trim().length - a.name.trim().length);
+  return hits[0]?.slot ?? null;
+}
+
+/** The person a cry token belongs to, or null (unknown token, bot, disabled). */
+function userForCryToken(db: DB, token: string): number | null {
+  if (!token.startsWith(CRY_TOKEN_PREFIX)) return null;
+  const row = db
+    .prepare(
+      `SELECT u.id FROM cry_tokens t JOIN users u ON u.id = t.user_id
+       WHERE t.token_hash = ? AND u.disabled_at IS NULL AND u.is_bot = 0`,
+    )
+    .get(sha256(token)) as { id: number } | undefined;
+  return row?.id ?? null;
+}
+
+const text = (v: unknown) => (typeof v === 'string' ? v.slice(0, MAX_TEXT) : '');
+
+export function registerCryRoutes(app: FastifyInstance, db: DB, hub: Hub) {
+  const auth = { preHandler: requirePerson(db) };
+  // Cry tokens are made in the Sleep app by a person, not by their AI assistant.
+  const tokenAuth = {
+    preHandler: [
+      requirePerson(db),
+      async (req: FastifyRequest, reply: FastifyReply) => {
+        if (req.authMethod === 'oauth') return reply.code(403).send({ error: 'Not available to AI assistants' });
+      },
+    ],
+  };
+  const changed = () => hub.publish(personIds(db), { type: 'cries.changed' });
+
+  // Only a cry token works here, and a cry token works nowhere else. The body is the notification: plain text
+  // (robust whatever characters it holds), or JSON { title, text }.
+  app.post<{ Body: string | { title?: unknown; text?: unknown } | undefined }>(
+    '/api/sleep/cries',
+    { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      const header = req.headers.authorization;
+      const userId = header?.startsWith('Bearer ') ? userForCryToken(db, header.slice(7).trim()) : null;
+      if (!userId) return reply.code(401).send({ error: 'A cry token is required' });
+      const t = now();
+      db.prepare('UPDATE cry_tokens SET last_used_at = ? WHERE user_id = ?').run(t, userId);
+      const b = req.body;
+      const said = typeof b === 'string' ? text(b) : `${text(b?.title)}\n${text(b?.text)}`;
+      const slot = matchCamera(listCameras(db), said);
+      const result = db.transaction(() => {
+        const recent = db
+          .prepare('SELECT * FROM cries WHERE camera_slot IS ? AND at > ? ORDER BY at DESC LIMIT 1')
+          .get(slot, t - DEDUPE_MS);
+        if (recent) return { cry: toCries(db, [recent])[0], duplicate: true };
+        const id = Number(
+          db
+            .prepare('INSERT INTO cries (at, camera_slot, reported_by, created_at) VALUES (?, ?, ?, ?)')
+            .run(t, slot, userId, t).lastInsertRowid,
+        );
+        return { cry: toCries(db, [db.prepare('SELECT * FROM cries WHERE id = ?').get(id)])[0], duplicate: false };
+      })();
+      if (!result.duplicate) changed();
+      return reply.code(result.duplicate ? 200 : 201).send(result);
+    },
+  );
+
+  // ?since=<ms>: cries after that time (for the camera player). Or ?from&to, by default the last 31 days.
+  app.get<{ Querystring: { since?: string; from?: string; to?: string } }>('/api/sleep/cries', auth, async (req, reply) => {
+    const since = Number(req.query.since);
+    if (req.query.since !== undefined) {
+      if (!Number.isFinite(since) || since < 0) return reply.code(400).send({ error: 'Bad since' });
+      return { cries: listCries(db, since + 1, Number.MAX_SAFE_INTEGER), now: now() };
+    }
+    const to = Number(req.query.to) || now() + DAY;
+    const from = Number(req.query.from) || to - 32 * DAY;
+    if (to - from > 400 * DAY) return reply.code(400).send({ error: 'Range too long' });
+    return { cries: listCries(db, from, to), now: now() };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/sleep/cries/:id', auth, async (req, reply) => {
+    const res = db.prepare('DELETE FROM cries WHERE id = ?').run(Number(req.params.id));
+    if (!res.changes) return reply.code(404).send({ error: 'Not found' });
+    changed();
+    return { ok: true };
+  });
+
+  const tokenInfo = (userId: number) => {
+    const r = db.prepare('SELECT created_at, last_used_at FROM cry_tokens WHERE user_id = ?').get(userId) as
+      | { created_at: number; last_used_at: number | null }
+      | undefined;
+    return r ? { createdAt: r.created_at, lastUsedAt: r.last_used_at } : null;
+  };
+
+  /** This person's cry token: whether one exists and when it was last used (never the token itself). */
+  app.get('/api/sleep/cry-token', tokenAuth, async (req) => ({ token: tokenInfo(req.user!.id) }));
+
+  /** A new token for this person, replacing the old one. The token is only shown now. */
+  app.post('/api/sleep/cry-token', tokenAuth, async (req, reply) => {
+    const token = CRY_TOKEN_PREFIX + randomToken();
+    db.prepare(
+      `INSERT INTO cry_tokens (user_id, token_hash, created_at) VALUES (?, ?, ?)
+       ON CONFLICT (user_id) DO UPDATE SET token_hash = excluded.token_hash, created_at = excluded.created_at, last_used_at = NULL`,
+    ).run(req.user!.id, sha256(token), now());
+    return reply.code(201).send({ secret: token, token: tokenInfo(req.user!.id) });
+  });
+
+  app.delete('/api/sleep/cry-token', tokenAuth, async (req) => {
+    db.prepare('DELETE FROM cry_tokens WHERE user_id = ?').run(req.user!.id);
+    return { ok: true };
+  });
+}

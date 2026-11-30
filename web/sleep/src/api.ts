@@ -24,6 +24,21 @@ export interface Camera {
   url: string;
 }
 
+/** A camera heard crying (forwarded from a phone's camera-app notification). */
+export interface Cry {
+  id: number;
+  at: number;
+  cameraSlot: 1 | 2 | null;
+  cameraName: string | null;
+  reportedBy: number | null;
+}
+
+/** This person's cry token, without the token itself. */
+export interface CryTokenInfo {
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
 export type SleepInput = { startAt: number; endAt: number | null; note?: string };
 
 export const api = {
@@ -39,6 +54,11 @@ export const api = {
   addSleep: (childId: number, body: SleepInput) => request<{ sleep: Sleep }>('POST', `/api/sleep/children/${childId}/sleeps`, body),
   updateSleep: (id: number, patch: Partial<SleepInput>) => request<{ sleep: Sleep }>('PATCH', `/api/sleep/sleeps/${id}`, patch),
   deleteSleep: (id: number) => request('DELETE', `/api/sleep/sleeps/${id}`),
+  cries: (from: number, to: number) => request<{ cries: Cry[] }>('GET', `/api/sleep/cries?from=${from}&to=${to}`),
+  deleteCry: (id: number) => request('DELETE', `/api/sleep/cries/${id}`),
+  cryToken: () => request<{ token: CryTokenInfo | null }>('GET', '/api/sleep/cry-token'),
+  newCryToken: () => request<{ secret: string; token: CryTokenInfo }>('POST', '/api/sleep/cry-token'),
+  deleteCryToken: () => request('DELETE', '/api/sleep/cry-token'),
   cameras: () => request<{ cameras: Camera[] }>('GET', '/api/sleep/cameras'),
   setCamera: (slot: 1 | 2, body: { name: string; url: string }) =>
     request<{ cameras: Camera[] }>('PUT', `/api/sleep/cameras/${slot}`, body),

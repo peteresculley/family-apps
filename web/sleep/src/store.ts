@@ -1,7 +1,7 @@
 import { ApiError, goToLogin, signOut, type User } from '../../shared/api';
 import { startLive } from '../../shared/live';
 import { createStore } from '../../shared/store';
-import { api, type Camera, type Child, type Sleep, type SleepInput } from './api';
+import { api, type Camera, type Child, type Cry, type Sleep, type SleepInput } from './api';
 import { cacheCameras, cachedCameras, cameraAvailable, OLD_URL_KEY } from './camera';
 
 /** How much history is loaded: enough for the longest trends range. */
@@ -14,6 +14,8 @@ interface State {
   children: Child[];
   childId: number | null;
   sleeps: Record<number, Sleep[]>;
+  /** Crying heard by the cameras over the loaded history, oldest first (not per child). */
+  cries: Cry[];
   connected: boolean;
   /** Both cameras, from this phone's copy until the server's arrives. */
   cameras: Camera[];
@@ -26,6 +28,7 @@ export const store = createStore<State>({
   children: [],
   childId: null,
   sleeps: {},
+  cries: [],
   connected: false,
   cameras: cachedCameras(),
   error: null,
@@ -57,14 +60,17 @@ async function enter(me: User) {
   selectChild(pickChild(children, Number(localStorage.getItem('childId'))));
   set({ phase: 'ready' });
   void loadCameras().catch(() => {});
+  void loadCries().catch(() => {});
   stopLive?.();
   stopLive = startLive({
     onEvent: (evt) => {
       if (evt.type === 'sleep.changed') void refresh(evt.childId);
       if (evt.type === 'cameras.changed') void loadCameras().catch(() => {});
+      if (evt.type === 'cries.changed') void loadCries().catch(() => {});
     },
     onReconnect: () => {
       void refresh();
+      void loadCries().catch(() => {});
       void loadCameras().catch(() => {});
     },
     onStatus: (connected) => set({ connected }),
@@ -110,6 +116,23 @@ async function attempt<T>(f: () => Promise<T>): Promise<T> {
     throw e;
   } finally {
     void refresh().catch(() => {});
+  }
+}
+
+async function loadCries() {
+  const to = Date.now() + DAY;
+  const { cries } = await api.cries(to - (HISTORY_DAYS + 1) * DAY, to);
+  set({ cries });
+}
+
+export async function deleteCry(id: number) {
+  set((s) => ({ cries: s.cries.filter((c) => c.id !== id) }));
+  try {
+    await api.deleteCry(id);
+  } catch (e) {
+    set({ error: e instanceof Error ? e.message : 'Something went wrong' });
+  } finally {
+    void loadCries().catch(() => {});
   }
 }
 

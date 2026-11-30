@@ -99,7 +99,30 @@ What they add over the PWAs:
   it has been. Each camera reconnects by itself (a full reset, like closing and reopening it) when its picture stops
   for 3 seconds, a connection shows nothing within 10 seconds, or the stream fails. Tap the sign to reconnect at once.
   Watching both needs the APK from this version or later; older ones show only the first camera.
+  **Crying:** while a camera is open (also in the floating window), a half-transparent sound sign pulses over its
+  picture for a few seconds whenever that camera reports crying (see *Crying alerts* below), in case the phone's
+  sound is off. If the crying camera isn't the one open, or isn't known, the sign shows on every picture. Needs the
+  APK from this version or later.
 - Each app has its own sign-in, separate from the browser and from the other apps.
+
+### Crying alerts (Sleep)
+
+Tapo-style cameras detect crying themselves but only tell their own app, as a phone notification. There's no API
+for it, so each parent's Android phone forwards that notification with [MacroDroid](https://www.macrodroid.com)
+(free):
+1. Sleep app → menu → **Crying alerts** → **Set up**. It shows an address, a header with your own cry token, and a
+   body. The token only reports cries and can't do anything else. A new token replaces the old one; **Turn off**
+   deletes it.
+2. In MacroDroid add a macro. Trigger: *Notification received* from the cameras' app, with the text containing its
+   word for crying. Action: *HTTP request*, `POST` to that address, with that header and a `text/plain` body holding
+   the notification's title and text (MacroDroid's magic text).
+3. Give each camera the same name in **Camera settings** as in the cameras' app: the server finds the camera by its
+   name in the notification.
+
+Each cry appears in the Sleep log and as a tick on the Trends timeline (tap one in the log to delete a false alarm),
+and AI assistants can list them (`list_cries`). If both phones forward the same cry, it's kept once (one per camera
+every 2 minutes). Test from a computer:
+`curl -X POST -H "Authorization: Bearer pmc_…" -H "Content-Type: text/plain" -d "Nursery: Baby crying detected" https://<host>/api/sleep/cries`.
 
 **Build** (on a laptop; needs Node 22, JDK 21 and the Android SDK, by default at `~/Android/Sdk`):
 ```bash

@@ -916,6 +916,79 @@ describe('sleep', () => {
   });
 });
 
+describe('cries', () => {
+  async function setup() {
+    const p = await login('peter', 'password-1');
+    await app.inject({ method: 'PUT', url: '/api/sleep/cameras/1', headers: p, payload: { name: 'Room', url: '' } });
+    await app.inject({ method: 'PUT', url: '/api/sleep/cameras/2', headers: p, payload: { name: "Ada's room", url: '' } });
+    const made = await app.inject({ method: 'POST', url: '/api/sleep/cry-token', headers: p });
+    expect(made.statusCode).toBe(201);
+    const cry = { authorization: `Bearer ${made.json().secret}` };
+    const report = (payload: object, headers: object = cry) => app.inject({ method: 'POST', url: '/api/sleep/cries', headers, payload });
+    return { p, cry, report };
+  }
+
+  it('records cries forwarded with a cry token, matching the camera by name, once per camera', async () => {
+    const { p, cry, report } = await setup();
+    const first = await report({ title: "Ada's Room", text: 'Baby crying detected' });
+    expect(first.statusCode).toBe(201);
+    expect(first.json().cry).toMatchObject({ cameraSlot: 2, cameraName: "Ada's room", reportedBy: ids.peter });
+    // The other phone forwards the same notification: kept once.
+    const again = await report({ title: "Ada's room", text: 'Baby crying detected' });
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toMatchObject({ duplicate: true, cry: { id: first.json().cry.id } });
+    expect((await report({ title: 'Room', text: 'crying' })).json().cry.cameraSlot).toBe(1);
+    expect((await report({ title: 'Tapo', text: 'crying' })).json().cry.cameraSlot).toBe(null);
+    // Plain text works too (whatever quotes the notification holds); a duplicate of the one above.
+    const plain = await app.inject({
+      method: 'POST',
+      url: '/api/sleep/cries',
+      headers: { ...cry, 'content-type': 'text/plain' },
+      payload: 'ROOM "Baby crying detected"',
+    });
+    expect(plain.json()).toMatchObject({ duplicate: true, cry: { cameraSlot: 1 } });
+
+    const list = (q = '') => app.inject({ url: `/api/sleep/cries${q}`, headers: p });
+    expect((await list()).json().cries.map((c: any) => c.cameraSlot)).toEqual([2, 1, null]);
+    const since = first.json().cry.at;
+    db.prepare('UPDATE cries SET at = at - 10 WHERE id = ?').run(first.json().cry.id);
+    expect((await list(`?since=${since - 5}`)).json().cries.map((c: any) => c.cameraSlot)).toEqual([1, null]);
+    expect((await list('?since=x')).statusCode).toBe(400);
+
+    expect((await app.inject({ method: 'DELETE', url: `/api/sleep/cries/${first.json().cry.id}`, headers: p })).statusCode).toBe(200);
+    expect((await list()).json().cries).toHaveLength(2);
+    expect((await app.inject({ method: 'DELETE', url: '/api/sleep/cries/999', headers: p })).statusCode).toBe(404);
+  });
+
+  it('a cry token only reports cries, and only a cry token does', async () => {
+    const { p, cry, report } = await setup();
+    expect((await app.inject({ url: '/api/sleep/children', headers: cry })).statusCode).toBe(401);
+    expect((await app.inject({ url: '/api/sleep/cries', headers: cry })).statusCode).toBe(401);
+    expect((await report({}, p)).statusCode).toBe(401);
+    const bot = { authorization: `Bearer ${createApiToken(db, ids.bot, null)}` };
+    expect((await report({}, bot)).statusCode).toBe(401);
+    expect((await app.inject({ url: '/api/sleep/cries', headers: bot })).statusCode).toBe(403);
+    expect((await report({}, { authorization: 'Bearer pmc_nope' })).statusCode).toBe(401);
+
+    // A new token replaces the old one; deleting it turns reporting off.
+    const info = (await app.inject({ url: '/api/sleep/cry-token', headers: p })).json().token;
+    expect(info).toEqual({ createdAt: expect.any(Number), lastUsedAt: null });
+    expect((await report({})).statusCode).toBe(201);
+    expect((await app.inject({ url: '/api/sleep/cry-token', headers: p })).json().token.lastUsedAt).toEqual(expect.any(Number));
+    const second = (await app.inject({ method: 'POST', url: '/api/sleep/cry-token', headers: p })).json().secret;
+    expect((await report({})).statusCode).toBe(401);
+    expect((await report({}, { authorization: `Bearer ${second}` })).statusCode).toBe(200);
+    await app.inject({ method: 'DELETE', url: '/api/sleep/cry-token', headers: p });
+    expect((await report({}, { authorization: `Bearer ${second}` })).statusCode).toBe(401);
+    expect((await app.inject({ url: '/api/sleep/cry-token', headers: p })).json().token).toBe(null);
+
+    // A disabled person's token stops working.
+    const third = (await app.inject({ method: 'POST', url: '/api/sleep/cry-token', headers: p })).json().secret;
+    setDisabled(db, ids.peter, true);
+    expect((await report({}, { authorization: `Bearer ${third}` })).statusCode).toBe(401);
+  });
+});
+
 describe('AI assistants (OAuth + MCP)', () => {
   const ORIGIN = 'http://localhost:80';
   const CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
@@ -1070,6 +1143,9 @@ describe('AI assistants (OAuth + MCP)', () => {
     expect((await app.inject({ url: '/api/me', headers: { authorization: `Bearer ${t.access_token}` } })).json().user.username).toBe('peter');
     // Camera addresses hold the cameras' passwords: not for AI assistants.
     expect((await app.inject({ url: '/api/sleep/cameras', headers: { authorization: `Bearer ${t.access_token}` } })).statusCode).toBe(403);
+    // Nor can they make a cry token (it would outlive the connection), but they can read the cries.
+    expect((await app.inject({ method: 'POST', url: '/api/sleep/cry-token', headers: { authorization: `Bearer ${t.access_token}` } })).statusCode).toBe(403);
+    expect((await app.inject({ url: '/api/sleep/cries', headers: { authorization: `Bearer ${t.access_token}` } })).statusCode).toBe(200);
 
     const refresh = (token: string) =>
       app.inject({
@@ -1164,6 +1240,11 @@ describe('AI assistants (OAuth + MCP)', () => {
     expect(await call(wife, 'log_woke_up', { minutes_ago: 5 })).toMatchObject({ state: 'awake', for: '5m' });
     const log = await call(peter, 'list_sleeps', { days: 1 });
     expect(log.days[0].sleeps).toEqual([expect.objectContaining({ duration: '25m' })]);
+    db.prepare("INSERT INTO cameras (slot, name, url, updated_at) VALUES (1, 'Nursery', 'rtsp://secret', 0)").run();
+    db.prepare('INSERT INTO cries (at, camera_slot, created_at) VALUES (?, 1, 0), (?, NULL, 0)').run(Date.now() - 60_000, Date.now());
+    const cries = await call(wife, 'list_cries', { days: 2 });
+    expect(cries).toMatchObject({ count: 2, cries: [{ camera: 'Nursery' }, { camera: 'unknown' }] });
+    expect(JSON.stringify(cries)).not.toContain('secret');
 
     // Messages: find the chat by the other person's name.
     const sent = await call(peter, 'send_message', { chat: 'Wife', text: 'Running late' });

@@ -14,6 +14,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  *
  * From JavaScript: Capacitor.Plugins.RtspPlayer.play({ url: "rtsp://user:pass@192.168.1.20:554/stream1" }), or for
  * several: play({ url: first, cameras: [{ url, name }, { url, name }] }). Older APKs only read `url`.
+ * Optional, for the crying sign: each camera's `slot` (1 or 2) and `criesUrl`, the server's /api/sleep/cries, which
+ * the player polls with the page's session cookie while it's open. Older APKs ignore them.
  */
 @CapacitorPlugin(name = "RtspPlayer")
 public class RtspPlayerPlugin extends Plugin {
@@ -22,20 +24,24 @@ public class RtspPlayerPlugin extends Plugin {
     public void play(PluginCall call) {
         String[] urls;
         String[] names;
+        int[] slots;
         JSArray cameras = call.getArray("cameras");
         try {
             if (cameras != null && cameras.length() > 0) {
                 int n = Math.min(cameras.length(), 2);
                 urls = new String[n];
                 names = new String[n];
+                slots = new int[n];
                 for (int i = 0; i < n; i++) {
                     JSObject c = JSObject.fromJSONObject(cameras.getJSONObject(i));
                     urls[i] = c.getString("url", "").trim();
                     names[i] = c.getString("name", "Camera " + (i + 1));
+                    slots[i] = c.getInteger("slot", 0);
                 }
             } else {
                 urls = new String[] { call.getString("url", "").trim() };
                 names = new String[] { null };
+                slots = new int[] { 0 };
             }
         } catch (org.json.JSONException e) {
             call.reject("Bad camera list");
@@ -49,7 +55,10 @@ public class RtspPlayerPlugin extends Plugin {
         }
         Intent intent = new Intent(getActivity(), RtspPlayerActivity.class)
             .putExtra(RtspPlayerActivity.EXTRA_URLS, urls)
-            .putExtra(RtspPlayerActivity.EXTRA_NAMES, names);
+            .putExtra(RtspPlayerActivity.EXTRA_NAMES, names)
+            .putExtra(RtspPlayerActivity.EXTRA_SLOTS, slots);
+        String criesUrl = call.getString("criesUrl", "");
+        if (criesUrl.startsWith("https://") || criesUrl.startsWith("http://")) intent.putExtra(RtspPlayerActivity.EXTRA_CRIES_URL, criesUrl);
         getActivity().startActivity(intent);
         call.resolve();
     }

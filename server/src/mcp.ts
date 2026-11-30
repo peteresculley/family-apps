@@ -686,6 +686,29 @@ function buildServer(api: Api, me: UserRow) {
   );
 
   server.registerTool(
+    'list_cries',
+    {
+      title: 'Crying log',
+      description:
+        'When a baby camera detected crying, per day for the last few days (a day runs 7 pm to 7 pm). Each cry ' +
+        'names the camera it came from, when known.',
+      inputSchema: { days: z.number().int().min(1).max(31).default(3) },
+      annotations: READ,
+    },
+    tool(async ({ days }: { days: number }) => {
+      const now = Date.now();
+      const from = windowStart(now) - (days - 1) * 86_400_000;
+      const { cries } = await api('GET', `/api/sleep/cries?from=${from}&to=${now + 60_000}`);
+      return {
+        now: nowLine(),
+        since: fmt(from),
+        count: cries.length,
+        cries: (cries as any[]).map((c) => ({ id: c.id, at: fmt(c.at), camera: c.cameraName ?? 'unknown' })),
+      };
+    }),
+  );
+
+  server.registerTool(
     'add_sleep',
     {
       title: 'Add a past sleep',

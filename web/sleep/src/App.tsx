@@ -4,6 +4,7 @@ import { navigate, usePath } from '../../shared/router';
 import { formatAge } from './analysis';
 import { cameraAvailable, playCameras } from './camera';
 import { CameraDialog } from './pages/CameraDialog';
+import { CryAlertsDialog } from './pages/CryAlertsDialog';
 import { ChildDialog } from './pages/ChildDialog';
 import { Today } from './pages/Today';
 import { Trends } from './pages/Trends';
@@ -36,7 +37,7 @@ function Main() {
   const childId = useStore((s) => s.childId);
   const connected = useStore((s) => s.connected);
   const path = usePath();
-  const [dialog, setDialog] = useState<'add' | 'edit' | 'camera' | null>(null);
+  const [dialog, setDialog] = useState<'add' | 'edit' | 'camera' | 'cries' | null>(null);
   const child = children.find((c) => c.id === childId);
   const cameras = useStore((s) => s.cameras);
   // A camera without an address opens the settings instead.
@@ -81,6 +82,7 @@ function Main() {
               ? [{ label: `Edit ${child.name}`, onClick: () => setDialog('edit') }]
               : []),
             { label: 'Add a child', onClick: () => setDialog('add') },
+            { label: 'Crying alerts', onClick: () => setDialog('cries') },
             { label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() },
           ]}
         />
@@ -111,6 +113,7 @@ function Main() {
       </main>
       {dialog === 'add' && <ChildDialog onClose={() => setDialog(null)} />}
       {dialog === 'camera' && <CameraDialog onClose={() => setDialog(null)} />}
+      {dialog === 'cries' && <CryAlertsDialog onClose={() => setDialog(null)} />}
       {dialog === 'edit' && child && (
         <ChildDialog
           child={child}

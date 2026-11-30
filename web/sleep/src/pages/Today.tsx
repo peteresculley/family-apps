@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { dayStats, formatDate, formatDuration, formatTime, isNight, lastDays, summarize, windowStart } from '../analysis';
-import type { Child, Sleep } from '../api';
-import { addSleep, updateSleep, useStore } from '../store';
+import { dayStats, type DayStats, formatDate, formatDuration, formatTime, isNight, lastDays, summarize, windowStart } from '../analysis';
+import type { Child, Cry, Sleep } from '../api';
+import { addSleep, deleteCry, updateSleep, useStore } from '../store';
 import { useNow } from '../useNow';
 import { SleepDialog } from './SleepDialog';
 
@@ -11,6 +11,7 @@ const WAKE_WINDOW_DAYS = 14;
 
 export function Today({ child }: { child: Child }) {
   const sleeps = useStore((s) => s.sleeps[child.id]);
+  const cries = useStore((s) => s.cries);
   const now = useNow();
   const [editing, setEditing] = useState<Sleep | 'new' | null>(null);
   if (!sleeps) return null;
@@ -64,30 +65,67 @@ export function Today({ child }: { child: Child }) {
               {formatDate(d.date)}
               {d.hasData && <span className="muted"> · {formatDuration(d.nightMs + d.napMs)}</span>}
             </h4>
-            {d.blocks.length === 0 && <p className="muted small">Nothing logged</p>}
+            {d.blocks.length === 0 && !cries.some((c) => c.at >= d.start && c.at < d.end) && <p className="muted small">Nothing logged</p>}
             <ul>
-              {d.blocks
-                .filter((b) => b.sleep.startAt >= d.start) // show each sleep once, on the day it started
-                .reverse()
-                .map(({ sleep }) => (
-                  <li key={sleep.id}>
-                    <button className="log-row" onClick={() => setEditing(sleep)}>
-                      <span className={`dot ${isNight(sleep) ? 'night' : 'nap'}`} />
+              {logEntries(d, cries).map((e) =>
+                e.cry ? (
+                  <li key={`cry-${e.cry.id}`}>
+                    <CryRow cry={e.cry} />
+                  </li>
+                ) : (
+                  <li key={e.sleep.id}>
+                    <button className="log-row" onClick={() => setEditing(e.sleep)}>
+                      <span className={`dot ${isNight(e.sleep) ? 'night' : 'nap'}`} />
                       <span className="log-times">
-                        {formatTime(sleep.startAt)} – {sleep.endAt ? formatTime(sleep.endAt) : 'now'}
+                        {formatTime(e.sleep.startAt)} – {e.sleep.endAt ? formatTime(e.sleep.endAt) : 'now'}
                       </span>
-                      <span className="log-kind">{isNight(sleep) ? 'Night' : 'Nap'}</span>
-                      <span className="log-dur">{formatDuration((sleep.endAt ?? now) - sleep.startAt)}</span>
-                      {sleep.note && <span className="log-note">{sleep.note}</span>}
+                      <span className="log-kind">{isNight(e.sleep) ? 'Night' : 'Nap'}</span>
+                      <span className="log-dur">{formatDuration((e.sleep.endAt ?? now) - e.sleep.startAt)}</span>
+                      {e.sleep.note && <span className="log-note">{e.sleep.note}</span>}
                     </button>
                   </li>
-                ))}
+                ),
+              )}
             </ul>
           </div>
         ))}
       </section>
       {editing && <SleepDialog childId={child.id} sleep={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
     </div>
+  );
+}
+
+type LogEntry = { t: number; sleep: Sleep; cry?: undefined } | { t: number; cry: Cry; sleep?: undefined };
+
+/** A day's sleeps (each once, on the day it started) and cries, newest first. */
+function logEntries(d: DayStats, cries: Cry[]): LogEntry[] {
+  const entries: LogEntry[] = [
+    ...d.blocks.filter((b) => b.sleep.startAt >= d.start).map((b) => ({ t: b.sleep.startAt, sleep: b.sleep })),
+    ...cries.filter((c) => c.at >= d.start && c.at < d.end).map((c) => ({ t: c.at, cry: c })),
+  ];
+  return entries.sort((a, b) => b.t - a.t);
+}
+
+/** A camera heard crying. Tapping offers to delete it (a false alarm). */
+function CryRow({ cry }: { cry: Cry }) {
+  return (
+    <button
+      className="log-row cry-row"
+      onClick={() => confirm(`Delete the crying at ${formatTime(cry.at)}?`) && void deleteCry(cry.id)}
+    >
+      <SoundIcon />
+      <span className="log-times">{formatTime(cry.at)}</span>
+      <span className="log-kind">Crying{cry.cameraName ? ` · ${cry.cameraName}` : ''}</span>
+    </button>
+  );
+}
+
+export function SoundIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg className="sound-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" />
+      <path d="M16.5 8.5a5 5 0 0 1 0 7M19.5 5.5a9 9 0 0 1 0 13" />
+    </svg>
   );
 }
 

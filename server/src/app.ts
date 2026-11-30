@@ -5,6 +5,7 @@ import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import websocket from '@fastify/websocket';
 import { registerApkRoutes } from './apks.js';
+import { registerCryRoutes } from './cries.js';
 import { credentialValid, originAllowed, resolveUser } from './auth.js';
 import type { Config } from './config.js';
 import type { DB } from './db.js';
@@ -58,6 +59,7 @@ export async function buildApp(db: DB, config: Config, opts: { logger?: boolean 
   registerTodoRepeatRoutes(app, db, hub);
   registerShoppingRoutes(app, db, hub);
   registerSleepRoutes(app, db, hub);
+  registerCryRoutes(app, db, hub);
   registerUploadRoutes(app, db, path.join(config.dataDir, 'uploads'), config.maxUploadBytes);
   registerApkRoutes(app, db, path.join(config.dataDir, 'apks'));
   // AI assistants (Claude, ChatGPT): OAuth sign-in, then tools at /mcp.

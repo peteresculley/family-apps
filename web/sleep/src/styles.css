@@ -137,6 +137,14 @@
 .tl-block { position: absolute; top: 1px; bottom: 1px; border-radius: 4px; min-width: 2px; box-shadow: 0 0 0 1px var(--panel); }
 .tl-block.night { background: var(--night); }
 .tl-block.nap { background: var(--nap); }
+/* A cry: a thin dark tick across the row, above the sleep blocks. */
+.tl-cry {
+  position: absolute; top: -2px; bottom: -2px; width: 3px; margin-left: -1.5px; border-radius: 2px;
+  background: var(--text); box-shadow: 0 0 0 1px var(--panel);
+}
+.swatch-cry { display: inline-block; width: 3px; height: 12px; border-radius: 2px; background: var(--text); }
+.cry-row .sound-icon { color: var(--text); flex-shrink: 0; }
+.cry-row .log-kind { color: var(--muted); }
 
 .table-wrap { overflow-x: auto; margin-top: 8px; }
 table { width: 100%; border-collapse: collapse; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
@@ -147,3 +155,9 @@ th { color: var(--muted); font-weight: 600; }
   position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 30;
   background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 10px; max-width: calc(100% - 32px);
 }
+
+/* ---------- crying alerts ---------- */
+.cry-alerts p { margin: 0; }
+.cry-alerts .steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.copy-row { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+.copy-row .text-input { flex: 1; min-width: 0; font-family: ui-monospace, monospace; font-size: 0.8rem; }

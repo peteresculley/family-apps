@@ -32,6 +32,11 @@ export const cacheCameras = (cameras: Camera[]) => localStorage.setItem(KEY, JSO
 /** Opens one camera full screen, or both, one above the other. Rejects if any of them has no address. */
 export async function playCameras(cams: Camera[]) {
   if (!cams.length || cams.some((c) => !c.url)) throw new Error('Camera not set up');
-  // `url` is all that APKs from before the second camera understand.
-  await player!.play({ url: cams[0].url, cameras: cams.map((c) => ({ url: c.url, name: c.name })) });
+  // `url` is all that APKs from before the second camera understand; `slot` and `criesUrl` are for the crying
+  // sign, which the player polls for itself (older APKs ignore them).
+  await player!.play({
+    url: cams[0].url,
+    cameras: cams.map((c) => ({ url: c.url, name: c.name, slot: c.slot })),
+    criesUrl: new URL('/api/sleep/cries', location.origin).href,
+  });
 }

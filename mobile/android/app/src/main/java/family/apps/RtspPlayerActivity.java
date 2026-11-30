@@ -1,5 +1,8 @@
 package family.apps;
 
+import android.animation.ObjectAnimator;
+import android.animation.PropertyValuesHolder;
+import android.animation.ValueAnimator;
 import android.app.PictureInPictureParams;
 import android.content.Context;
 import android.content.Intent;
@@ -23,14 +26,26 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.CookieManager;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.OptIn;
 import androidx.appcompat.app.AppCompatActivity;
@@ -65,6 +80,11 @@ import androidx.media3.ui.PlayerView;
  * by itself, by throwing the whole player away and building a new one (the same as closing and reopening, which is
  * what reliably recovers a stream ExoPlayer has got stuck on), when frames stop, a connection doesn't produce a
  * picture in time, or the player fails.
+ *
+ * Crying: while open (also as the floating window), it asks the server every CRY_POLL_MS for cries reported since
+ * the last ask (GET criesUrl?since=, with the app page's session cookie). For each, a half-transparent sound sign
+ * pulses over that camera's picture (every picture if the camera isn't known) for CRY_SHOW_MS, for whoever has the
+ * phone's sound off. Without criesUrl (pages from before this), it doesn't ask.
  */
 @OptIn(markerClass = UnstableApi.class)
 public class RtspPlayerActivity extends AppCompatActivity {
@@ -74,6 +94,10 @@ public class RtspPlayerActivity extends AppCompatActivity {
     /** One or two cameras, with names of the same length. */
     static final String EXTRA_URLS = "urls";
     static final String EXTRA_NAMES = "names";
+    /** Each camera's slot on the server (1 or 2, 0 if not known), the same length as the URLs. */
+    static final String EXTRA_SLOTS = "slots";
+    /** The server's /api/sleep/cries. */
+    static final String EXTRA_CRIES_URL = "criesUrl";
     /** No new frame for this long → the red sign. */
     private static final long STALE_MS = 2000;
     /** A stream that was playing and has had no frame for this long gets a fresh connection. */
@@ -85,6 +109,9 @@ public class RtspPlayerActivity extends AppCompatActivity {
     private static final long TICK_MS = 250;
     private static final float MAX_ZOOM = 8;
     private static final float DOUBLE_TAP_ZOOM = 2.5f;
+    private static final long CRY_POLL_MS = 3000;
+    private static final long CRY_SHOW_MS = 6000;
+    private static final float CRY_ALPHA = 0.55f;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::tick;
@@ -94,6 +121,10 @@ public class RtspPlayerActivity extends AppCompatActivity {
     private boolean pipSupported;
     private boolean started;
     private float density;
+    private String criesUrl;
+    private ScheduledExecutorService cryPoller;
+    /** Server time (epoch ms) up to which cries have been seen; 0 until the first answer. */
+    private long criesSince;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -165,12 +196,17 @@ public class RtspPlayerActivity extends AppCompatActivity {
     private void setFeeds(Intent intent) {
         List<String> urls = urlsOf(intent);
         String[] names = intent.getStringArrayExtra(EXTRA_NAMES);
-        for (Feed f : feeds) f.stop();
+        int[] slots = intent.getIntArrayExtra(EXTRA_SLOTS);
+        criesUrl = intent.getStringExtra(EXTRA_CRIES_URL);
+        for (Feed f : feeds) {
+            f.stop();
+            f.clearCry();
+        }
         feeds.clear();
         stack.removeAllViews();
         for (int i = 0; i < urls.size(); i++) {
             String name = names != null && i < names.length ? names[i] : null;
-            Feed f = new Feed(urls.get(i), urls.size() > 1 ? name : null);
+            Feed f = new Feed(urls.get(i), urls.size() > 1 ? name : null, slots != null && i < slots.length ? slots[i] : 0);
             feeds.add(f);
             stack.addView(f.view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         }
@@ -184,6 +220,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         if (!urlsOf(intent).equals(currentUrls())) setFeeds(intent);
+        else criesUrl = intent.getStringExtra(EXTRA_CRIES_URL);
     }
 
     @Override
@@ -194,6 +231,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
         for (Feed f : feeds) f.resetZoom(false);
         for (Feed f : feeds) f.open();
         handler.post(tick);
+        startCryPolling();
     }
 
     @Override
@@ -201,7 +239,76 @@ public class RtspPlayerActivity extends AppCompatActivity {
         super.onStop();
         started = false;
         handler.removeCallbacks(tick);
-        for (Feed f : feeds) f.stop();
+        for (Feed f : feeds) {
+            f.stop();
+            f.clearCry();
+        }
+        stopCryPolling();
+    }
+
+    // ---------- crying ----------
+
+    private void startCryPolling() {
+        stopCryPolling();
+        // Only cries from now on: ones from before the camera was opened are old news.
+        criesSince = System.currentTimeMillis();
+        cryPoller = Executors.newSingleThreadScheduledExecutor();
+        cryPoller.scheduleWithFixedDelay(this::pollCries, 0, CRY_POLL_MS, TimeUnit.MILLISECONDS);
+    }
+
+    private void stopCryPolling() {
+        if (cryPoller != null) cryPoller.shutdownNow();
+        cryPoller = null;
+    }
+
+    /** On the poller's thread. Any failure (offline, signed out) just waits for the next try. */
+    private void pollCries() {
+        String base = criesUrl;
+        if (base == null) return;
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(base + "?since=" + criesSince).openConnection();
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(5000);
+            c.setRequestProperty("Accept", "application/json");
+            String cookie = CookieManager.getInstance().getCookie(base);
+            if (cookie != null) c.setRequestProperty("Cookie", cookie);
+            if (c.getResponseCode() != 200) return;
+            JSONObject body = new JSONObject(read(c.getInputStream()));
+            JSONArray cries = body.getJSONArray("cries");
+            // The server's clock from now on, so the phone's being off can't skip or repeat cries.
+            criesSince = Math.max(criesSince, body.optLong("now", criesSince));
+            for (int i = 0; i < cries.length(); i++) {
+                JSONObject cry = cries.getJSONObject(i);
+                criesSince = Math.max(criesSince, cry.optLong("at", 0));
+                int slot = cry.isNull("cameraSlot") ? 0 : cry.optInt("cameraSlot", 0);
+                handler.post(() -> showCry(slot));
+            }
+        } catch (Exception e) {
+            // try again next time
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private static String read(InputStream in) throws java.io.IOException {
+        try (in) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            return out.toString(StandardCharsets.UTF_8.name());
+        }
+    }
+
+    /**
+     * The sign on the camera that heard it. If that camera isn't known, or isn't the one open here, on every picture:
+     * a cry nobody notices is worse than one shown on the wrong camera.
+     */
+    private void showCry(int slot) {
+        if (!started) return;
+        boolean shown = false;
+        for (Feed f : feeds) shown |= slot != 0 && f.slot == slot;
+        for (Feed f : feeds) if (!shown || f.slot == slot) f.flashCry();
     }
 
     // Android 12+ enters picture-in-picture by itself on going home (setAutoEnterEnabled); older ones need this.
@@ -290,6 +397,11 @@ public class RtspPlayerActivity extends AppCompatActivity {
         final String url;
         /** Shown in a corner when two cameras are open; null for one. */
         final String name;
+        /** The server's camera slot (1 or 2), or 0 if not known. */
+        final int slot;
+        private final ImageView cryIcon;
+        private ObjectAnimator cryPulse;
+        private final Runnable hideCry = this::hideCry;
         final FrameLayout view;
         private final PlayerView playerView;
         private final LinearLayout alert;
@@ -318,9 +430,10 @@ public class RtspPlayerActivity extends AppCompatActivity {
         /** RTP over TCP (interleaved on the RTSP connection) or UDP. Flipped after an attempt that shows nothing. */
         private boolean useTcp = true;
 
-        Feed(String url, String name) {
+        Feed(String url, String name, int slot) {
             this.url = url;
             this.name = name;
+            this.slot = slot;
             Context ctx = RtspPlayerActivity.this;
             view = new FrameLayout(ctx);
             playerView = (PlayerView) LayoutInflater.from(ctx).inflate(R.layout.camera_player, view, false);
@@ -357,6 +470,21 @@ public class RtspPlayerActivity extends AppCompatActivity {
             alert.addView(alertText);
             alert.setVisibility(View.GONE);
             view.addView(alert, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+            // The crying sign: a white speaker on a dark disc, so it shows on a bright picture too. Touches go through.
+            cryIcon = new ImageView(ctx);
+            cryIcon.setImageResource(R.drawable.ic_crying);
+            GradientDrawable disc = new GradientDrawable();
+            disc.setShape(GradientDrawable.OVAL);
+            disc.setColor(Color.argb(140, 0, 0, 0));
+            cryIcon.setBackground(disc);
+            cryIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            cryIcon.setContentDescription("Crying");
+            cryIcon.setClickable(false);
+            cryIcon.setFocusable(false);
+            cryIcon.setAlpha(0f);
+            cryIcon.setVisibility(View.GONE);
+            view.addView(cryIcon, new FrameLayout.LayoutParams(0, 0, Gravity.CENTER));
             pinch = new ScaleGestureDetector(ctx, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 @Override
                 public boolean onScaleBegin(ScaleGestureDetector d) {
@@ -469,9 +597,46 @@ public class RtspPlayerActivity extends AppCompatActivity {
             return Math.max(size - (start + length) * zoom, Math.min(-start * zoom, pan));
         }
 
+        /** Fades the sign in, pulses it, and fades it out CRY_SHOW_MS after the latest cry. */
+        void flashCry() {
+            handler.removeCallbacks(hideCry);
+            cryIcon.animate().cancel();
+            cryIcon.setVisibility(View.VISIBLE);
+            cryIcon.animate().alpha(CRY_ALPHA).setDuration(250).start();
+            if (cryPulse == null) {
+                cryPulse = ObjectAnimator.ofPropertyValuesHolder(
+                    cryIcon,
+                    PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.15f),
+                    PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.15f)
+                );
+                cryPulse.setDuration(500);
+                cryPulse.setRepeatCount(ValueAnimator.INFINITE);
+                cryPulse.setRepeatMode(ValueAnimator.REVERSE);
+                cryPulse.start();
+            }
+            handler.postDelayed(hideCry, CRY_SHOW_MS);
+        }
+
+        private void hideCry() {
+            cryIcon.animate().alpha(0f).setDuration(600).withEndAction(() -> {
+                if (cryPulse != null) cryPulse.cancel();
+                cryPulse = null;
+                cryIcon.setScaleX(1f);
+                cryIcon.setScaleY(1f);
+                cryIcon.setVisibility(View.GONE);
+            }).start();
+        }
+
         void showPipLayout(boolean inPip) {
             // Two pictures share the small window, so everything on them is smaller still.
             boolean tiny = inPip && feeds.size() > 1;
+            int cry = (int) ((tiny ? 36 : inPip ? 56 : feeds.size() > 1 ? 110 : 150) * density);
+            FrameLayout.LayoutParams cp = (FrameLayout.LayoutParams) cryIcon.getLayoutParams();
+            cp.width = cry;
+            cp.height = cry;
+            cryIcon.setLayoutParams(cp);
+            int cryPad = cry / 5;
+            cryIcon.setPadding(cryPad, cryPad, cryPad, cryPad);
             alertTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, tiny ? 12 : inPip ? 20 : feeds.size() > 1 ? 32 : 44);
             alertText.setTextSize(TypedValue.COMPLEX_UNIT_SP, tiny ? 9 : inPip ? 11 : 17);
             int pad = (int) ((inPip ? (tiny ? 2 : 4) : 20) * density);
@@ -576,6 +741,18 @@ public class RtspPlayerActivity extends AppCompatActivity {
             if (errorAt > 0) return;
             errorAt = SystemClock.elapsedRealtime();
             errorName = name;
+        }
+
+        /** Takes the sign away at once. */
+        void clearCry() {
+            handler.removeCallbacks(hideCry);
+            if (cryPulse != null) cryPulse.cancel();
+            cryPulse = null;
+            cryIcon.animate().cancel();
+            cryIcon.setAlpha(0f);
+            cryIcon.setScaleX(1f);
+            cryIcon.setScaleY(1f);
+            cryIcon.setVisibility(View.GONE);
         }
 
         void stop() {

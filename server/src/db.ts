@@ -217,6 +217,25 @@ const MIGRATIONS: string[] = [
   -- Shopping item priority: 0 low, 1 medium (the default), 2 high. Items still to buy are listed high first.
   ALTER TABLE shopping_items ADD COLUMN priority INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0, 1, 2));
   `,
+  `
+  -- Baby crying detected by a camera (Sleep app). Phones forward the camera app's notification with a cry token.
+  -- camera_slot is null when the notification named neither camera.
+  CREATE TABLE cries (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    camera_slot INTEGER CHECK (camera_slot IN (1, 2)),
+    reported_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX cries_at ON cries(at);
+  -- One per person: it may only report cries (POST /api/sleep/cries), nothing else.
+  CREATE TABLE cry_tokens (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+  );
+  `,
 ];
 
 export function openDb(file: string): DB {

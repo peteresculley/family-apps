@@ -13,7 +13,7 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 | AI assistants (MCP) | `/mcp`, `/oauth/*`, `/.well-known/*` | consent page in `oauth.ts`; list on `web/home/` | `oauth.ts`, `mcp.ts` | `oauth_clients`, `oauth_codes`, `oauth_grants`, `oauth_tokens` |
 | Messages | `/c/` (chats `/c/<id>`) | `web/messages/` | `routes.ts`, `uploads.ts`, `webhook.ts` | `conversations`, `members`, `messages`, `attachments`, `api_tokens` |
 | To-do | `/t/` = Shopping, `/t/lists` = to-do lists (`/t/<id>`, repeating items `/t/<id>/repeating`) | `web/todo/` | `shopping.ts`, `todo.ts`, `todoRepeats.ts` | `shopping_items`, `todo_lists`, `todo_items`, `todo_repeats` |
-| Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts` | `children`, `sleeps`, `cameras` |
+| Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts`, `cries.ts` | `children`, `sleeps`, `cameras`, `cries`, `cry_tokens` |
 
 ### Server (`server/src/`, Fastify + better-sqlite3)
 - `app.ts` builds the app and registers every app's routes, `/ws`, and `sites.ts`.
@@ -32,6 +32,9 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   buying history. A new item without labels copies them from the latest row with the same `name_key`.
 - `todoRepeats.ts`: repeating to-do items. A timer (every 5 min, plus on each change) adds an item for each rule's
   latest due date (local dates, server `TZ`), once per date, and not while the rule's previous item (`repeat_id`) is open.
+- `cries.ts`: crying detected by a camera. Phones forward the camera app's notification (MacroDroid) to
+  `POST /api/sleep/cries` with a per-person cry token (`pmc_…`, valid only there). The camera is matched by name,
+  one cry per camera per 2 min. The Android camera player polls `GET /api/sleep/cries?since=` to flash a sign.
 - `sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
 - `store.ts`: shared helpers (`HttpError`, `now`, `personIds`, session pruning).
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.
