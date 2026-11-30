@@ -1,16 +1,17 @@
 # Family apps
 
-Three small private apps for a few people, sharing one Node server, one SQLite file, one hostname and one set of accounts.
+Four small private apps for a few people, sharing one Node server, one SQLite file, one hostname and one set of accounts.
 Each installs on Android as its own PWA and works in any laptop browser.
 
 | Path | |
 |---|---|
-| `/` | Sign-in page; once signed in, it links to the three apps |
+| `/` | Sign-in page; once signed in, it links to the apps |
 | `/c/` | **Messages**: WhatsApp-style chat (below). Chats at `/c/<id>` |
 | `/t/` | **To-do**, in two sections. **Shopping** (`/t/`): one family shopping list with labels (e.g. a shop or aisle), a priority (high, medium or low: a red or blue border, high first in every sort; set it by tapping an item), filter (by label and priority) and sort ("My order", which you change by dragging items by their dots handle, also within each label under "By label"); bought items are kept as history, so adding something bought before suggests it and brings back its labels. **To-do** (`/t/lists`): lists that are *personal* (only you) or *shared* (everyone), each at `/t/<id>`; drag an item by its dots handle to reorder the list. **Repeating items** (list menu → Repeating items, `/t/<id>/repeating`): e.g. "every week: call about ID card" adds that item, with its assignee, to the list on schedule, but not while the one added last time is still open. Deleting an item (or buying one) shows an Undo bar for 6 seconds; the delete is only sent when it closes. Changes show up live. |
 | `/s/` | **Sleep**: log when each child falls asleep and wakes up, with daily totals, night vs naps, average bedtime / wake-up, average wake window and charts over 7, 14 or 30 days (`/s/trends`). Every person sees every child |
+| `/r/` | **EatWell**: the family recipes, mostly saved by Claude or ChatGPT ("add this recipe to EatWell"). Search by title, ingredient or tag; each recipe records who added it. Steps reference ingredients as `{{key}}`, so they show their own amounts, scaled to the servings you pick. **Cook** shows one big step at a time and keeps the screen on. **Add to shopping list** puts the ingredients on the To-do shopping list at the chosen servings. Every edit keeps the previous version (**History** in the recipe menu, with Restore). Pictures are stored on the server (from a link an assistant passes, or a photo you add), and recipes and pictures stay readable offline. Recipes can only be deleted in the app, not by an assistant |
 
-Signing in once at `/` signs you in to all three. An app opened while signed out sends you to `/` and comes back
+Signing in once at `/` signs you in to all of them. An app opened while signed out sends you to `/` and comes back
 afterwards. The apps don't link to each other or to `/`. Bots can only use the messages API.
 
 ## Messages
@@ -144,15 +145,15 @@ The SDK: unzip Google's [command-line tools](https://developer.android.com/studi
 ## Use from Claude or ChatGPT
 
 The server is a remote MCP server at `https://<your domain>/mcp`. An AI assistant connected to it can use
-To-do, Sleep and Messages as the person who connected it: add items, check things off, log sleeps, read chats and
-send messages. Each person connects their own account once.
+To-do, Sleep, Messages and EatWell as the person who connected it: add items, check things off, log sleeps, read chats,
+send messages, and save, find, change and shop for recipes (not delete them). Each person connects their own account once.
 
 **Claude** (any plan; Free allows one custom connector):
 1. On claude.ai go to **Customize → Connectors → + Add → Add custom connector**. Give it a name (e.g. "Family") and
    the URL `https://<your domain>/mcp`.
 2. Click **Connect**. Your own sign-in page opens. Sign in, then tap **Allow**.
 3. It's then available in the Claude phone app on the same account. Turn it on per chat under **+ → Connectors**.
-   Try "add milk to the shopping list" or "she fell asleep 10 minutes ago".
+   Try "add milk to the shopping list", "she fell asleep 10 minutes ago" or "add this recipe to EatWell".
 
 **ChatGPT:** on chatgpt.com, add a custom MCP server/connector with the same URL and OAuth (OpenAI's docs:
 **Plugins → + → Add custom MCP server**; availability depends on the plan). Sign in and Allow the same way.
@@ -189,11 +190,12 @@ This prints an **API token** and a **webhook secret**.
 ## Layout
 
 ```
-server/        Fastify API for all three apps, WebSocket hub, uploads, SQLite (src/), admin CLI (scripts/), tests (test/)
+server/        Fastify API for all the apps, WebSocket hub, uploads, SQLite (src/), admin CLI (scripts/), tests (test/)
 web/home/      sign-in page and app list at /
 web/messages/  React + Vite PWA: chat
 web/todo/      React + Vite PWA: shopping list + to-do lists
 web/sleep/     React + Vite PWA: sleep tracking
+web/recipes/   React + Vite PWA: EatWell recipes
 web/shared/    API client, live updates, dialogs, base styles and Vite config used by the apps
 mobile/        Android apps: Capacitor shells around the web apps, plus the RTSP camera player
 deploy/   docker-compose + Caddy (HTTPS) + backup script

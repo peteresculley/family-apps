@@ -6,6 +6,7 @@ COPY web/home/package.json web/home/
 COPY web/messages/package.json web/messages/
 COPY web/todo/package.json web/todo/
 COPY web/sleep/package.json web/sleep/
+COPY web/recipes/package.json web/recipes/
 RUN npm ci
 COPY . .
 ARG APP_NAME=Messages
@@ -22,6 +23,7 @@ COPY --from=build /app/web/home/dist /app/web/home/dist
 COPY --from=build /app/web/messages/dist /app/web/messages/dist
 COPY --from=build /app/web/todo/dist /app/web/todo/dist
 COPY --from=build /app/web/sleep/dist /app/web/sleep/dist
+COPY --from=build /app/web/recipes/dist /app/web/recipes/dist
 VOLUME /data
 EXPOSE 3000
 USER node

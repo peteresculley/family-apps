@@ -12,6 +12,7 @@ import type { DB } from './db.js';
 import { Hub } from './hub.js';
 import { registerMcp } from './mcp.js';
 import { registerOAuthRoutes } from './oauth.js';
+import { registerRecipeRoutes } from './recipes.js';
 import { registerRoutes } from './routes.js';
 import { registerSleepRoutes } from './sleep.js';
 import { registerSites } from './sites.js';
@@ -29,7 +30,7 @@ class QuietNotFoundLogs extends LogController {
   }
 }
 
-export async function buildApp(db: DB, config: Config, opts: { logger?: boolean } = {}) {
+export async function buildApp(db: DB, config: Config, opts: { logger?: boolean; recipes?: Parameters<typeof registerRecipeRoutes>[4] } = {}) {
   const app = Fastify({
     logger: opts.logger ?? true,
     trustProxy: process.env.TRUST_PROXY === 'true',
@@ -60,6 +61,7 @@ export async function buildApp(db: DB, config: Config, opts: { logger?: boolean 
   registerShoppingRoutes(app, db, hub);
   registerSleepRoutes(app, db, hub);
   registerCryRoutes(app, db, hub);
+  registerRecipeRoutes(app, db, hub, path.join(config.dataDir, 'recipes'), opts.recipes);
   registerUploadRoutes(app, db, path.join(config.dataDir, 'uploads'), config.maxUploadBytes);
   registerApkRoutes(app, db, path.join(config.dataDir, 'apks'));
   // AI assistants (Claude, ChatGPT): OAuth sign-in, then tools at /mcp.

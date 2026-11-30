@@ -9,6 +9,7 @@ import type { Config } from './config.js';
 //   /c/   messages, with chats at /c/<id>
 //   /t/   to-do, with lists at /t/<id> (and their repeating items at /t/<id>/repeating)
 //   /s/   sleep, with /s/trends
+//   /r/   recipes (EatWell), with /r/<id>, /r/<id>/cook, /r/<id>/edit and /r/new
 // Each app is built with its prefix as Vite's base, so its assets, manifest and service worker
 // live under that prefix too; that's what lets each one install as its own PWA.
 
@@ -17,6 +18,7 @@ const APPS = [
   { dir: 'messages', prefix: '/c/', clientRoutes: /^\/c\/(\d+)?$/ },
   { dir: 'todo', prefix: '/t/', clientRoutes: /^\/t\/(\d+(\/repeating)?|lists)?$/ },
   { dir: 'sleep', prefix: '/s/', clientRoutes: /^\/s\/(trends)?$/ },
+  { dir: 'recipes', prefix: '/r/', clientRoutes: /^\/r\/(new|\d+(\/(cook|edit))?)?$/ },
 ];
 
 interface File {
@@ -35,7 +37,9 @@ export async function registerSites(app: FastifyInstance, config: Config) {
       continue;
     }
     for (const rel of fs.readdirSync(root, { recursive: true }) as string[]) {
-      if (fs.statSync(path.join(root, rel)).isFile()) files.set(a.prefix + rel.split(path.sep).join('/'), { root, rel });
+      // URL-style separators, also on Windows (where send() refuses backslashes).
+      const url = rel.split(path.sep).join('/');
+      if (fs.statSync(path.join(root, rel)).isFile()) files.set(a.prefix + url, { root, rel: url });
     }
     routes.push({ test: a.clientRoutes, index: { root, rel: 'index.html' } });
   }
@@ -55,7 +59,7 @@ export async function registerSites(app: FastifyInstance, config: Config) {
   );
 
   // An app's own address without the trailing slash.
-  for (const p of ['/c', '/t', '/s']) app.get(p, (_req, reply) => reply.redirect(`${p}/`));
+  for (const p of ['/c', '/t', '/s', '/r']) app.get(p, (_req, reply) => reply.redirect(`${p}/`));
 
   app.get('/*', (req, reply) => {
     const urlPath = req.url.split('?')[0];
@@ -66,7 +70,7 @@ export async function registerSites(app: FastifyInstance, config: Config) {
     file ??= routes.find((r) => r.test.test(urlPath))?.index;
     if (!file) return reply.callNotFound();
     // Hashed assets never change; everything else (index.html, sw.js, manifest) is revalidated.
-    const immutable = file.rel.startsWith(`assets${path.sep}`);
+    const immutable = file.rel.startsWith('assets/');
     reply.header('cache-control', immutable ? 'public, max-age=31536000, immutable' : 'no-cache');
     return reply.sendFile(file.rel, file.root, { cacheControl: false });
   });

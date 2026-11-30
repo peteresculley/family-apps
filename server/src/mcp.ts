@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { resolveUser } from './auth.js';
 import type { DB } from './db.js';
 import { resourceMetadataUrl } from './oauth.js';
+import { ingredientLine, renderStep, type Ingredient, type Step } from './recipeText.js';
 import { dayStats, isNight, lastDays, windowStart } from './sleepDays.js';
 import type { UserRow } from './store.js';
 
@@ -112,8 +113,7 @@ function buildServer(api: Api, me: UserRow) {
     {
       instructions:
         `Family apps for ${me.display_name}: Messages (family chat), To-do (the family shopping list, plus shared and ` +
-        `personal to-do lists) and Sleep ` +
-        `(the children's sleep log). You act as ${me.display_name}. Times are local (${zone()}); every result ` +
+        `personal to-do lists), Sleep (the children's sleep log) and EatWell (the family recipes). You act as ${me.display_name}. Times are local (${zone()}); every result ` +
         `includes "now". Lists, items, children and chats can be named instead of using ids.`,
     },
   );
@@ -852,6 +852,247 @@ function buildServer(api: Api, me: UserRow) {
       const c = await findConversation(chat);
       const { message } = await api('POST', `/api/conversations/${c.id}/messages`, { body: text });
       return { chat: c.name, sent: { at: fmt(message.createdAt), text: message.body } };
+    }),
+  );
+
+  // ----- Recipes (EatWell) -----
+
+  const recipes = async (query: Record<string, string> = {}) =>
+    (await api('GET', `/api/recipes?${new URLSearchParams(query)}`)).recipes as any[];
+  const findRecipe = async (q: string) => pick(await recipes(), q, (r) => r.id, (r) => [r.title], 'recipe');
+  const recipeSummary = (users: any[]) => (r: any) => ({
+    id: r.id,
+    title: r.title,
+    ...(r.description && { description: r.description }),
+    servings: r.servings,
+    ...(r.prepMin !== null && { prepMin: r.prepMin }),
+    ...(r.cookMin !== null && { cookMin: r.cookMin }),
+    tags: r.tags,
+    hasPicture: r.image !== null,
+    addedBy: nameOf(users, r.addedBy),
+    added: fmt(r.createdAt)?.slice(0, 10),
+  });
+  /** The whole recipe, structured (for editing) and as it reads at `servings`. */
+  const recipeFull = (users: any[], r: any, servings?: number) => {
+    const at = servings ?? r.servings;
+    const ratio = at / r.servings;
+    return {
+      ...recipeSummary(users)(r),
+      ...(r.notes && { notes: r.notes }),
+      ...(r.updatedAt !== r.createdAt && { lastChanged: fmt(r.updatedAt), lastChangedBy: nameOf(users, r.updatedBy) }),
+      ingredients: r.ingredients,
+      steps: r.steps,
+      readable: {
+        servings: at,
+        ingredients: r.ingredients.map((i: Ingredient) => (i.group ? `[${i.group}] ` : '') + ingredientLine(i, ratio)),
+        steps: r.steps.map(
+          (s: Step, n: number) =>
+            `${n + 1}. ${renderStep(s.text, r.ingredients, ratio)}${s.durationMin ? ` (${s.durationMin} min${s.passive ? ', waiting' : ''})` : ''}`,
+        ),
+      },
+    };
+  };
+
+  const ingredientSchema = z.object({
+    key: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9-]*$/)
+      .max(40)
+      .describe('Short unique slug that steps use to reference it: "flour", "eggs", "milk-warm"'),
+    name: z.string().min(1).max(200).describe('As it should read, plural where natural: "plain flour", "eggs", "red onion"'),
+    amount: z.number().positive().nullable().describe('Number for the recipe\'s servings; null for "to taste" / "for frying"'),
+    unit: z.string().max(20).default('').describe('Metric: g, kg, ml, l, tsp, tbsp; "" for a count (3 eggs); or "clove", "can", "pinch"'),
+    note: z.string().max(200).default('').describe('"room temperature", "finely chopped", "to taste"'),
+    scalable: z.boolean().default(true).describe('false when it must not change with the servings (a 24 cm tin, 1 bay leaf)'),
+    group: z.string().max(60).default('').describe('Optional heading for recipes with parts: "Dough", "Filling", "Sauce"'),
+  });
+  const stepSchema = z.object({
+    text: z.string().min(1).max(3000).describe('The step, with every ingredient written as {{key}} (or {{key|amount}} for part of it)'),
+    durationMin: z.number().min(0).nullable().default(null).describe('How long the step takes, in minutes, when that matters'),
+    passive: z.boolean().default(false).describe('true for waiting: resting, proving, marinating, baking, simmering unattended, chilling'),
+  });
+  const recipeFields = {
+    title: z.string().min(1).max(200),
+    description: z.string().max(2000).describe('One or two sentences: what it is and what makes it good'),
+    servings: z.number().int().min(1).max(100).describe('How many servings the amounts are for'),
+    prep_min: z.number().int().min(0).nullable().describe('Hands-on time, minutes'),
+    cook_min: z.number().int().min(0).nullable().describe('Cooking/baking/waiting time, minutes'),
+    tags: z
+      .array(z.string().max(30))
+      .max(20)
+      .describe(
+        '3–8 lowercase tags you choose so it can be found: course (dinner, dessert, drink, breakfast), main ingredient ' +
+          '(chicken, lentils), cuisine (italian, indian), and qualities (quick, vegetarian, vegan, baking, one-pot, make-ahead, kid-friendly)',
+      ),
+    notes: z.string().max(10_000).describe("The person's own notes: tips, what they changed, how it went"),
+    ingredients: z.array(ingredientSchema).max(100),
+    steps: z.array(stepSchema).max(60),
+    image_url: z
+      .string()
+      .url()
+      .describe(
+        'A picture of the dish: a direct https link to an image you showed or generated in this chat. It is downloaded ' +
+          'and stored, so links that expire later are fine.',
+      ),
+  };
+  const RECIPE_BODY: [string, string][] = [
+    ['title', 'title'],
+    ['description', 'description'],
+    ['servings', 'servings'],
+    ['prep_min', 'prepMin'],
+    ['cook_min', 'cookMin'],
+    ['tags', 'tags'],
+    ['notes', 'notes'],
+    ['ingredients', 'ingredients'],
+    ['steps', 'steps'],
+    ['image_url', 'imageUrl'],
+  ];
+  const toRecipeBody = (a: any) => {
+    const b: any = {};
+    for (const [from, to] of RECIPE_BODY) if (a[from] !== undefined) b[to] = a[from];
+    return b;
+  };
+
+  server.registerTool(
+    'add_recipe',
+    {
+      title: 'Save a recipe',
+      description:
+        `Save a recipe to EatWell, the family recipe app (shared by the family; it records that ${me.display_name} added it). ` +
+        'Use it when the person asks to save, add or keep a recipe, typically the version you just worked out together, ' +
+        'including every change they asked for. Write it as follows:\n' +
+        '- English, metric units (g, kg, ml, l, °C; tsp/tbsp are fine for small amounts). Amounts are for `servings`.\n' +
+        '- Every ingredient gets a short unique `key`. In the step text, NEVER write an amount or an ingredient name ' +
+        'as plain text: write {{key}}, and the app fills in the amount and name for the servings the cook chose. ' +
+        'Example: ingredients flour 300 g, eggs 3 → step "Whisk the {{eggs}}, then fold in the {{flour}}." reads ' +
+        '"Whisk the 3 eggs, then fold in the 300 g plain flour." When a step uses only part of an ingredient, ' +
+        'write {{key|amount}}: "Stir in {{sugar|50 g}}, keep the rest for the topping." Every ingredient should appear in ' +
+        'some step. Write steps so the sentence reads naturally with the amount and name inserted.\n' +
+        '- Order the steps for the shortest total time to food: start slow and passive things first (preheat the oven, ' +
+        'soak, marinate, boil water, make a dough that must rest, chill), then do the active work while they wait. ' +
+        'Mark waiting steps passive: true with durationMin, and say in the following step what to do meanwhile ' +
+        '("While the dough rests, …").\n' +
+        '- One action (or a few quick ones) per step, short enough to read at a glance while cooking.\n' +
+        '- Choose the tags yourself.\n' +
+        '- Pass image_url when there is a picture of the dish in the chat; otherwise leave it out.\n' +
+        'The result includes warnings (e.g. a {{key}} with no matching ingredient); fix them with update_recipe.',
+      inputSchema: {
+        ...recipeFields,
+        description: recipeFields.description.default(''),
+        servings: recipeFields.servings.default(4),
+        prep_min: recipeFields.prep_min.optional(),
+        cook_min: recipeFields.cook_min.optional(),
+        tags: recipeFields.tags.default([]),
+        notes: recipeFields.notes.default(''),
+        ingredients: recipeFields.ingredients.min(1),
+        steps: recipeFields.steps.min(1),
+        image_url: recipeFields.image_url.optional(),
+      },
+      annotations: { ...WRITE, openWorldHint: true },
+    },
+    tool(async (a: any) => {
+      const { recipe, warnings } = await api('POST', '/api/recipes', toRecipeBody(a));
+      return { saved: recipeFull(await people(), recipe), ...(warnings.length && { warnings }) };
+    }),
+  );
+
+  server.registerTool(
+    'search_recipes',
+    {
+      title: 'Find recipes',
+      description:
+        'Recipes in EatWell, newest first. With no filters, all of them. `query` matches words in titles, ' +
+        'descriptions, ingredients, tags and notes (every word must match).',
+      inputSchema: {
+        query: z.string().max(200).optional().describe('e.g. "chicken curry", "lemon"'),
+        tag: z.string().max(30).optional().describe('e.g. "dessert", "quick"'),
+        added_by: z.string().optional().describe('Person who added it (name, or "me")'),
+      },
+      annotations: READ,
+    },
+    tool(async (a: { query?: string; tag?: string; added_by?: string }) => {
+      const q: Record<string, string> = {};
+      if (a.query) q.q = a.query;
+      if (a.tag) q.tag = a.tag;
+      if (a.added_by) q.addedBy = String(await person(a.added_by));
+      const [found, users] = await Promise.all([recipes(q), people()]);
+      return { count: found.length, recipes: found.map(recipeSummary(users)) };
+    }),
+  );
+
+  server.registerTool(
+    'get_recipe',
+    {
+      title: 'Show a recipe',
+      description:
+        'A whole recipe: the structured fields (ingredients with keys, steps with {{key}} tokens; what update_recipe ' +
+        'takes) and `readable`, the ingredients and steps as they read, optionally scaled to another number of servings.',
+      inputSchema: {
+        recipe: z.string().describe('Recipe title (or part of it) or id'),
+        servings: z.number().int().min(1).max(100).optional().describe('Scale to this many servings'),
+      },
+      annotations: READ,
+    },
+    tool(async ({ recipe, servings }: { recipe: string; servings?: number }) => recipeFull(await people(), await findRecipe(recipe), servings)),
+  );
+
+  server.registerTool(
+    'update_recipe',
+    {
+      title: 'Change a recipe',
+      description:
+        'Change a saved recipe: only the fields given change. `ingredients` and `steps` replace the whole list, so ' +
+        'get_recipe first and send the full edited list, following the same rules as add_recipe ({{key}} tokens, ' +
+        "metric, efficient order). image_url replaces the picture. The previous version is kept in the recipe's " +
+        'history in the app. Recipes cannot be deleted from here; that is done in the app.',
+      inputSchema: {
+        recipe: z.string().describe('Recipe title (or part of it) or id'),
+        title: recipeFields.title.optional(),
+        description: recipeFields.description.optional(),
+        servings: recipeFields.servings.optional(),
+        prep_min: recipeFields.prep_min.optional(),
+        cook_min: recipeFields.cook_min.optional(),
+        tags: recipeFields.tags.optional(),
+        notes: recipeFields.notes.optional(),
+        ingredients: recipeFields.ingredients.optional(),
+        steps: recipeFields.steps.optional(),
+        image_url: recipeFields.image_url.optional(),
+      },
+      annotations: { ...WRITE, openWorldHint: true },
+    },
+    tool(async (a: any) => {
+      const r = await findRecipe(a.recipe);
+      const body = toRecipeBody(a);
+      if (!Object.keys(body).length) throw new ToolError('Nothing to change: give at least one field.');
+      const { recipe, warnings } = await api('PATCH', `/api/recipes/${r.id}`, body);
+      return { saved: recipeFull(await people(), recipe), ...(warnings.length && { warnings }) };
+    }),
+  );
+
+  server.registerTool(
+    'add_recipe_to_shopping_list',
+    {
+      title: 'Shop for a recipe',
+      description:
+        "Put a recipe's ingredients on the family shopping list, with amounts for the given servings. By default every " +
+        'ingredient with an amount; leave out what the person already has with `skip`.',
+      inputSchema: {
+        recipe: z.string().describe('Recipe title (or part of it) or id'),
+        servings: z.number().int().min(1).max(100).optional().describe("Defaults to the recipe's servings"),
+        skip: z.array(z.string()).optional().describe('Ingredient keys or names not to add, e.g. ["salt", "olive oil"]'),
+      },
+      annotations: WRITE,
+    },
+    tool(async ({ recipe, servings, skip }: { recipe: string; servings?: number; skip?: string[] }) => {
+      const r = await findRecipe(recipe);
+      const skipped = (i: Ingredient) =>
+        (skip ?? []).some((s) => {
+          const q = s.trim().toLowerCase();
+          return q === i.key || i.name.toLowerCase().includes(q);
+        });
+      const keys = (r.ingredients as Ingredient[]).filter((i) => i.amount !== null && i.scalable && !skipped(i)).map((i) => i.key);
+      const { added } = await api('POST', `/api/recipes/${r.id}/shopping`, { servings, keys });
+      return { recipe: r.title, servings: servings ?? r.servings, added };
     }),
   );
 

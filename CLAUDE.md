@@ -1,11 +1,11 @@
 # CLAUDE.md
 
-Three small private family apps (Messages, To-do, Sleep) on **one Node server, one SQLite file, one hostname,
+Four small private family apps (Messages, To-do, Sleep, EatWell recipes) on **one Node server, one SQLite file, one hostname,
 one set of accounts**. User-facing docs, deploy steps and the bot API are in `README.md`.
 
 ## Structure
 
-npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo`, `web/sleep`. Node 22.
+npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo`, `web/sleep`, `web/recipes`. Node 22.
 
 | App | URL prefix | Frontend | Server routes | DB tables |
 |---|---|---|---|---|
@@ -14,6 +14,7 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 | Messages | `/c/` (chats `/c/<id>`) | `web/messages/` | `routes.ts`, `uploads.ts`, `webhook.ts` | `conversations`, `members`, `messages`, `attachments`, `api_tokens` |
 | To-do | `/t/` = Shopping, `/t/lists` = to-do lists (`/t/<id>`, repeating items `/t/<id>/repeating`) | `web/todo/` | `shopping.ts`, `todo.ts`, `todoRepeats.ts` | `shopping_items`, `todo_lists`, `todo_items`, `todo_repeats` |
 | Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts`, `cries.ts` | `children`, `sleeps`, `cameras`, `cries`, `cry_tokens` |
+| EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
 
 ### Server (`server/src/`, Fastify + better-sqlite3)
 - `app.ts` builds the app and registers every app's routes, `/ws`, and `sites.ts`.
@@ -35,6 +36,11 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 - `cries.ts`: crying detected by a camera. Phones forward the camera app's notification (MacroDroid) to
   `POST /api/sleep/cries` with a per-person cry token (`pmc_…`, valid only there). The camera is matched by name,
   one cry per camera per 2 min. The Android camera player polls `GET /api/sleep/cries?since=` to flash a sign.
+- `recipes.ts`: shared recipes. Every change saves the old recipe in `recipe_versions` first. Pictures are files in
+  `<data>/recipes/` (an `imageUrl` is downloaded at once, public addresses only). DELETE is refused for anything but a
+  session cookie, so assistants can never delete. `recipeText.ts` (scaling, `{{key}}` step rendering) is imported by
+  both the server and `web/recipes`. The `add_recipe` tool description in `mcp.ts` is where the AI is told how to
+  write recipes (tokens, metric, step order); change it with care.
 - `sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
 - `store.ts`: shared helpers (`HttpError`, `now`, `personIds`, session pruning).
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.
@@ -43,7 +49,7 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 
 ### Frontends (`web/`, React + Vite PWAs)
 - Each app's `vite.config.ts` calls `appConfig()` from `web/shared/vite.ts` with its `base` (= prefix = PWA
-  scope, so each installs as its own PWA) and dev port: messages 5173, todo 5174, sleep 5175.
+  scope, so each installs as its own PWA) and dev port: messages 5173, todo 5174, sleep 5175, recipes 5176.
 - `web/shared/`: API client + login redirect (`api.ts`), WebSocket live updates (`live.ts`), tiny router and
   store, `Dialog`/`Menu` components, `base.css`.
 - Each app has `src/api.ts`, `src/store.ts`, `src/App.tsx` and `src/pages/`.

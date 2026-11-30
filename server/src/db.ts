@@ -236,6 +236,38 @@ const MIGRATIONS: string[] = [
     last_used_at INTEGER
   );
   `,
+  `
+  -- EatWell (web/recipes): the family's recipes, shared by every person. ingredients and steps are JSON lists
+  -- (see server/src/recipeText.ts); steps reference ingredients by key. search is lowercased text for matching.
+  -- image is a file name in data/recipes/ (without .webp), never a link.
+  CREATE TABLE recipes (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    servings INTEGER NOT NULL DEFAULT 4,
+    prep_min INTEGER,
+    cook_min INTEGER,
+    tags TEXT NOT NULL DEFAULT '[]',
+    notes TEXT NOT NULL DEFAULT '',
+    ingredients TEXT NOT NULL DEFAULT '[]',
+    steps TEXT NOT NULL DEFAULT '[]',
+    image TEXT,
+    search TEXT NOT NULL DEFAULT '',
+    added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  -- Every edit first keeps the recipe as it was (payload: the full recipe as JSON).
+  CREATE TABLE recipe_versions (
+    id INTEGER PRIMARY KEY,
+    recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+    payload TEXT NOT NULL,
+    replaced_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    replaced_at INTEGER NOT NULL
+  );
+  CREATE INDEX recipe_versions_recipe ON recipe_versions(recipe_id, id);
+  `,
 ];
 
 export function openDb(file: string): DB {

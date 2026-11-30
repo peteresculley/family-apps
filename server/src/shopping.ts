@@ -131,6 +131,43 @@ function cleanLabels(v: unknown): string[] {
   return out;
 }
 
+/**
+ * Adds an item. Without labels it gets those of the latest item with the same name (matched: true).
+ * If the same thing is already on the list, not yet bought, that item is returned instead (existing: true);
+ * a quantity or priority given now replaces its old one. Priority is medium unless given (it isn't taken from
+ * history: it's about now, not the thing). Throws HttpError on bad input.
+ */
+export function addShoppingItem(
+  db: DB,
+  userId: number,
+  input: { text?: unknown; labels?: unknown; quantity?: unknown; priority?: unknown },
+): { item: ShoppingItemDTO; existing: boolean; matched: boolean; changed: boolean } {
+  const text = cleanText(input.text);
+  const key = nameKey(text);
+  const given = input.labels === undefined ? undefined : cleanLabels(input.labels);
+  const quantity = input.quantity === undefined ? '' : cleanQuantity(input.quantity);
+  const priority = input.priority === undefined ? undefined : cleanPriority(input.priority);
+  const open = db
+    .prepare('SELECT id FROM shopping_items WHERE name_key = ? AND bought_at IS NULL AND cleared_at IS NULL ORDER BY id LIMIT 1')
+    .get(key) as { id: number } | undefined;
+  if (open) {
+    if (quantity) db.prepare('UPDATE shopping_items SET quantity = ? WHERE id = ?').run(quantity, open.id);
+    if (priority !== undefined) db.prepare('UPDATE shopping_items SET priority = ? WHERE id = ?').run(priority, open.id);
+    return { item: getItem(db, open.id)!, existing: true, matched: false, changed: !!quantity || priority !== undefined };
+  }
+  const last = db.prepare('SELECT labels FROM shopping_items WHERE name_key = ? ORDER BY id DESC LIMIT 1').get(key) as
+    | { labels: string }
+    | undefined;
+  const labels = given ?? (last ? JSON.parse(last.labels) : []);
+  const { lastInsertRowid } = db
+    .prepare(
+      `INSERT INTO shopping_items (text, name_key, labels, quantity, priority, created_by, created_at, position)
+       VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM shopping_items))`,
+    )
+    .run(text, key, JSON.stringify(labels), quantity, priority ?? 1, userId, now());
+  return { item: getItem(db, Number(lastInsertRowid))!, existing: false, matched: given === undefined && !!last, changed: true };
+}
+
 export function registerShoppingRoutes(app: FastifyInstance, db: DB, hub: Hub) {
   const auth = { preHandler: requirePerson(db) };
   const changed = () => hub.publish(personIds(db), { type: 'shopping.changed' });
@@ -144,40 +181,12 @@ export function registerShoppingRoutes(app: FastifyInstance, db: DB, hub: Hub) {
 
   app.get('/api/shopping/history', auth, async () => ({ items: shoppingHistory(db) }));
 
-  /**
-   * Adds an item. Without labels it gets those of the latest item with the same name (matched: true).
-   * If the same thing is already on the list, not yet bought, that item is returned instead (existing: true).
-   * Priority is medium unless given (it isn't taken from history: it's about now, not the thing).
-   */
+  /** Adds an item (see addShoppingItem). */
   app.post<{ Body: { text?: string; labels?: string[]; quantity?: string; priority?: Priority } }>('/api/shopping/items', auth, async (req, reply) => {
     try {
-      const text = cleanText(req.body?.text);
-      const key = nameKey(text);
-      const given = req.body?.labels === undefined ? undefined : cleanLabels(req.body.labels);
-      const quantity = req.body?.quantity === undefined ? '' : cleanQuantity(req.body.quantity);
-      const priority = req.body?.priority === undefined ? undefined : cleanPriority(req.body.priority);
-      const open = db
-        .prepare('SELECT id FROM shopping_items WHERE name_key = ? AND bought_at IS NULL AND cleared_at IS NULL ORDER BY id LIMIT 1')
-        .get(key) as { id: number } | undefined;
-      if (open) {
-        // Already on the list: a quantity or priority given now replaces the old one.
-        if (quantity) db.prepare('UPDATE shopping_items SET quantity = ? WHERE id = ?').run(quantity, open.id);
-        if (priority !== undefined) db.prepare('UPDATE shopping_items SET priority = ? WHERE id = ?').run(priority, open.id);
-        if (quantity || priority !== undefined) changed();
-        return { item: getItem(db, open.id), existing: true };
-      }
-      const last = db.prepare('SELECT labels FROM shopping_items WHERE name_key = ? ORDER BY id DESC LIMIT 1').get(key) as
-        | { labels: string }
-        | undefined;
-      const labels = given ?? (last ? JSON.parse(last.labels) : []);
-      const { lastInsertRowid } = db
-        .prepare(
-          `INSERT INTO shopping_items (text, name_key, labels, quantity, priority, created_by, created_at, position)
-           VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM shopping_items))`,
-        )
-        .run(text, key, JSON.stringify(labels), quantity, priority ?? 1, req.user!.id, now());
-      changed();
-      return reply.code(201).send({ item: getItem(db, Number(lastInsertRowid)), matched: given === undefined && !!last });
+      const res = addShoppingItem(db, req.user!.id, req.body ?? {});
+      if (res.changed) changed();
+      return res.existing ? { item: res.item, existing: true } : reply.code(201).send({ item: res.item, matched: res.matched });
     } catch (err) {
       return fail(reply, err);
     }

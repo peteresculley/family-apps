@@ -9,6 +9,8 @@ import sharp from 'sharp';
 import { buildApp } from '../src/app.js';
 import type { Config } from '../src/config.js';
 import { openDb, type DB } from '../src/db.js';
+import { downloadImage } from '../src/recipes.js';
+import { parseAmount, recipeWarnings, renderStep, type Ingredient } from '../src/recipeText.js';
 import {
   createApiToken,
   createConversation,
@@ -20,8 +22,15 @@ import {
   SESSION_IDLE_MS,
   setDisabled,
   setWebhook,
+  HttpError,
 } from '../src/store.js';
 import { addDueRepeats, localToday, occurrence } from '../src/todoRepeats.js';
+
+/** Stands in for downloading recipe pictures: links ending in missing.png fail, others give an 800×600 picture. */
+async function fakeDownload(url: string) {
+  if (url.endsWith('missing.png')) throw new HttpError(400, "Couldn't download the picture (HTTP 404)");
+  return sharp({ create: { width: 800, height: 600, channels: 3, background: '#e80' } }).png().toBuffer();
+}
 
 let dir: string;
 let db: DB;
@@ -39,7 +48,7 @@ beforeEach(async () => {
     cookieSecure: false,
     maxUploadBytes: 1024 * 1024,
   };
-  app = await buildApp(db, config, { logger: false });
+  app = await buildApp(db, config, { logger: false, recipes: { download: fakeDownload } });
   const peter = await createUser(db, { username: 'peter', displayName: 'Peter', password: 'password-1' });
   const wife = await createUser(db, { username: 'wife', displayName: 'Wife', password: 'password-2' });
   const stranger = await createUser(db, { username: 'stranger', displayName: 'S', password: 'password-3' });
@@ -398,7 +407,7 @@ describe('unknown routes', () => {
 describe('web app routes', () => {
   it('serves each app under its own path, with index.html for client routes and 404 for the rest', async () => {
     const web = path.join(dir, 'web');
-    for (const site of ['home', 'messages', 'todo', 'sleep']) {
+    for (const site of ['home', 'messages', 'todo', 'sleep', 'recipes']) {
       fs.mkdirSync(path.join(web, site, 'dist', 'assets'), { recursive: true });
       fs.writeFileSync(path.join(web, site, 'dist', 'index.html'), `<!doctype html><title>${site}</title>`);
       fs.writeFileSync(path.join(web, site, 'dist', 'assets', 'app-123.js'), `// ${site}`);
@@ -425,6 +434,11 @@ describe('web app routes', () => {
         ['/t/3/repeating', 'todo'],
         ['/s/', 'sleep'],
         ['/s/trends', 'sleep'],
+        ['/r/', 'recipes'],
+        ['/r/new', 'recipes'],
+        ['/r/7', 'recipes'],
+        ['/r/7/cook', 'recipes'],
+        ['/r/7/edit', 'recipes'],
       ];
       for (const [url, site] of cases) {
         const res = await get(url);
@@ -436,17 +450,18 @@ describe('web app routes', () => {
         ['/assets/app-123.js', 'home'],
         ['/s/assets/app-123.js', 'sleep'],
         ['/c/assets/app-123.js', 'messages'],
+        ['/r/assets/app-123.js', 'recipes'],
       ]) {
         const asset = await get(url);
         expect(asset.body, url).toBe(`// ${site}`);
         expect(asset.headers['cache-control']).toContain('immutable');
       }
-      for (const p of ['/c', '/t', '/s']) {
+      for (const p of ['/c', '/t', '/s', '/r']) {
         const r = await get(p);
         expect(r.statusCode).toBe(302);
         expect(r.headers.location).toBe(`${p}/`);
       }
-      for (const url of ['/key.json', '/c/abc', '/c/12/x', '/t/x', '/s/foo', '/x/', '/c/assets/missing.js', '/c/../todo/dist/index.html'])
+      for (const url of ['/key.json', '/c/abc', '/c/12/x', '/t/x', '/s/foo', '/r/7/x', '/r/abc', '/x/', '/c/assets/missing.js', '/c/../todo/dist/index.html'])
         expect((await get(url)).statusCode, url).toBe(404);
     } finally {
       await webApp.close();
@@ -1252,5 +1267,179 @@ describe('AI assistants (OAuth + MCP)', () => {
     const read = await call(wife, 'read_messages', { chat: 'peter' });
     expect(read.messages.at(-1)).toMatchObject({ from: 'Peter', text: 'Running late' });
     expect((await call(wife, 'list_chats')).chats[0]).toMatchObject({ name: 'Peter', unread: 1 });
+  });
+
+  it('saves, finds, scales and edits recipes, but never deletes them', async () => {
+    const { access_token: peter } = await tokensFor();
+    const saved = await call(peter, 'add_recipe', {
+      title: 'Pancakes',
+      servings: 2,
+      tags: ['Breakfast', 'quick'],
+      image_url: 'https://img.example/pancakes.png',
+      ingredients: [
+        { key: 'flour', name: 'plain flour', amount: 120, unit: 'g' },
+        { key: 'eggs', name: 'eggs', amount: 2 },
+        { key: 'salt', name: 'salt', amount: null, note: 'a pinch' },
+      ],
+      steps: [{ text: 'Whisk the {{eggs}} into the {{flour}}, then add {{salt}} and {{sugar}}.' }, { text: 'Rest the batter.', durationMin: 10, passive: true }],
+    });
+    expect(saved.saved).toMatchObject({ title: 'Pancakes', addedBy: 'Peter (me)', hasPicture: true, tags: ['breakfast', 'quick'] });
+    expect(saved.warnings).toEqual(['Step 1 references {{sugar}}, but no ingredient has that key.']);
+
+    const big = await call(peter, 'get_recipe', { recipe: 'pancak', servings: 3 });
+    expect(big.readable.ingredients).toEqual(['180 g plain flour', '3 eggs', 'salt, a pinch']);
+    expect(big.readable.steps).toEqual(['1. Whisk the 3 eggs into the 180 g plain flour, then add salt and sugar.', '2. Rest the batter. (10 min, waiting)']);
+
+    expect((await call(peter, 'search_recipes', { query: 'flour' })).recipes.map((r: any) => r.title)).toEqual(['Pancakes']);
+    expect((await call(peter, 'search_recipes', { tag: 'dinner' })).count).toBe(0);
+    expect((await call(peter, 'search_recipes', { added_by: 'me' })).count).toBe(1);
+
+    const edited = await call(peter, 'update_recipe', { recipe: 'Pancakes', notes: 'Kids loved it' });
+    expect(edited.saved.notes).toBe('Kids loved it');
+    expect(edited.warnings).toBeUndefined();
+    expect(db.prepare('SELECT COUNT(*) AS n FROM recipe_versions').get()).toEqual({ n: 1 });
+
+    const shop = await call(peter, 'add_recipe_to_shopping_list', { recipe: 'pancakes', servings: 4, skip: ['eggs'] });
+    expect(shop.added).toEqual([{ text: 'plain flour', quantity: '240 g', alreadyOnList: false }]);
+
+    const { result } = await mcp(peter, 'tools/list');
+    expect(result.tools.map((t: any) => t.name)).not.toContain('delete_recipe');
+    const del = await app.inject({ method: 'DELETE', url: `/api/recipes/${saved.saved.id}`, headers: { authorization: `Bearer ${peter}` } });
+    expect(del.statusCode).toBe(403);
+  });
+});
+
+describe('recipe text', () => {
+  const ings: Ingredient[] = [
+    { key: 'flour', name: 'plain flour', amount: 200, unit: 'g', note: '', scalable: true, group: '' },
+    { key: 'eggs', name: 'eggs', amount: 2, unit: '', note: '', scalable: true, group: '' },
+    { key: 'sugar', name: 'sugar', amount: 100, unit: 'g', note: '', scalable: true, group: '' },
+    { key: 'tin', name: 'round tin', amount: 24, unit: 'cm', note: '', scalable: false, group: '' },
+    { key: 'oil', name: 'oil', amount: 1.5, unit: 'tbsp', note: '', scalable: true, group: '' },
+  ];
+
+  it('fills in scaled, rounded amounts', () => {
+    const text = 'Mix the {{flour}} and {{eggs}} with {{sugar|50 g}} in the {{tin}}, add {{oil}} and {{butter}}.';
+    expect(renderStep(text, ings, 1)).toBe('Mix the 200 g plain flour and 2 eggs with 50 g sugar in the 24 cm round tin, add 1½ tbsp oil and butter.');
+    expect(renderStep(text, ings, 4 / 3)).toBe('Mix the 270 g plain flour and 3 eggs with 65 g sugar in the 24 cm round tin, add 2 tbsp oil and butter.');
+    expect(renderStep('{{eggs}}', ings, 0.25)).toBe('½ eggs');
+  });
+
+  it('reads amounts written in a step', () => {
+    expect(parseAmount('100 g')).toEqual({ amount: 100, unit: 'g' });
+    expect(parseAmount('1 1/2 tbsp')).toEqual({ amount: 1.5, unit: 'tbsp' });
+    expect(parseAmount('½')).toEqual({ amount: 0.5, unit: '' });
+    expect(parseAmount('half')).toBeNull();
+  });
+
+  it('warns about unknown and unused keys', () => {
+    expect(recipeWarnings(ings.slice(0, 2), [{ text: 'Add {{flour}} and {{milk}}.', durationMin: null, passive: false }])).toEqual([
+      'Step 1 references {{milk}}, but no ingredient has that key.',
+      'Ingredient "eggs" ({{eggs}}) is not referenced in any step.',
+    ]);
+  });
+});
+
+describe('recipes (EatWell)', () => {
+  const recipe = {
+    title: 'Lentil soup',
+    servings: 4,
+    tags: ['Soup', 'vegan'],
+    ingredients: [
+      { key: 'lentils', name: 'red lentils', amount: 250, unit: 'g' },
+      { name: 'Onion', amount: 1 },
+      { key: 'salt', name: 'salt', amount: null, note: 'to taste' },
+    ],
+    steps: ['Fry the {{onion}}.', { text: 'Simmer the {{lentils}} with {{salt}}.', durationMin: 20, passive: true }],
+  };
+
+  it('saves recipes for everyone, records who added them and keeps every version', async () => {
+    const p = await login('peter', 'password-1');
+    const w = await login('wife', 'password-2');
+    const res = await app.inject({ method: 'POST', url: '/api/recipes', headers: p, payload: recipe });
+    expect(res.statusCode).toBe(201);
+    const r = res.json().recipe;
+    expect(r).toMatchObject({ addedBy: ids.peter, tags: ['soup', 'vegan'], image: null });
+    expect(r.ingredients[1]).toEqual({ key: 'onion', name: 'Onion', amount: 1, unit: '', note: '', scalable: true, group: '' });
+    expect(r.steps[0]).toEqual({ text: 'Fry the {{onion}}.', durationMin: null, passive: false });
+    expect(res.json().warnings).toEqual([]);
+
+    const bot = await app.inject({ url: '/api/recipes', headers: { authorization: `Bearer ${createApiToken(db, ids.bot, null)}` } });
+    expect(bot.statusCode).toBe(403);
+    expect((await app.inject({ url: '/api/recipes?q=lentil', headers: w })).json().recipes).toHaveLength(1);
+    expect((await app.inject({ url: '/api/recipes?q=onion%20soup', headers: w })).json().recipes).toHaveLength(1);
+    expect((await app.inject({ url: '/api/recipes?q=chicken', headers: w })).json().recipes).toHaveLength(0);
+
+    const edit = await app.inject({ method: 'PATCH', url: `/api/recipes/${r.id}`, headers: w, payload: { title: 'Red lentil soup', servings: 0 } });
+    expect(edit.statusCode).toBe(400);
+    await app.inject({ method: 'PATCH', url: `/api/recipes/${r.id}`, headers: w, payload: { title: 'Red lentil soup' } });
+    const after = (await app.inject({ url: `/api/recipes/${r.id}`, headers: p })).json().recipe;
+    expect(after).toMatchObject({ title: 'Red lentil soup', addedBy: ids.peter, updatedBy: ids.wife });
+
+    const versions = (await app.inject({ url: `/api/recipes/${r.id}/versions`, headers: p })).json().versions;
+    expect(versions).toHaveLength(1);
+    expect(versions[0]).toMatchObject({ replacedBy: ids.wife, recipe: { title: 'Lentil soup' } });
+    await app.inject({ method: 'POST', url: `/api/recipes/${r.id}/versions/${versions[0].id}/restore`, headers: p });
+    expect((await app.inject({ url: `/api/recipes/${r.id}`, headers: p })).json().recipe.title).toBe('Lentil soup');
+    expect((await app.inject({ url: `/api/recipes/${r.id}/versions`, headers: p })).json().versions).toHaveLength(2);
+
+    expect((await app.inject({ method: 'DELETE', url: `/api/recipes/${r.id}`, headers: p })).statusCode).toBe(200);
+    expect((await app.inject({ url: `/api/recipes/${r.id}`, headers: p })).statusCode).toBe(404);
+  });
+
+  it('stores pictures from a link or an upload, and keeps the recipe when a link fails', async () => {
+    const p = await login('peter', 'password-1');
+    const bad = await app.inject({ method: 'POST', url: '/api/recipes', headers: p, payload: { ...recipe, imageUrl: 'https://img.example/missing.png' } });
+    expect(bad.statusCode).toBe(201);
+    expect(bad.json().recipe.image).toBeNull();
+    expect(bad.json().warnings[0]).toMatch(/^Picture not saved/);
+
+    const res = await app.inject({ method: 'PATCH', url: `/api/recipes/${bad.json().recipe.id}`, headers: p, payload: { imageUrl: 'https://img.example/soup.png' } });
+    const image = res.json().recipe.image as string;
+    expect(image).toMatch(/^[0-9a-f]{24}\.webp$/);
+    const full = await app.inject({ url: `/api/recipes/images/${image}`, headers: p });
+    expect(full.headers['content-type']).toBe('image/webp');
+    expect((await sharp(full.rawPayload).metadata()).width).toBe(800);
+    const thumb = await app.inject({ url: `/api/recipes/images/${image.replace('.webp', '.thumb.webp')}`, headers: p });
+    expect((await sharp(thumb.rawPayload).metadata()).width).toBe(480);
+    expect((await app.inject({ url: `/api/recipes/images/${image}` })).statusCode).toBe(401);
+    expect((await app.inject({ url: '/api/recipes/images/..%2Ftest.db', headers: p })).statusCode).toBe(404);
+
+    const boundary = 'x-boundary';
+    const png = await sharp({ create: { width: 30, height: 20, channels: 3, background: '#c00' } }).png().toBuffer();
+    const upload = await app.inject({
+      method: 'POST',
+      url: `/api/recipes/${bad.json().recipe.id}/image`,
+      headers: { ...p, 'content-type': `multipart/form-data; boundary=${boundary}` },
+      payload: Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n`),
+        png,
+        Buffer.from(`\r\n--${boundary}--\r\n`),
+      ]),
+    });
+    expect(upload.statusCode).toBe(200);
+    expect(upload.json().recipe.image).not.toBe(image);
+  });
+
+  it('refuses picture links into the server’s own network', async () => {
+    await expect(downloadImage('http://127.0.0.1/x.png')).rejects.toThrow(/public internet/);
+    await expect(downloadImage('http://[::1]/x.png')).rejects.toThrow(/public internet/);
+    await expect(downloadImage('file:///etc/passwd')).rejects.toThrow(/https/);
+  });
+
+  it('puts ingredients on the shopping list at the chosen servings', async () => {
+    const p = await login('peter', 'password-1');
+    const r = (await app.inject({ method: 'POST', url: '/api/recipes', headers: p, payload: recipe })).json().recipe;
+    await app.inject({ method: 'POST', url: '/api/shopping/items', headers: p, payload: { text: 'onion' } });
+    const res = await app.inject({ method: 'POST', url: `/api/recipes/${r.id}/shopping`, headers: p, payload: { servings: 6 } });
+    expect(res.json().added).toEqual([
+      { text: 'red lentils', quantity: '380 g', alreadyOnList: false },
+      { text: 'onion', quantity: '1½', alreadyOnList: true },
+    ]);
+    const list = (await app.inject({ url: '/api/shopping/items', headers: p })).json().items;
+    expect(list.map((i: any) => [i.text, i.quantity])).toEqual([
+      ['onion', '1½'],
+      ['red lentils', '380 g'],
+    ]);
   });
 });
