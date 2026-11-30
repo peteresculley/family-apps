@@ -1,7 +1,7 @@
 import { ApiError, goToLogin, signOut, type User } from '../../shared/api';
 import { startLive } from '../../shared/live';
 import { createStore } from '../../shared/store';
-import { api, type RepeatFields, type ShoppingItem, type ShoppingPast, type TodoItem, type TodoList, type TodoRepeat } from './api';
+import { api, type RepeatFields, type Priority, type ShoppingItem, type ShoppingPast, type TodoItem, type TodoList, type TodoRepeat } from './api';
 
 interface State {
   phase: 'loading' | 'ready';
@@ -253,12 +253,20 @@ export async function refreshShopping() {
   set({ shopping: shop.items.filter((i) => !deletingShopping.has(i.id)), history: past.items });
 }
 
-/** Same order as the server: open items in their manual order, then bought ones, latest first. */
+/** High first. */
+export const priorityRank = (p: Priority) => (p === 'high' ? 0 : p === 'low' ? 2 : 1);
+
+/** The manual order (across priorities), which is what moves change. */
+const byPosition = (a: ShoppingItem, b: ShoppingItem) => a.position - b.position || a.id - b.id;
+
+/** Same order as the server: open items by priority, each in their manual order, then bought ones, latest first. */
 const sortShopping = (items: ShoppingItem[]) =>
   [...items].sort((a, b) =>
     a.bought !== b.bought
       ? a.bought ? 1 : -1
-      : a.bought ? (b.boughtAt ?? 0) - (a.boughtAt ?? 0) || b.id - a.id : a.position - b.position || a.id - b.id,
+      : a.bought
+        ? (b.boughtAt ?? 0) - (a.boughtAt ?? 0) || b.id - a.id
+        : priorityRank(a.priority) - priorityRank(b.priority) || byPosition(a, b),
   );
 
 function patchShopping(f: (items: ShoppingItem[]) => ShoppingItem[]) {
@@ -298,7 +306,7 @@ export function toggleBought(item: ShoppingItem) {
  * filtered view), just before `beforeId`, so it doesn't jump ahead of items that are hidden or in other groups.
  */
 export function moveShopping(item: ShoppingItem, afterId: number | null, beforeId: number | null) {
-  const open = store.get().shopping.filter((i) => !i.bought && i.id !== item.id);
+  const open = store.get().shopping.filter((i) => !i.bought && i.id !== item.id).sort(byPosition);
   if (afterId === null && beforeId !== null) {
     const at = open.findIndex((i) => i.id === beforeId);
     afterId = at > 0 ? open[at - 1].id : null;
@@ -308,7 +316,7 @@ export function moveShopping(item: ShoppingItem, afterId: number | null, beforeI
   void attemptShopping(() => api.moveShopping(item.id, afterId));
 }
 
-export function editShopping(item: ShoppingItem, patch: { text?: string; labels?: string[]; quantity?: string }) {
+export function editShopping(item: ShoppingItem, patch: { text?: string; labels?: string[]; quantity?: string; priority?: Priority }) {
   patchShopping((items) => items.map((i) => (i.id === item.id ? { ...i, ...patch } : i)));
   void attemptShopping(() => api.updateShopping(item.id, patch));
 }

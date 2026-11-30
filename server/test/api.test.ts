@@ -744,6 +744,31 @@ describe('shopping', () => {
     expect(await order()).toEqual(['A', 'C', 'B', 'D']);
   });
 
+  it('lists high priority first, then medium, then low, each in the manual order', async () => {
+    const p = await asPeter();
+    const item = async (text: string, extra = {}) => (await add(p, { text, ...extra })).json().item;
+    const a = await item('A');
+    expect(a.priority).toBe('medium');
+    const b = await item('B', { priority: 'low' });
+    const c = await item('C', { priority: 'high' });
+    const d = await item('D', { priority: 'high' });
+    const order = async () => (await list(p)).filter((i: any) => !i.bought).map((i: any) => i.text);
+    expect(await order()).toEqual(['C', 'D', 'A', 'B']);
+    await app.inject({ method: 'POST', url: `/api/shopping/items/${d.id}/move`, headers: p, payload: { afterId: null } });
+    expect(await order()).toEqual(['D', 'C', 'A', 'B']);
+    expect((await patch(p, b.id, { priority: 'high' })).json().item.priority).toBe('high');
+    expect(await order()).toEqual(['D', 'B', 'C', 'A']);
+    await patch(p, c.id, { priority: 'low' });
+    expect(await order()).toEqual(['D', 'B', 'A', 'C']);
+    expect((await patch(p, a.id, { priority: 'urgent' })).statusCode).toBe(400);
+    expect((await add(p, { text: 'x', priority: 2 })).statusCode).toBe(400);
+    // Adding what's already on the list with a priority updates it.
+    expect((await add(p, { text: 'a', priority: 'low' })).json()).toMatchObject({ existing: true, item: { id: a.id, priority: 'low' } });
+    // Bought items keep their priority but are listed by when they were bought.
+    await patch(p, d.id, { bought: true });
+    expect((await list(p)).map((i: any) => i.text)).toEqual(['B', 'A', 'C', 'D']);
+  });
+
   it('labels, buys, clears and remembers labels from the buying history', async () => {
     const p = await asPeter();
     const w = await login('wife', 'password-2');
@@ -1109,13 +1134,24 @@ describe('AI assistants (OAuth + MCP)', () => {
     await call(peter, 'clear_bought_items');
     const again = await call(wife, 'add_shopping_items', { items: [{ text: 'coffee' }, { text: 'Coffee' }] });
     expect(again.added).toEqual([
-      { id: expect.any(Number), text: 'coffee', labels: ['Aldi'], bought: false, labelsFromHistory: true },
-      { id: expect.any(Number), text: 'coffee', labels: ['Aldi'], bought: false, alreadyOnList: true },
+      { id: expect.any(Number), text: 'coffee', labels: ['Aldi'], priority: 'medium', bought: false, labelsFromHistory: true },
+      { id: expect.any(Number), text: 'coffee', labels: ['Aldi'], priority: 'medium', bought: false, alreadyOnList: true },
     ]);
     await call(peter, 'add_shopping_items', { items: [{ text: 'Tea' }, { text: 'Jam' }] });
     expect((await call(peter, 'move_shopping_item', { item: 'jam', to: 'first' })).items.map((i: any) => i.text)).toEqual(['Jam', 'coffee', 'Tea']);
     expect((await call(peter, 'move_shopping_item', { item: 'jam', to: 'after', after_item: 'tea' })).items.map((i: any) => i.text)).toEqual(['coffee', 'Tea', 'Jam']);
-    for (const t of ['Tea', 'Jam']) await call(peter, 'delete_shopping_item', { item: t });
+    // Priority: high first; "last" means last among its own priority.
+    expect((await call(peter, 'update_shopping_item', { item: 'tea', priority: 'high' })).priority).toBe('high');
+    expect((await call(peter, 'move_shopping_item', { item: 'tea', to: 'last' })).items.map((i: any) => i.text)).toEqual(['Tea', 'coffee', 'Jam']);
+    expect((await call(peter, 'get_shopping_list', { priority: 'high' })).items.map((i: any) => i.text)).toEqual(['Tea']);
+    await call(peter, 'add_shopping_items', { items: [{ text: 'Salt', priority: 'low' }] });
+    expect((await call(peter, 'get_shopping_list', {})).items.map((i: any) => [i.text, i.priority])).toEqual([
+      ['Tea', 'high'],
+      ['coffee', 'medium'],
+      ['Jam', 'medium'],
+      ['Salt', 'low'],
+    ]);
+    for (const t of ['Tea', 'Jam', 'Salt']) await call(peter, 'delete_shopping_item', { item: t });
     const shop = await call(peter, 'get_shopping_list', { include_history: true });
     expect(shop.items.map((i: any) => i.text)).toEqual(['coffee']);
     expect(shop.history).toEqual([{ text: 'coffee', labels: ['Aldi'], times: 2 }]);

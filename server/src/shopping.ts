@@ -14,12 +14,17 @@ const MAX_LABEL = 30;
 const MAX_LABELS = 10;
 const MAX_HISTORY = 1000;
 
+export const PRIORITIES = ['low', 'medium', 'high'] as const;
+export type Priority = (typeof PRIORITIES)[number];
+
 export interface ShoppingItemDTO {
   id: number;
   text: string;
   labels: string[];
   /** Free text, e.g. "2" or "500 g"; '' when not given. */
   quantity: string;
+  /** Items still to buy are listed high first, then medium, then low. */
+  priority: Priority;
   bought: boolean;
   boughtAt: number | null;
   /** Sort key for items still to buy (lowest first); they can be dragged into any order. */
@@ -47,6 +52,7 @@ function rowToItem(r: any): ShoppingItemDTO {
     text: r.text,
     labels: JSON.parse(r.labels),
     quantity: r.quantity,
+    priority: PRIORITIES[r.priority] ?? 'medium',
     bought: r.bought_at !== null,
     boughtAt: r.bought_at,
     position: r.position,
@@ -55,13 +61,14 @@ function rowToItem(r: any): ShoppingItemDTO {
   };
 }
 
-/** What's on the list: open items in their manual order (new ones last), then bought (not yet cleared) items, latest first. */
+/** What's on the list: open items by priority (high first), each in their manual order (new ones last), then bought (not yet cleared) items, latest first. */
 export function listShopping(db: DB): ShoppingItemDTO[] {
   return (
     db
       .prepare(
         `SELECT * FROM shopping_items WHERE cleared_at IS NULL
-         ORDER BY bought_at IS NOT NULL, CASE WHEN bought_at IS NULL THEN position END,
+         ORDER BY bought_at IS NOT NULL, CASE WHEN bought_at IS NULL THEN -priority END,
+           CASE WHEN bought_at IS NULL THEN position END,
            CASE WHEN bought_at IS NULL THEN id END, bought_at DESC, id DESC`,
       )
       .all() as any[]
@@ -102,6 +109,13 @@ function cleanQuantity(v: unknown): string {
   return s;
 }
 
+/** 'low' | 'medium' | 'high', stored as 0 | 1 | 2. */
+function cleanPriority(v: unknown): number {
+  const n = PRIORITIES.indexOf(v as Priority);
+  if (n === -1) throw new HttpError(400, 'Priority must be low, medium or high');
+  return n;
+}
+
 /** Trimmed, without empty ones or repeats (ignoring case), in the order given. */
 function cleanLabels(v: unknown): string[] {
   if (!Array.isArray(v)) throw new HttpError(400, 'Labels must be a list');
@@ -133,22 +147,23 @@ export function registerShoppingRoutes(app: FastifyInstance, db: DB, hub: Hub) {
   /**
    * Adds an item. Without labels it gets those of the latest item with the same name (matched: true).
    * If the same thing is already on the list, not yet bought, that item is returned instead (existing: true).
+   * Priority is medium unless given (it isn't taken from history: it's about now, not the thing).
    */
-  app.post<{ Body: { text?: string; labels?: string[]; quantity?: string } }>('/api/shopping/items', auth, async (req, reply) => {
+  app.post<{ Body: { text?: string; labels?: string[]; quantity?: string; priority?: Priority } }>('/api/shopping/items', auth, async (req, reply) => {
     try {
       const text = cleanText(req.body?.text);
       const key = nameKey(text);
       const given = req.body?.labels === undefined ? undefined : cleanLabels(req.body.labels);
       const quantity = req.body?.quantity === undefined ? '' : cleanQuantity(req.body.quantity);
+      const priority = req.body?.priority === undefined ? undefined : cleanPriority(req.body.priority);
       const open = db
         .prepare('SELECT id FROM shopping_items WHERE name_key = ? AND bought_at IS NULL AND cleared_at IS NULL ORDER BY id LIMIT 1')
         .get(key) as { id: number } | undefined;
       if (open) {
-        // Already on the list: a quantity given now replaces the old one.
-        if (quantity) {
-          db.prepare('UPDATE shopping_items SET quantity = ? WHERE id = ?').run(quantity, open.id);
-          changed();
-        }
+        // Already on the list: a quantity or priority given now replaces the old one.
+        if (quantity) db.prepare('UPDATE shopping_items SET quantity = ? WHERE id = ?').run(quantity, open.id);
+        if (priority !== undefined) db.prepare('UPDATE shopping_items SET priority = ? WHERE id = ?').run(priority, open.id);
+        if (quantity || priority !== undefined) changed();
         return { item: getItem(db, open.id), existing: true };
       }
       const last = db.prepare('SELECT labels FROM shopping_items WHERE name_key = ? ORDER BY id DESC LIMIT 1').get(key) as
@@ -157,10 +172,10 @@ export function registerShoppingRoutes(app: FastifyInstance, db: DB, hub: Hub) {
       const labels = given ?? (last ? JSON.parse(last.labels) : []);
       const { lastInsertRowid } = db
         .prepare(
-          `INSERT INTO shopping_items (text, name_key, labels, quantity, created_by, created_at, position)
-           VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM shopping_items))`,
+          `INSERT INTO shopping_items (text, name_key, labels, quantity, priority, created_by, created_at, position)
+           VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM shopping_items))`,
         )
-        .run(text, key, JSON.stringify(labels), quantity, req.user!.id, now());
+        .run(text, key, JSON.stringify(labels), quantity, priority ?? 1, req.user!.id, now());
       changed();
       return reply.code(201).send({ item: getItem(db, Number(lastInsertRowid)), matched: given === undefined && !!last });
     } catch (err) {
@@ -168,7 +183,7 @@ export function registerShoppingRoutes(app: FastifyInstance, db: DB, hub: Hub) {
     }
   });
 
-  app.patch<{ Params: { id: string }; Body: { text?: string; labels?: string[]; quantity?: string | null; bought?: boolean } }>(
+  app.patch<{ Params: { id: string }; Body: { text?: string; labels?: string[]; quantity?: string | null; priority?: Priority; bought?: boolean } }>(
     '/api/shopping/items/:id',
     auth,
     async (req, reply) => {
@@ -179,10 +194,12 @@ export function registerShoppingRoutes(app: FastifyInstance, db: DB, hub: Hub) {
         const text = b.text === undefined ? undefined : cleanText(b.text);
         const labels = b.labels === undefined ? undefined : cleanLabels(b.labels);
         const quantity = b.quantity === undefined ? undefined : cleanQuantity(b.quantity);
+        const priority = b.priority === undefined ? undefined : cleanPriority(b.priority);
         db.transaction(() => {
           if (text !== undefined) db.prepare('UPDATE shopping_items SET text = ?, name_key = ? WHERE id = ?').run(text, nameKey(text), id);
           if (labels !== undefined) db.prepare('UPDATE shopping_items SET labels = ? WHERE id = ?').run(JSON.stringify(labels), id);
           if (quantity !== undefined) db.prepare('UPDATE shopping_items SET quantity = ? WHERE id = ?').run(quantity, id);
+          if (priority !== undefined) db.prepare('UPDATE shopping_items SET priority = ? WHERE id = ?').run(priority, id);
           if (b.bought === true) db.prepare('UPDATE shopping_items SET bought_at = COALESCE(bought_at, ?) WHERE id = ?').run(now(), id);
           if (b.bought === false) db.prepare('UPDATE shopping_items SET bought_at = NULL, cleared_at = NULL WHERE id = ?').run(id);
         })();
@@ -194,7 +211,10 @@ export function registerShoppingRoutes(app: FastifyInstance, db: DB, hub: Hub) {
     },
   );
 
-  /** Reorders: puts the item just after `afterId` (another item still to buy), or first when it's null. */
+  /**
+   * Reorders: puts the item just after `afterId` (another item still to buy), or first when it's null. The order is
+   * one manual order across priorities; the list shows it within each priority.
+   */
   app.post<{ Params: { id: string }; Body: { afterId?: number | null } }>('/api/shopping/items/:id/move', auth, async (req, reply) => {
     const id = Number(req.params.id);
     if (!exists(id)) return reply.code(404).send({ error: 'Not found' });

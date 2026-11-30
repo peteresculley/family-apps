@@ -213,6 +213,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE todo_items ADD COLUMN repeat_id INTEGER REFERENCES todo_repeats(id) ON DELETE SET NULL;
   CREATE INDEX todo_items_repeat ON todo_items(repeat_id);
   `,
+  `
+  -- Shopping item priority: 0 low, 1 medium (the default), 2 high. Items still to buy are listed high first.
+  ALTER TABLE shopping_items ADD COLUMN priority INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0, 1, 2));
+  `,
 ];
 
 export function openDb(file: string): DB {

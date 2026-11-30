@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Dialog } from '../../../shared/Dialog';
-import type { ShoppingItem, ShoppingPast } from '../api';
+import type { Priority, ShoppingItem, ShoppingPast } from '../api';
 import {
   addShopping,
   clearBought,
@@ -9,6 +9,7 @@ import {
   forgetShopping,
   moveShopping,
   nameKey,
+  priorityRank,
   toggleBought,
   useStore,
 } from '../store';
@@ -26,6 +27,12 @@ const savedSort = (): Sort => {
   const v = localStorage.getItem(SORT_KEY);
   return SORTS.some((s) => s.value === v) ? (v as Sort) : 'added';
 };
+
+const PRIORITIES: { value: Priority; label: string }[] = [
+  { value: 'high', label: 'High' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'low', label: 'Low' },
+];
 
 const byName = (a: { text: string }, b: { text: string }) => a.text.localeCompare(b.text, undefined, { sensitivity: 'base' });
 const hasLabel = (i: ShoppingItem, label: string) => i.labels.some((l) => nameKey(l) === nameKey(label));
@@ -45,6 +52,7 @@ export function Shopping() {
   const items = useStore((s) => s.shopping);
   const [sort, setSortState] = useState<Sort>(savedSort);
   const [filter, setFilter] = useState<string | null>(null);
+  const [priority, setPriority] = useState<Priority | null>(null);
   const [showBought, setShowBought] = useState(false);
   const [editing, setEditing] = useState<ShoppingItem | null>(null);
   const scroller = useRef<HTMLElement>(null);
@@ -63,14 +71,15 @@ export function Shopping() {
     return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
   }, [open]);
   const activeFilter = filter && openLabels.some((l) => nameKey(l) === nameKey(filter)) ? filter : null;
-  const shown = activeFilter ? open.filter((i) => hasLabel(i, activeFilter)) : open;
+  const shown = open.filter((i) => (!activeFilter || hasLabel(i, activeFilter)) && (!priority || i.priority === priority));
 
+  // Every view puts high priority first, then medium, then low (the store keeps them in that order already).
   // By label: each item goes under its first label (labels A–Z, unlabelled last), in the order added within each.
   const groups: { title: string | null; items: ShoppingItem[] }[] =
     sort === 'added'
       ? [{ title: null, items: shown }]
       : sort === 'name'
-        ? [{ title: null, items: [...shown].sort(byName) }]
+        ? [{ title: null, items: [...shown].sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || byName(a, b)) }]
         : (() => {
             const map = new Map<string, { title: string; items: ShoppingItem[] }>();
             const none: ShoppingItem[] = [];
@@ -113,6 +122,19 @@ export function Shopping() {
               </>
             )}
           </div>
+          <select
+            className="text-input sort"
+            value={priority ?? ''}
+            onChange={(e) => setPriority((e.target.value || null) as Priority | null)}
+            aria-label="Show priority"
+          >
+            <option value="">All priorities</option>
+            {PRIORITIES.map((p) => (
+              <option key={p.value} value={p.value}>
+                {p.label} only
+              </option>
+            ))}
+          </select>
           <select className="text-input sort" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
             {SORTS.map((s) => (
               <option key={s.value} value={s.value}>
@@ -125,10 +147,19 @@ export function Shopping() {
       {groups.map((g, n) => (
         <section key={g.title ?? `g${n}`}>
           {g.title && <h3 className="group-title">{g.title}</h3>}
-          <Group items={g.items} grouped={sort === 'label'} draggable={sort !== 'name'} scroller={scroller} onEdit={setEditing} />
+          {/* One list per priority, shown without a gap, so dragging stays within the item's priority. */}
+          {PRIORITIES.map(({ value }) => {
+            const items = g.items.filter((i) => i.priority === value);
+            return items.length ? (
+              <Group key={value} items={items} grouped={sort === 'label'} draggable={sort !== 'name'} scroller={scroller} onEdit={setEditing} />
+            ) : null;
+          })}
         </section>
       ))}
       {open.length === 0 && <p className="hint">{bought.length ? 'Got everything 🎉' : 'Nothing to buy. Add something above.'}</p>}
+      {open.length > 0 && shown.length === 0 && (
+        <p className="hint">Nothing{priority ? ` with ${priority} priority` : ''}{activeFilter ? ` labelled ${activeFilter}` : ''} to buy.</p>
+      )}
       {bought.length > 0 && (
         <>
           <div className="done-header">
@@ -262,7 +293,7 @@ function AddItem() {
 }
 
 /**
- * Items still to buy, in one group (the whole list, or one label). In "My order" and "By label" they can be dragged
+ * Items still to buy of one priority, in one group (the whole list, or one label). In "My order" and "By label" they can be dragged
  * by their handle; that changes the one shared order, so within a group or a filtered view an item lands next to the
  * items shown around it.
  */
@@ -299,7 +330,7 @@ function Row({
   const row = reorder?.rowProps(item.id);
   return (
     <li
-      className={`item ${reorder ? 'has-handle' : ''} ${row?.className ?? ''}`}
+      className={`item ${reorder ? 'has-handle' : ''} ${item.bought ? '' : `prio-${item.priority}`} ${row?.className ?? ''}`}
       data-reorder-id={row?.['data-reorder-id']}
       style={row?.style}
     >
@@ -371,6 +402,7 @@ function EditDialog({ item, onClose }: { item: ShoppingItem; onClose: () => void
   const known = useKnownLabels();
   const [text, setText] = useState(item.text);
   const [labels, setLabels] = useState(item.labels);
+  const [priority, setPriority] = useState(item.priority);
   const [newLabel, setNewLabel] = useState('');
   const has = (l: string) => labels.some((x) => nameKey(x) === nameKey(l));
   const addLabel = (l: string) => {
@@ -384,10 +416,11 @@ function EditDialog({ item, onClose }: { item: ShoppingItem; onClose: () => void
     const t = text.trim();
     if (!t) return;
     const all = newLabel.trim() && !has(newLabel) ? [...labels, newLabel.trim()] : labels; // typed but not added yet
-    const patch: { text?: string; labels?: string[] } = {};
+    const patch: { text?: string; labels?: string[]; priority?: Priority } = {};
     if (t !== item.text) patch.text = t;
     if (JSON.stringify(all) !== JSON.stringify(item.labels)) patch.labels = all;
-    if (patch.text !== undefined || patch.labels) editShopping(item, patch);
+    if (priority !== item.priority) patch.priority = priority;
+    if (Object.keys(patch).length) editShopping(item, patch);
     onClose();
   }
 
@@ -398,6 +431,23 @@ function EditDialog({ item, onClose }: { item: ShoppingItem; onClose: () => void
           Name
           <input className="text-input" value={text} maxLength={200} onChange={(e) => setText(e.target.value)} />
         </label>
+        <div className="label-editor">
+          <span className="field-name">Priority</span>
+          <div className="chips" role="radiogroup" aria-label="Priority">
+            {[...PRIORITIES].reverse().map((p) => (
+              <button
+                type="button"
+                key={p.value}
+                role="radio"
+                aria-checked={priority === p.value}
+                className={`chip prio-chip-${p.value} ${priority === p.value ? 'on' : ''}`}
+                onClick={() => setPriority(p.value)}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="label-editor">
           <span className="field-name">Labels {labels.length > 1 && <small>(the first one groups it)</small>}</span>
           {labels.length > 0 && (

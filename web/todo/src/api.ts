@@ -47,12 +47,16 @@ export interface TodoRepeat {
 
 export type RepeatFields = Pick<TodoRepeat, 'text' | 'every' | 'unit' | 'startDate' | 'assignedTo'>;
 
+export type Priority = 'low' | 'medium' | 'high';
+
 export interface ShoppingItem {
   id: number;
   text: string;
   labels: string[];
   /** Free text, e.g. "2" or "500 g"; '' when not given. */
   quantity: string;
+  /** Items still to buy are shown high first, then medium, then low. */
+  priority: Priority;
   bought: boolean;
   boughtAt: number | null;
   /** Sort key for items still to buy (lowest first). */
@@ -93,7 +97,7 @@ export const api = {
   shoppingHistory: () => request<{ items: ShoppingPast[] }>('GET', '/api/shopping/history'),
   addShopping: (text: string, quantity: string) =>
     request<{ item: ShoppingItem; existing?: boolean; matched?: boolean }>('POST', '/api/shopping/items', { text, quantity }),
-  updateShopping: (id: number, patch: { text?: string; labels?: string[]; quantity?: string; bought?: boolean }) =>
+  updateShopping: (id: number, patch: { text?: string; labels?: string[]; quantity?: string; priority?: Priority; bought?: boolean }) =>
     request<{ item: ShoppingItem }>('PATCH', `/api/shopping/items/${id}`, patch),
   moveShopping: (id: number, afterId: number | null) =>
     request<{ item: ShoppingItem }>('POST', `/api/shopping/items/${id}/move`, { afterId }),

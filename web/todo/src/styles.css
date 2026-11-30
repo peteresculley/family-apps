@@ -53,6 +53,16 @@
   color: var(--muted); opacity: 0.6; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
 }
 .drag-handle:hover { opacity: 1; }
+/* Shopping priority: a coloured border on items still to buy; medium has none. */
+:root { --prio-high: #dc2626; --prio-low: #2563eb; }
+@media (prefers-color-scheme: dark) {
+  :root { --prio-high: #f87171; --prio-low: #60a5fa; }
+}
+.item.prio-high { border-color: var(--prio-high); }
+.item.prio-low { border-color: var(--prio-low); }
+.chip.prio-chip-high:not(.on) { border-color: var(--prio-high); }
+.chip.prio-chip-low:not(.on) { border-color: var(--prio-low); }
+.chip.prio-chip-high.on { background: var(--prio-high); border-color: var(--prio-high); color: var(--accent-text); }
 .items.reordering .item { transition: transform 0.15s ease; }
 .items.reordering .item.dragging {
   transition: none; position: relative; z-index: 2; cursor: grabbing;

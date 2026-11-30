@@ -407,7 +407,15 @@ function buildServer(api: Api, me: UserRow) {
 
   const shopping = async () => (await api('GET', '/api/shopping/items')).items as any[];
   const findShopping = async (q: string) => pick(await shopping(), q, (i) => i.id, (i) => [i.text], 'shopping item');
-  const shopOut = (i: any) => ({ id: i.id, text: i.text, ...(i.quantity && { quantity: i.quantity }), labels: i.labels, bought: i.bought });
+  const shopOut = (i: any) => ({
+    id: i.id,
+    text: i.text,
+    ...(i.quantity && { quantity: i.quantity }),
+    labels: i.labels,
+    priority: i.priority,
+    bought: i.bought,
+  });
+  const priority = z.enum(['low', 'medium', 'high']);
 
   server.registerTool(
     'get_shopping_list',
@@ -415,17 +423,19 @@ function buildServer(api: Api, me: UserRow) {
       title: 'Show the shopping list',
       description:
         'The family shopping list (one list, shared by everyone; separate from the to-do lists). Items have labels, ' +
-        'e.g. a shop or aisle. Optionally the buying history: everything bought before, most often first.',
+        'e.g. a shop or aisle, and a priority (high, medium or low); items to buy are listed high priority first. ' +
+        'Optionally the buying history: everything bought before, most often first.',
       inputSchema: {
+        priority: priority.optional().describe('Only items with this priority'),
         include_bought: z.boolean().default(false).describe('Also show items bought but not yet cleared'),
         include_history: z.boolean().default(false).describe('Also show past purchases with their labels'),
       },
       annotations: READ,
     },
-    tool(async ({ include_bought, include_history }: { include_bought: boolean; include_history: boolean }) => ({
+    tool(async (a: { priority?: string; include_bought: boolean; include_history: boolean }) => ({
       now: nowLine(),
-      items: (await shopping()).filter((i) => include_bought || !i.bought).map(shopOut),
-      ...(include_history && {
+      items: (await shopping()).filter((i) => (a.include_bought || !i.bought) && (!a.priority || i.priority === a.priority)).map(shopOut),
+      ...(a.include_history && {
         history: ((await api('GET', '/api/shopping/history')).items as any[]).map((h) => ({ text: h.text, labels: h.labels, times: h.count })),
       }),
     })),
@@ -437,7 +447,8 @@ function buildServer(api: Api, me: UserRow) {
       title: 'Add to the shopping list',
       description:
         'Add things to buy. Leave out labels to reuse the labels the same item had the last time it was bought. ' +
-        'Something already on the list (not yet bought) is not added twice.',
+        'Priority is medium unless given. Something already on the list (not yet bought) is not added twice ' +
+        '(a quantity or priority given then updates it).',
       inputSchema: {
         items: z
           .array(
@@ -445,6 +456,7 @@ function buildServer(api: Api, me: UserRow) {
               text: z.string().min(1).max(200),
               quantity: z.string().max(30).optional().describe('Optional, free text, e.g. "2" or "500 g"'),
               labels: z.array(z.string().max(30)).max(10).optional(),
+              priority: priority.optional(),
             }),
           )
           .min(1)
@@ -453,7 +465,7 @@ function buildServer(api: Api, me: UserRow) {
       },
       annotations: WRITE,
     },
-    tool(async ({ items: things }: { items: { text: string; quantity?: string; labels?: string[] }[] }) => {
+    tool(async ({ items: things }: { items: { text: string; quantity?: string; labels?: string[]; priority?: string }[] }) => {
       const out = [];
       for (const t of things) {
         const res = await api('POST', '/api/shopping/items', t);
@@ -467,19 +479,27 @@ function buildServer(api: Api, me: UserRow) {
     'update_shopping_item',
     {
       title: 'Change a shopping item',
-      description: 'Mark an item bought (or not), rename it, set its quantity ("" to remove), or set its labels (replaces them all).',
+      description:
+        'Mark an item bought (or not), rename it, set its quantity ("" to remove), its priority, or its labels (replaces them all).',
       inputSchema: {
         item: z.string().describe('Item text (or part of it) or id'),
         bought: z.boolean().optional(),
         text: z.string().min(1).max(200).optional(),
         quantity: z.string().max(30).optional(),
+        priority: priority.optional(),
         labels: z.array(z.string().max(30)).max(10).optional(),
       },
       annotations: WRITE,
     },
-    tool(async (a: { item: string; bought?: boolean; text?: string; quantity?: string; labels?: string[] }) => {
+    tool(async (a: { item: string; bought?: boolean; text?: string; quantity?: string; priority?: string; labels?: string[] }) => {
       const i = await findShopping(a.item);
-      const { item } = await api('PATCH', `/api/shopping/items/${i.id}`, { bought: a.bought, text: a.text, quantity: a.quantity, labels: a.labels });
+      const { item } = await api('PATCH', `/api/shopping/items/${i.id}`, {
+        bought: a.bought,
+        text: a.text,
+        quantity: a.quantity,
+        priority: a.priority,
+        labels: a.labels,
+      });
       return shopOut(item);
     }),
   );
@@ -490,7 +510,8 @@ function buildServer(api: Api, me: UserRow) {
       title: 'Move a shopping item',
       description:
         'Change where an item still to buy sits on the shopping list (the "My order" view, also the order within each ' +
-        'label): first, last, or right after another item.',
+        'label): first, last, or right after another item. The list always shows high priority first, so this orders ' +
+        'it among items of its own priority (change the priority with update_shopping_item).',
       inputSchema: {
         item: z.string().describe('Item text (or part of it) or id'),
         to: z.enum(['first', 'last', 'after']).describe('"after" needs after_item'),
@@ -500,7 +521,8 @@ function buildServer(api: Api, me: UserRow) {
     },
     tool(async (a: { item: string; to: 'first' | 'last' | 'after'; after_item?: string }) => {
       const i = await findShopping(a.item);
-      const open = (await shopping()).filter((x) => !x.bought && x.id !== i.id);
+      // In the manual order (the list shows it grouped by priority).
+      const open = (await shopping()).filter((x) => !x.bought && x.id !== i.id).sort((x, y) => x.position - y.position || x.id - y.id);
       let afterId: number | null = null;
       if (a.to === 'last') afterId = open.length ? open[open.length - 1].id : null;
       if (a.to === 'after') {
