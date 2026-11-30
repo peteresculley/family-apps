@@ -16,7 +16,11 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Rational;
 import android.util.TypedValue;
+import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.LayoutInflater;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -42,7 +46,6 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.rtsp.RtspMediaSource;
-import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 
 /**
@@ -52,6 +55,10 @@ import androidx.media3.ui.PlayerView;
  * playing while the phone is used for other things, with both streams if two are open. Back, the close button, or
  * the window's X ends it. It runs in its own task (see AndroidManifest.xml), so the app's own page stays usable
  * next to the floating window.
+ *
+ * Full screen, each picture zooms by itself: pinch to zoom, drag to move a zoomed picture, double-tap to zoom in there
+ * or, when zoomed, back out. The zoom is only for this viewing: it starts zoomed out, and goes back out for
+ * picture-in-picture or when the camera view is opened again.
  *
  * It's a baby monitor, so it must never look live when it isn't. Each stream has a watchdog that checks new video
  * frames keep arriving: after STALE_MS without one, a red "NOT LIVE" sign covers that picture. It also reconnects
@@ -76,6 +83,8 @@ public class RtspPlayerActivity extends AppCompatActivity {
     /** After a player error, wait this long before reconnecting. */
     private static final long ERROR_RETRY_MS = 2000;
     private static final long TICK_MS = 250;
+    private static final float MAX_ZOOM = 8;
+    private static final float DOUBLE_TAP_ZOOM = 2.5f;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::tick;
@@ -181,6 +190,8 @@ public class RtspPlayerActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         started = true;
+        // Coming back to the camera view starts zoomed out again.
+        for (Feed f : feeds) f.resetZoom(false);
         for (Feed f : feeds) f.open();
         handler.post(tick);
     }
@@ -197,12 +208,14 @@ public class RtspPlayerActivity extends AppCompatActivity {
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
+        for (Feed f : feeds) f.resetZoom(false); // before the window shrinks into picture-in-picture
         if (pipSupported && Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !isFinishing()) minimize();
     }
 
     @Override
     public void onPictureInPictureModeChanged(boolean inPip, Configuration newConfig) {
         super.onPictureInPictureModeChanged(inPip, newConfig);
+        for (Feed f : feeds) f.resetZoom(false);
         showPipLayout(inPip);
         // Leaving picture-in-picture while stopped means the window's X was tapped (expanding keeps it started).
         if (!inPip && getLifecycle().getCurrentState() == Lifecycle.State.CREATED) finishAndRemoveTask();
@@ -217,6 +230,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
     }
 
     private void minimize() {
+        for (Feed f : feeds) f.resetZoom(false);
         boolean ok = false;
         try {
             ok = enterPictureInPictureMode(pipParams());
@@ -286,6 +300,12 @@ public class RtspPlayerActivity extends AppCompatActivity {
         /** The stream's picture shape, width / height. */
         float ratio = 16 / 9f;
 
+        // Zoom: playerView is scaled by `zoom` around its top-left corner and moved by (panX, panY).
+        private float zoom = 1, panX = 0, panY = 0;
+        private float lastFocusX, lastFocusY;
+        private final ScaleGestureDetector pinch;
+        private final GestureDetector gestures;
+
         // Watchdog state, in SystemClock.elapsedRealtime() ms. lastFrameAt is written on the playback thread.
         private volatile long lastFrameAt;
         /** The last frame shown, or when the camera was opened if none yet. */
@@ -303,10 +323,11 @@ public class RtspPlayerActivity extends AppCompatActivity {
             this.name = name;
             Context ctx = RtspPlayerActivity.this;
             view = new FrameLayout(ctx);
-            playerView = new PlayerView(ctx);
-            playerView.setUseController(false);
-            playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
-            view.addView(playerView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            playerView = (PlayerView) LayoutInflater.from(ctx).inflate(R.layout.camera_player, view, false);
+            playerView.setPivotX(0);
+            playerView.setPivotY(0);
+            view.addView(playerView);
+            view.setClipChildren(true); // a zoomed picture stays inside its own half
 
             label = new TextView(ctx);
             label.setText(name);
@@ -336,13 +357,116 @@ public class RtspPlayerActivity extends AppCompatActivity {
             alert.addView(alertText);
             alert.setVisibility(View.GONE);
             view.addView(alert, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
-            // Tapping while it's not live reconnects straight away.
-            view.setOnClickListener((v) -> {
-                if (alert.getVisibility() == View.VISIBLE) {
-                    attempts = 0;
-                    restart();
+            pinch = new ScaleGestureDetector(ctx, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override
+                public boolean onScaleBegin(ScaleGestureDetector d) {
+                    playerView.animate().cancel();
+                    lastFocusX = d.getFocusX();
+                    lastFocusY = d.getFocusY();
+                    return true;
+                }
+
+                @Override
+                public boolean onScale(ScaleGestureDetector d) {
+                    float next = Math.max(1, Math.min(MAX_ZOOM, zoom * d.getScaleFactor()));
+                    float fx = d.getFocusX(), fy = d.getFocusY();
+                    // Keep the point under the fingers under them, and follow the fingers as they move.
+                    panX = fx - (lastFocusX - panX) * next / zoom;
+                    panY = fy - (lastFocusY - panY) * next / zoom;
+                    zoom = next;
+                    lastFocusX = fx;
+                    lastFocusY = fy;
+                    applyZoom(false);
+                    return true;
                 }
             });
+            pinch.setQuickScaleEnabled(false); // double-tap is ours
+            gestures = new GestureDetector(ctx, new GestureDetector.SimpleOnGestureListener() {
+                @Override
+                public boolean onDown(MotionEvent e) {
+                    return true;
+                }
+
+                @Override
+                public boolean onScroll(MotionEvent e1, MotionEvent e2, float dx, float dy) {
+                    if (zoom <= 1 || pinch.isInProgress() || e2.getPointerCount() > 1) return false;
+                    playerView.animate().cancel();
+                    panX -= dx;
+                    panY -= dy;
+                    applyZoom(false);
+                    return true;
+                }
+
+                @Override
+                public boolean onDoubleTap(MotionEvent e) {
+                    if (zoom > 1.01f) {
+                        resetZoom(true);
+                    } else {
+                        float x = e.getX(), y = e.getY();
+                        zoom = DOUBLE_TAP_ZOOM;
+                        panX = x - x * zoom;
+                        panY = y - y * zoom;
+                        applyZoom(true);
+                    }
+                    return true;
+                }
+
+                // Tapping while it's not live reconnects straight away.
+                @Override
+                public boolean onSingleTapConfirmed(MotionEvent e) {
+                    if (alert.getVisibility() != View.VISIBLE) return false;
+                    attempts = 0;
+                    restart();
+                    return true;
+                }
+            });
+            view.setOnTouchListener((v, e) -> {
+                if (isInPictureInPictureMode()) return false;
+                pinch.onTouchEvent(e);
+                gestures.onTouchEvent(e);
+                return true;
+            });
+            // A new size (turning the phone) keeps the zoom, kept inside the picture.
+            view.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (r - l != or - ol || b - t != ob - ot) applyZoom(false);
+            });
+        }
+
+        /** Back to the whole picture. */
+        void resetZoom(boolean animate) {
+            zoom = 1;
+            panX = 0;
+            panY = 0;
+            applyZoom(animate);
+        }
+
+        /**
+         * Shows the current zoom, first keeping it inside the video picture (not the black bars around it): a
+         * picture smaller than the view stays centred, a bigger one can't be moved past its edges.
+         */
+        private void applyZoom(boolean animate) {
+            float w = view.getWidth(), h = view.getHeight();
+            if (w > 0 && h > 0) {
+                float cw = Math.min(w, h * ratio), ch = cw / ratio; // the picture inside the view, at zoom 1
+                panX = clampPan(panX, w, (w - cw) / 2, cw);
+                panY = clampPan(panY, h, (h - ch) / 2, ch);
+            }
+            playerView.animate().cancel();
+            if (animate) {
+                playerView.animate().scaleX(zoom).scaleY(zoom).translationX(panX).translationY(panY).setDuration(200).start();
+            } else {
+                playerView.setScaleX(zoom);
+                playerView.setScaleY(zoom);
+                playerView.setTranslationX(panX);
+                playerView.setTranslationY(panY);
+            }
+        }
+
+        /** One axis: the view's size, where the picture starts in it and its size (at zoom 1). */
+        private float clampPan(float pan, float size, float start, float length) {
+            float scaled = length * zoom;
+            if (scaled <= size) return (size - scaled) / 2 - start * zoom;
+            return Math.max(size - (start + length) * zoom, Math.min(-start * zoom, pan));
         }
 
         void showPipLayout(boolean inPip) {
@@ -439,6 +563,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
                         if (size.width == 0 || size.height == 0) return;
                         ratio = size.width * size.pixelWidthHeightRatio / size.height;
                         updatePipParams();
+                        applyZoom(false);
                     }
                 }
             );
