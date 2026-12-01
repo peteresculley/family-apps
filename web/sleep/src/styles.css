@@ -138,12 +138,12 @@
 .tl-block { position: absolute; top: 1px; bottom: 1px; border-radius: 4px; min-width: 2px; box-shadow: 0 0 0 1px var(--panel); }
 .tl-block.night { background: var(--night); }
 .tl-block.nap { background: var(--nap); }
-/* A cry: a thin dark tick across the row, above the sleep blocks. */
+/* A cry: a small dot on the row's top edge, so the sleep block under it stays visible. */
 .tl-cry {
-  position: absolute; top: -2px; bottom: -2px; width: 3px; margin-left: -1.5px; border-radius: 2px;
-  background: var(--text); box-shadow: 0 0 0 1px var(--panel);
+  position: absolute; top: -2px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%;
+  background: var(--text); opacity: 0.8;
 }
-.swatch-cry { display: inline-block; width: 3px; height: 12px; border-radius: 2px; background: var(--text); }
+.swatch-cry { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--text); opacity: 0.8; }
 .cry-row .sound-icon { color: var(--text); flex-shrink: 0; }
 .cry-row .log-kind { color: var(--muted); }
 
