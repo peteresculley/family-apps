@@ -1206,6 +1206,11 @@ describe('AI assistants (OAuth + MCP)', () => {
     const { access_token: wife } = await tokensFor(['wife', 'password-2']);
     const { result } = await mcp(peter, 'tools/list');
     expect(result.tools.map((t: any) => t.name)).toEqual(expect.arrayContaining(['add_todo_items', 'log_fell_asleep', 'send_message']));
+    // ChatGPT silently leaves out tools it doesn't accept: keep descriptions within 1024 characters and schemas free of null.
+    for (const t of result.tools) {
+      expect(t.description.length, t.name).toBeLessThanOrEqual(1024);
+      expect(JSON.stringify(t.inputSchema), t.name).not.toMatch(/anyOf|"null"/);
+    }
 
     // To-do: personal lists stay private; names work instead of ids.
     await call(peter, 'create_todo_list', { title: 'Shopping', shared: true });
@@ -1295,7 +1300,7 @@ describe('AI assistants (OAuth + MCP)', () => {
       ingredients: [
         { key: 'flour', name: 'plain flour', amount: 120, unit: 'g' },
         { key: 'eggs', name: 'eggs', amount: 2 },
-        { key: 'salt', name: 'salt', amount: null, note: 'a pinch' },
+        { key: 'salt', name: 'salt', note: 'a pinch' },
       ],
       steps: [{ text: 'Whisk the {{eggs}} into the {{flour}}, then add {{salt}} and {{sugar}}.' }, { text: 'Rest the batter.', durationMin: 10, passive: true }],
     });

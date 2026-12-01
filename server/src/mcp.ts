@@ -900,23 +900,32 @@ function buildServer(api: Api, me: UserRow) {
       .max(40)
       .describe('Short unique slug that steps use to reference it: "flour", "eggs", "milk-warm"'),
     name: z.string().min(1).max(200).describe('As it should read, plural where natural: "plain flour", "eggs", "red onion"'),
-    amount: z.number().positive().nullable().describe('Number for the recipe\'s servings; null for "to taste" / "for frying"'),
+    amount: z.number().positive().optional().describe('Number for the recipe\'s servings; leave out for "to taste" / "for frying"'),
     unit: z.string().max(20).default('').describe('Metric: g, kg, ml, l, tsp, tbsp; "" for a count (3 eggs); or "clove", "can", "pinch"'),
     note: z.string().max(200).default('').describe('"room temperature", "finely chopped", "to taste"'),
     scalable: z.boolean().default(true).describe('false when it must not change with the servings (a 24 cm tin, 1 bay leaf)'),
     group: z.string().max(60).default('').describe('Optional heading for recipes with parts: "Dough", "Filling", "Sauce"'),
   });
   const stepSchema = z.object({
-    text: z.string().min(1).max(3000).describe('The step, with every ingredient written as {{key}} (or {{key|amount}} for part of it)'),
-    durationMin: z.number().min(0).nullable().default(null).describe('How long the step takes, in minutes, when that matters'),
+    text: z
+      .string()
+      .min(1)
+      .max(3000)
+      .describe(
+        "One action (or a few quick ones), short enough to read at a glance while cooking. Never write an ingredient's " +
+          'amount or name as plain text: write {{key}} (or {{key|50 g}} for part of it), so it reads naturally once ' +
+          'filled in. With flour 300 g and eggs 3, "Whisk the {{eggs}}, then fold in the {{flour}}." reads "Whisk the 3 ' +
+          'eggs, then fold in the 300 g plain flour." After a waiting step, say what to do meanwhile ("While the dough rests, …").',
+      ),
+    durationMin: z.number().min(0).optional().describe('How long the step takes, in minutes, when that matters'),
     passive: z.boolean().default(false).describe('true for waiting: resting, proving, marinating, baking, simmering unattended, chilling'),
   });
   const recipeFields = {
     title: z.string().min(1).max(200),
     description: z.string().max(2000).describe('One or two sentences: what it is and what makes it good'),
     servings: z.number().int().min(1).max(100).describe('How many servings the amounts are for'),
-    prep_min: z.number().int().min(0).nullable().describe('Hands-on time, minutes'),
-    cook_min: z.number().int().min(0).nullable().describe('Cooking/baking/waiting time, minutes'),
+    prep_min: z.number().int().min(0).max(10_000).describe('Hands-on time, minutes (0 = not given)'),
+    cook_min: z.number().int().min(0).max(10_000).describe('Cooking/baking/waiting time, minutes (0 = not given)'),
     tags: z
       .array(z.string().max(30))
       .max(20)
@@ -950,6 +959,8 @@ function buildServer(api: Api, me: UserRow) {
   const toRecipeBody = (a: any) => {
     const b: any = {};
     for (const [from, to] of RECIPE_BODY) if (a[from] !== undefined) b[to] = a[from];
+    // No null values in the tool schemas (ChatGPT can drop tools that allow them): 0 minutes means "not given".
+    for (const k of ['prepMin', 'cookMin']) if (b[k] === 0) b[k] = null;
     return b;
   };
 
@@ -958,24 +969,16 @@ function buildServer(api: Api, me: UserRow) {
     {
       title: 'Save a recipe',
       description:
-        `Save a recipe to EatWell, the family recipe app (shared by the family; it records that ${me.display_name} added it). ` +
-        'Use it when the person asks to save, add or keep a recipe, typically the version you just worked out together, ' +
-        'including every change they asked for. Write it as follows:\n' +
-        '- English, metric units (g, kg, ml, l, °C; tsp/tbsp are fine for small amounts). Amounts are for `servings`.\n' +
-        '- Every ingredient gets a short unique `key`. In the step text, NEVER write an amount or an ingredient name ' +
-        'as plain text: write {{key}}, and the app fills in the amount and name for the servings the cook chose. ' +
-        'Example: ingredients flour 300 g, eggs 3 → step "Whisk the {{eggs}}, then fold in the {{flour}}." reads ' +
-        '"Whisk the 3 eggs, then fold in the 300 g plain flour." When a step uses only part of an ingredient, ' +
-        'write {{key|amount}}: "Stir in {{sugar|50 g}}, keep the rest for the topping." Every ingredient should appear in ' +
-        'some step. Write steps so the sentence reads naturally with the amount and name inserted.\n' +
-        '- Order the steps for the shortest total time to food: start slow and passive things first (preheat the oven, ' +
-        'soak, marinate, boil water, make a dough that must rest, chill), then do the active work while they wait. ' +
-        'Mark waiting steps passive: true with durationMin, and say in the following step what to do meanwhile ' +
-        '("While the dough rests, …").\n' +
-        '- One action (or a few quick ones) per step, short enough to read at a glance while cooking.\n' +
-        '- Choose the tags yourself.\n' +
-        '- Pass image_url when there is a picture of the dish in the chat; otherwise leave it out.\n' +
-        'The result includes warnings (e.g. a {{key}} with no matching ingredient); fix them with update_recipe.',
+        `Save a recipe to EatWell, the family recipe app (it records that ${me.display_name} added it). Use it when the ` +
+        'person asks to save or keep a recipe, typically the version you worked out together, with every change they ' +
+        'asked for. Rules:\n' +
+        '- English, metric (g, kg, ml, l, °C; tsp/tbsp for small amounts). Amounts are for `servings`.\n' +
+        '- Each ingredient has a short unique `key`. Steps NEVER contain amounts or ingredient names as plain text, only ' +
+        '{{key}} or {{key|amount}}: the app fills in the amounts for the servings the cook picks. Use every ingredient.\n' +
+        '- Order steps for the shortest total time: slow and passive things first (preheat, soak, marinate, boil ' +
+        'water, rest a dough), active work while they wait. Waiting steps: passive true, with durationMin.\n' +
+        '- Choose the tags yourself. Pass image_url if the chat has a picture of the dish.\n' +
+        'Fix any warnings in the result with update_recipe.',
       inputSchema: {
         ...recipeFields,
         description: recipeFields.description.default(''),
