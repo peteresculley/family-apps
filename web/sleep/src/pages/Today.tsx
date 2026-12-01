@@ -11,9 +11,12 @@ const WAKE_WINDOW_DAYS = 14;
 
 export function Today({ child }: { child: Child }) {
   const sleeps = useStore((s) => s.sleeps[child.id]);
-  const cries = useStore((s) => s.cries);
+  const allCries = useStore((s) => s.cries);
   const now = useNow();
   const [editing, setEditing] = useState<Sleep | 'new' | null>(null);
+  // Crying alerts are hidden in the log unless ticked (not remembered).
+  const [showCries, setShowCries] = useState(false);
+  const cries = showCries ? allCries : [];
   if (!sleeps) return null;
 
   const current = sleeps.find((s) => s.endAt === null);
@@ -55,6 +58,9 @@ export function Today({ child }: { child: Child }) {
       <section className="log">
         <div className="log-head">
           <h3>Log</h3>
+          <label className="log-cries">
+            <input type="checkbox" checked={showCries} onChange={(e) => setShowCries(e.target.checked)} /> Crying
+          </label>
           <button className="ghost" onClick={() => setEditing('new')}>
             + Add a past sleep
           </button>
