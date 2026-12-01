@@ -40,10 +40,20 @@ export function listCries(db: DB, from: number, to: number): CryDTO[] {
   return toCries(db, db.prepare('SELECT * FROM cries WHERE at >= ? AND at < ? ORDER BY at, id').all(from, to) as any[]);
 }
 
-/** The camera whose name appears in the notification; the longest name wins ("Room 2" over "Room"). */
+/**
+ * The camera the notification is about. Tapo puts the camera's name in quotes at the start of the text
+ * ("Baby": Baby Crying was detected at 02:14:05am), so a quoted name decides: ours, or null if it names another camera
+ * (not a guess from the rest of the text, which says "Baby" anyway). Without quotes, the camera whose name appears
+ * as whole words, the longest name first ("Room 2" over "Room"). Names are compared ignoring case.
+ */
 export function matchCamera(cameras: { slot: 1 | 2; name: string }[], text: string): 1 | 2 | null {
-  const t = text.toLowerCase();
-  const hits = cameras.filter((c) => c.name.trim() && t.includes(c.name.trim().toLowerCase()));
+  const named = cameras.filter((c) => c.name.trim());
+  const key = (s: string) => s.trim().toLowerCase();
+  const quoted = [...text.matchAll(/["“”„«»]([^"“”„«»\n]{1,80})["“”„«»]/g)].map((m) => key(m[1]));
+  if (quoted.length) return named.find((c) => quoted.includes(key(c.name)))?.slot ?? null;
+  const t = ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+  const words = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+  const hits = named.filter((c) => words(c.name).trim() && t.includes(words(c.name)));
   hits.sort((a, b) => b.name.trim().length - a.name.trim().length);
   return hits[0]?.slot ?? null;
 }

@@ -25,6 +25,7 @@ import {
   HttpError,
 } from '../src/store.js';
 import { addDueRepeats, localToday, occurrence } from '../src/todoRepeats.js';
+import { matchCamera } from '../src/cries.js';
 
 /** Stands in for downloading recipe pictures: links ending in missing.png fail, others give an 800×600 picture. */
 async function fakeDownload(url: string) {
@@ -959,7 +960,7 @@ describe('cries', () => {
       method: 'POST',
       url: '/api/sleep/cries',
       headers: { ...cry, 'content-type': 'text/plain' },
-      payload: 'ROOM "Baby crying detected"',
+      payload: 'Baby Crying Detected\n"ROOM": Baby Crying was detected at 2:14:05am.',
     });
     expect(plain.json()).toMatchObject({ duplicate: true, cry: { cameraSlot: 1 } });
 
@@ -973,6 +974,21 @@ describe('cries', () => {
     expect((await app.inject({ method: 'DELETE', url: `/api/sleep/cries/${first.json().cry.id}`, headers: p })).statusCode).toBe(200);
     expect((await list()).json().cries).toHaveLength(2);
     expect((await app.inject({ method: 'DELETE', url: '/api/sleep/cries/999', headers: p })).statusCode).toBe(404);
+  });
+
+  it("finds the camera in Tapo's notification, even one named like the alert", () => {
+    const cams = [
+      { slot: 1 as const, name: 'Baby' },
+      { slot: 2 as const, name: 'Bedroom' },
+    ];
+    const tapo = (name: string) => `Baby Crying Detected\n"${name}": Baby Crying was detected at 02:14:05am.`;
+    expect(matchCamera(cams, tapo('Bedroom'))).toBe(2);
+    expect(matchCamera(cams, tapo('Baby'))).toBe(1);
+    expect(matchCamera(cams, tapo('Kitchen'))).toBe(null); // another camera: not guessed from "Baby Crying"
+    expect(matchCamera(cams, 'Bedroom: crying')).toBe(2); // no quotes: whole words
+    expect(matchCamera([{ slot: 1, name: 'Ada' }, { slot: 2, name: 'Room' }], 'Baby Crying Detected\n"Garden": crying')).toBe(null);
+    expect(matchCamera([{ slot: 1, name: 'Room' }, { slot: 2, name: 'Room 2' }], 'crying in room 2')).toBe(2);
+    expect(matchCamera([{ slot: 1, name: 'Room' }, { slot: 2, name: 'Ada' }], 'crying in the bedroom')).toBe(null);
   });
 
   it('a cry token only reports cries, and only a cry token does', async () => {
