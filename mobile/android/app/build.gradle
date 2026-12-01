@@ -31,16 +31,20 @@ android {
             dimension 'app'
             applicationId 'family.apps.messages'
             resValue 'string', 'app_name', 'Messages'
+            resValue 'bool', 'cry_listener', 'false'
         }
         todo {
             dimension 'app'
             applicationId 'family.apps.todo'
             resValue 'string', 'app_name', 'To-do'
+            resValue 'bool', 'cry_listener', 'false'
         }
         sleep {
             dimension 'app'
             applicationId 'family.apps.sleep'
             resValue 'string', 'app_name', 'Sleep'
+            // Only the Sleep app reads the cameras' notifications (CryListenerService).
+            resValue 'bool', 'cry_listener', 'true'
         }
     }
 

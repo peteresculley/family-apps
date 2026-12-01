@@ -108,22 +108,22 @@ What they add over the PWAs:
 
 ### Crying alerts (Sleep)
 
-Tapo-style cameras detect crying themselves but only tell their own app, as a phone notification. There's no API
-for it, so each parent's Android phone forwards that notification with [MacroDroid](https://www.macrodroid.com)
-(free):
-1. Sleep app → menu → **Crying alerts** → **Set up**. It shows an address, a header with your own cry token, and a
-   body. The token only reports cries and can't do anything else. A new token replaces the old one; **Turn off**
-   deletes it.
-2. In MacroDroid add a macro. Trigger: *Notification received* from the cameras' app, with the text containing its
-   word for crying. Action: *HTTP request*, `POST` to that address, with that header and a `text/plain` body holding
-   the notification's title and text (MacroDroid's magic text).
-3. Give each camera the same name in **Camera settings** as in the cameras' app: the server finds the camera by its
-   name in the notification.
+Tapo-style cameras detect crying themselves but only tell their own app, as a phone notification; there's no API
+for it. So the Sleep Android app reads those notifications and passes the crying ones on to the server:
+1. In the Sleep app: menu → **Crying alerts** → **Turn on**. This makes your own cry token (it can only report cries)
+   and opens Android's *Notification access* list: switch on **Sleep**. Since the APK isn't from the Play Store,
+   Android 13+ may call this a *restricted setting*: then open **App info** (button in the dialog), tap ⋮ →
+   *Allow restricted settings*, and switch it on again.
+2. Give each camera the same name in **Camera settings** as in the Tapo app: the server finds the camera by its name
+   in the notification.
+
+Only notifications from TP-Link's apps that mention crying (English, German and a few other languages) leave the
+phone. The dialog lists the last few TP-Link notifications the phone saw and whether each was passed on, to check
+the wording matches. Each parent turns it on on their own phone.
 
 Each cry appears in the Sleep log and as a tick on the Trends timeline (tap one in the log to delete a false alarm),
-and AI assistants can list them (`list_cries`). If both phones forward the same cry, it's kept once (one per camera
-every 2 minutes). Test from a computer:
-`curl -X POST -H "Authorization: Bearer pmc_…" -H "Content-Type: text/plain" -d "Nursery: Baby crying detected" https://<host>/api/sleep/cries`.
+and AI assistants can list them (`list_cries`). If both phones pass on the same cry, it's kept once (one per camera
+every 2 minutes). To test, play a crying sound near a camera.
 
 **Build** (on a laptop; needs Node 22, JDK 21 and the Android SDK, by default at `~/Android/Sdk`):
 ```bash

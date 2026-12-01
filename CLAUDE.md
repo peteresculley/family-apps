@@ -33,7 +33,7 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   buying history. A new item without labels copies them from the latest row with the same `name_key`.
 - `todoRepeats.ts`: repeating to-do items. A timer (every 5 min, plus on each change) adds an item for each rule's
   latest due date (local dates, server `TZ`), once per date, and not while the rule's previous item (`repeat_id`) is open.
-- `cries.ts`: crying detected by a camera. Phones forward the camera app's notification (MacroDroid) to
+- `cries.ts`: crying detected by a camera. The Sleep APK's `CryListenerService` (notification listener) forwards the Tapo app's notification to
   `POST /api/sleep/cries` with a per-person cry token (`pmc_…`, valid only there). The camera is matched by name,
   one cry per camera per 2 min. The Android camera player polls `GET /api/sleep/cries?since=` to flash a sign.
 - `recipes.ts`: shared recipes. Every change saves the old recipe in `recipe_versions` first. Pictures are files in
@@ -65,7 +65,8 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   the signing key on first run, and outputs `mobile/dist/<flavor>.apk`. Phones download them from the home page;
   the server serves `<data>/apks/<app>.apk` (`server/src/apks.ts`).
 - Native code in `android/app/src/main/java/family/apps/`: `MainActivity` (downloads), `RtspPlayerPlugin` +
-  `RtspPlayerActivity` (Media3 RTSP player, one or two streams stacked). The two camera addresses are stored on the
+  `RtspPlayerActivity` (Media3 RTSP player, one or two streams stacked). `CryListenerService` + `CryListenerPlugin` (Sleep flavor only, via `@bool/cry_listener`):
+  reads the Tapo app's crying notifications and POSTs them to `/api/sleep/cries` with the person's cry token. The two camera addresses are stored on the
   server (`/api/sleep/cameras`, not available to OAuth/MCP since they hold passwords) and cached in localStorage. The web side detects the app via `web/shared/native.ts`;
   keep plugin method signatures stable, since installed APKs only change when someone reinstalls.
 

@@ -1,33 +1,61 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Dialog } from '../../../shared/Dialog';
-import { api, type CryTokenInfo } from '../api';
+import { nativePlugin } from '../../../shared/native';
+import { api } from '../api';
 import { formatDate, formatTime } from '../analysis';
 
-const criesUrl = () => new URL('/api/sleep/cries', location.origin).href;
+/**
+ * The cameras detect crying themselves but only tell their own app, as a notification. The Sleep Android app can
+ * read those notifications (with the person's permission) and pass the crying ones on to the server, with this
+ * person's cry token (see mobile/…/CryListenerService.java).
+ */
+const listener = nativePlugin('CryListener');
+
+interface Status {
+  available: boolean;
+  /** Has an address and token. */
+  on: boolean;
+  /** Android's notification access granted. */
+  access: boolean;
+  recent: { at: number; title: string; text: string; status: string }[];
+}
+
 const when = (t: number) => `${formatDate(t)}, ${formatTime(t)}`;
 
-/**
- * Setting up this phone to forward the camera app's "baby crying" notifications. The cameras only tell their own
- * app, so an automation app (MacroDroid) posts each such notification here with this person's cry token.
- */
 export function CryAlertsDialog({ onClose }: { onClose: () => void }) {
-  const [info, setInfo] = useState<CryTokenInfo | null | undefined>(undefined);
-  const [secret, setSecret] = useState<string | null>(null);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [lastUsedAt, setLastUsedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    api.cryToken().then(
-      (r) => setInfo(r.token),
-      (e) => setError(e instanceof Error ? e.message : 'Could not load'),
-    );
+  const load = useCallback(async () => {
+    if (!listener) return;
+    try {
+      setStatus((await listener.status()) as Status);
+      setLastUsedAt((await api.cryToken()).token?.lastUsedAt ?? null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load');
+    }
   }, []);
 
-  async function run(f: () => Promise<void>) {
+  // Coming back from Android's settings: look again. The list of notifications seen also updates while open.
+  useEffect(() => {
+    void load();
+    const onVisible = () => document.visibilityState === 'visible' && void load();
+    document.addEventListener('visibilitychange', onVisible);
+    const timer = setInterval(load, 5000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      clearInterval(timer);
+    };
+  }, [load]);
+
+  async function run(f: () => Promise<unknown>) {
     setBusy(true);
     setError(null);
     try {
       await f();
+      await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong');
     } finally {
@@ -35,107 +63,114 @@ export function CryAlertsDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
-  const create = () =>
+  const turnOn = () =>
     run(async () => {
-      if (info && !confirm('Make a new token? The old one stops working, so update MacroDroid with the new one.')) return;
-      const r = await api.newCryToken();
-      setSecret(r.secret);
-      setInfo(r.token);
+      const { secret } = await api.newCryToken();
+      await listener!.enable({ url: new URL('/api/sleep/cries', location.origin).href, token: secret });
+      if (!status?.access) await listener!.openAccessSettings();
     });
-  const remove = () =>
+  const turnOff = () =>
     run(async () => {
-      if (!confirm('Turn off crying alerts from your phone? MacroDroid’s token stops working.')) return;
+      await listener!.disable();
       await api.deleteCryToken();
-      setSecret(null);
-      setInfo(null);
     });
 
+  if (!listener || (status && !status.available)) {
+    return (
+      <Dialog title="Crying alerts" onClose={onClose}>
+        <div className="dialog-form cry-alerts">
+          <p className="small">
+            The Sleep app on an Android phone can pass the cameras’ crying notifications on, so they show in the log and as a
+            sound sign over the camera picture. Open this in the Sleep app (install the latest one from the home page).
+          </p>
+          <div className="dialog-actions">
+            <span className="spacer" />
+            <button type="button" className="primary" onClick={onClose}>
+              OK
+            </button>
+          </div>
+        </div>
+      </Dialog>
+    );
+  }
+
+  const working = status?.on && status.access;
   return (
     <Dialog title="Crying alerts" onClose={onClose}>
       <div className="dialog-form cry-alerts">
         <p className="small">
-          When a camera hears crying, its app notifies your phone. MacroDroid (free, Android) can pass that notification
-          on, so the crying shows in the log and flashes a sound sign over the camera picture while you watch.
+          When a camera hears crying, the Tapo app notifies this phone. The Sleep app can pass that on, so the crying shows
+          in the log and flashes a sound sign over the camera picture while anyone watches. Only Tapo’s crying notifications
+          leave the phone.
         </p>
 
-        {info === undefined && !error && <p className="muted small">Loading…</p>}
-        {info === null && <p className="small">Not set up for you yet.</p>}
-        {info && (
-          <p className="small">
-            Your token was made {when(info.createdAt)}.{' '}
-            {info.lastUsedAt ? `Last cry received ${when(info.lastUsedAt)}.` : 'No cry received with it yet.'}
+        {!status ? (
+          <p className="muted small">Loading…</p>
+        ) : working ? (
+          <p className="cry-state on">
+            On for this phone.{' '}
+            <span className="muted small">{lastUsedAt ? `Last cry passed on ${when(lastUsedAt)}.` : 'No cry passed on yet.'}</span>
           </p>
+        ) : status.on ? (
+          <>
+            <p className="cry-state off">One more step: allow notification access.</p>
+            <p className="small">
+              In the list, switch on <strong>Sleep</strong>. If Android says it’s a restricted setting (or the switch is
+              greyed out): open App info, tap ⋮ at the top right, <em>Allow restricted settings</em>, then try again.
+            </p>
+            <div className="cry-buttons">
+              <button type="button" className="primary" disabled={busy} onClick={() => run(() => listener.openAccessSettings())}>
+                Notification access
+              </button>
+              <button type="button" className="ghost" disabled={busy} onClick={() => run(() => listener.openAppInfo())}>
+                App info
+              </button>
+            </div>
+          </>
+        ) : (
+          <p className="cry-state off">Off for this phone.</p>
         )}
 
-        {secret && (
-          <>
+        {status && status.recent.length > 0 && (
+          <div>
             <p className="small">
-              <strong>In MacroDroid, add a macro:</strong>
+              <strong>Recent Tapo notifications on this phone</strong>
             </p>
-            <ol className="small steps">
-              <li>
-                Trigger: <em>Notification received</em>, app: the cameras’ app, text contains the word it uses for crying
-                (e.g. <code>crying</code>).
-              </li>
-              <li>
-                Action: <em>HTTP request</em>, method <code>POST</code>, to the address below, with the header below and
-                a text body (content type <code>text/plain</code>) holding the notification’s title and text.
-              </li>
-            </ol>
-            <Copy label="Address" value={criesUrl()} />
-            <Copy label="Header" value={`Authorization: Bearer ${secret}`} />
-            <Copy label="Body" value="{notification_title} {notification}" />
-            <p className="fineprint">
-              The token is only shown now. For the body, pick the notification title and text with MacroDroid’s magic text
-              button if the names differ in your version. The
-              camera is found by its name in the notification, so give each camera the same name in Camera settings as
-              in the cameras’ app. If both phones send the same cry, it’s kept once.
-            </p>
-          </>
+            <ul className="cry-recent">
+              {status.recent.map((n) => (
+                <li key={n.at}>
+                  <span className="muted">{when(n.at)}</span> {n.title}
+                  {n.text && ` · ${n.text}`} <em className={n.status.startsWith('sent') ? 'ok' : ''}>({n.status})</em>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
+
+        <p className="fineprint">
+          The server finds the camera by its name in the notification, so give each camera the same name in Camera settings
+          as in the Tapo app. If both parents’ phones pass on the same cry, it’s kept once. Turning it on here turns it off
+          on any other phone of yours.
+        </p>
 
         {error && <p className="error">{error}</p>}
         <div className="dialog-actions">
-          {info && (
-            <button type="button" className="ghost" disabled={busy} onClick={remove}>
+          {status?.on && (
+            <button type="button" className="ghost" disabled={busy} onClick={turnOff}>
               Turn off
             </button>
           )}
           <span className="spacer" />
-          <button type="button" className="ghost" onClick={onClose}>
+          <button type="button" className={status?.on ? 'primary' : 'ghost'} onClick={onClose}>
             Close
           </button>
-          {info !== undefined && (
-            <button type="button" className="primary" disabled={busy} onClick={create}>
-              {info ? 'New token' : 'Set up'}
+          {status && !status.on && (
+            <button type="button" className="primary" disabled={busy} onClick={turnOn}>
+              Turn on
             </button>
           )}
         </div>
       </div>
     </Dialog>
-  );
-}
-
-function Copy({ label, value }: { label: string; value: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <label>
-      {label}
-      <div className="copy-row">
-        <input className="text-input" readOnly value={value} onFocus={(e) => e.currentTarget.select()} />
-        <button
-          type="button"
-          className="ghost"
-          onClick={() =>
-            navigator.clipboard?.writeText(value).then(() => {
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            })
-          }
-        >
-          {copied ? 'Copied' : 'Copy'}
-        </button>
-      </div>
-    </label>
   );
 }

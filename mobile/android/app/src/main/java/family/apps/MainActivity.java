@@ -24,6 +24,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         SplashScreen.installSplashScreen(this);
         registerPlugin(RtspPlayerPlugin.class);
+        registerPlugin(CryListenerPlugin.class);
         super.onCreate(savedInstanceState);
         getBridge().getWebView().setDownloadListener(this::download);
     }

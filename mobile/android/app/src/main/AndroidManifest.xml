@@ -38,6 +38,19 @@
             android:excludeFromRecents="true"
             android:exported="false" />
 
+        <!-- Sleep app only (@bool/cry_listener per flavor in build.gradle): passes the cameras' "baby crying"
+             notifications on to the server. Needs notification access, which the person grants in Android settings. -->
+        <service
+            android:name=".CryListenerService"
+            android:label="@string/app_name"
+            android:enabled="@bool/cry_listener"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

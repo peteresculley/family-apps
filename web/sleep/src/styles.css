@@ -159,5 +159,10 @@ th { color: var(--muted); font-weight: 600; }
 /* ---------- crying alerts ---------- */
 .cry-alerts p { margin: 0; }
 .cry-alerts .steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
-.copy-row { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
-.copy-row .text-input { flex: 1; min-width: 0; font-family: ui-monospace, monospace; font-size: 0.8rem; }
+.cry-state { font-weight: 600; }
+.cry-state.on::before { content: '● '; color: #1a9e55; }
+.cry-state.off::before { content: '● '; color: var(--muted); }
+.cry-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.cry-recent { list-style: none; margin: 4px 0 0; padding: 0; font-size: 0.78rem; display: flex; flex-direction: column; gap: 3px; }
+.cry-recent em { color: var(--muted); }
+.cry-recent em.ok { color: #1a9e55; }
