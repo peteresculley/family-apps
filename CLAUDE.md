@@ -15,6 +15,7 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 | To-do | `/t/` = Shopping, `/t/lists` = to-do lists (`/t/<id>`, repeating items `/t/<id>/repeating`) | `web/todo/` | `shopping.ts`, `todo.ts`, `todoRepeats.ts` | `shopping_items`, `todo_lists`, `todo_items`, `todo_repeats` |
 | Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts`, `cries.ts` | `children`, `sleeps`, `cameras`, `cries`, `cry_tokens` |
 | EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
+| Gigatron cart (shop) | `/api/gigatron/*` only (no frontend; used by the MCP tools) | none | `gigatron.ts` | `gigatron_accounts` |
 
 ### Server (`server/src/`, Fastify + better-sqlite3)
 - `app.ts` builds the app and registers every app's routes, `/ws`, and `sites.ts`.
@@ -41,6 +42,12 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   session cookie, so assistants can never delete. `recipeText.ts` (scaling, `{{key}}` step rendering) is imported by
   both the server and `web/recipes`. The `add_recipe` tool description in `mcp.ts` is where the AI is told how to
   write recipes (tokens, metric, step order); change it with care.
+- `gigatron.ts`: a person's cart at gigatron.rs (an electronics shop on VTEX), for the `gigatron_*` MCP tools. It
+  calls the shop's own web API on `secure.gigatron.rs` (not an official API, so it can change). Login is by an emailed
+  code (no password stored; the shop's login cookie is, and expires). Every cart change pins delivery to the
+  person's own address (stored with their account, not in the repo) by home delivery, because the shop can pick
+  another saved address. It never pays or places an order: the checkout link opens the shop's payment page.
+  Tests use a fake shop (`fakeGigatron` in the test file).
 - `sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
 - `store.ts`: shared helpers (`HttpError`, `now`, `personIds`, session pruning).
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.

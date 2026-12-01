@@ -268,6 +268,22 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX recipe_versions_recipe ON recipe_versions(recipe_id, id);
   `,
+  `
+  -- Gigatron (gigatron.rs, an electronics shop; server/src/gigatron.ts): each person's login session there, so an
+  -- assistant can fill their cart. cookies is the shop's cookie jar as JSON {name: value}; pending_* hold a login
+  -- that waits for the emailed code. address is the delivery address (JSON) the cart is always pinned to.
+  CREATE TABLE gigatron_accounts (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT,
+    cookies TEXT NOT NULL DEFAULT '{}',
+    order_form_id TEXT,
+    address TEXT,
+    pending_email TEXT,
+    pending_token TEXT,
+    pending_cookies TEXT,
+    updated_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export function openDb(file: string): DB {

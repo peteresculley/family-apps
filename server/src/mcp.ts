@@ -24,7 +24,7 @@ class ToolError extends Error {}
 // ---------- the REST API, as the caller ----------
 
 interface Api {
-  <T = any>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: object): Promise<T>;
+  <T = any>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, payload?: object): Promise<T>;
 }
 
 function apiFor(app: FastifyInstance, authorization: string): Api {
@@ -113,7 +113,7 @@ function buildServer(api: Api, me: UserRow) {
     {
       instructions:
         `Family apps for ${me.display_name}: Messages (family chat), To-do (the family shopping list, plus shared and ` +
-        `personal to-do lists), Sleep (the children's sleep log) and EatWell (the family recipes). You act as ${me.display_name}. Times are local (${zone()}); every result ` +
+        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes) and Gigatron (the person's cart at the gigatron.rs electronics shop). You act as ${me.display_name}. Times are local (${zone()}); every result ` +
         `includes "now". Lists, items, children and chats can be named instead of using ids.`,
     },
   );
@@ -1096,6 +1096,126 @@ function buildServer(api: Api, me: UserRow) {
       const keys = (r.ingredients as Ingredient[]).filter((i) => i.amount !== null && i.scalable && !skipped(i)).map((i) => i.key);
       const { added } = await api('POST', `/api/recipes/${r.id}/shopping`, { servings, keys });
       return { recipe: r.title, servings: servings ?? r.servings, added };
+    }),
+  );
+
+  // ----- Gigatron (gigatron.rs, an electronics shop) -----
+
+  const SHOP = { readOnlyHint: false, destructiveHint: false, openWorldHint: true } as const;
+  const gigatronStatus = (st: any) => ({
+    loggedIn: st.loggedIn,
+    ...(st.email && { email: st.email }),
+    ...(st.loginExpiresAt && { loginExpires: fmt(st.loginExpiresAt) }),
+    deliveryAddress: st.deliveryAddress ? `${st.deliveryAddress.street} ${st.deliveryAddress.number}, ${st.deliveryAddress.postalCode} ${st.deliveryAddress.city}` : 'not set',
+  });
+
+  server.registerTool(
+    'gigatron_login',
+    {
+      title: 'Log in to Gigatron',
+      description:
+        `Log ${me.display_name} in to their gigatron.rs account, in two steps: first with \`email\` (Gigatron emails ` +
+        'them a code), then with `code` once they tell you the code. Needed before using the cart, and again when the ' +
+        'login expires. Their password is never needed.',
+      inputSchema: {
+        email: z.string().max(200).optional().describe('Step 1: the email address of their Gigatron account'),
+        code: z.string().max(20).optional().describe('Step 2: the code from the email'),
+      },
+      annotations: SHOP,
+    },
+    tool(async ({ email, code }: { email?: string; code?: string }) => {
+      if (code) return { ...gigatronStatus(await api('POST', '/api/gigatron/login/code', { code })), next: 'Logged in.' };
+      if (!email) throw new ToolError('Give the email address first (then the code from the email).');
+      await api('POST', '/api/gigatron/login', { email });
+      return { codeSentTo: email, next: 'Ask for the code from the email, then call gigatron_login with it.' };
+    }),
+  );
+
+  server.registerTool(
+    'gigatron_set_delivery_address',
+    {
+      title: 'Set the Gigatron delivery address',
+      description:
+        "The address every Gigatron order goes to. The cart is always set to this address (home delivery), so the shop " +
+        "can't pick another saved one. Only change it when the person asks to.",
+      inputSchema: {
+        street: z.string().min(1).max(100).describe('Street name, e.g. "Knez Mihailova"'),
+        number: z.string().min(1).max(100).describe('House number, e.g. "12a"'),
+        city: z.string().min(1).max(100),
+        postal_code: z.string().min(1).max(100),
+      },
+      annotations: SHOP,
+    },
+    tool(async (a: { street: string; number: string; city: string; postal_code: string }) =>
+      gigatronStatus(await api('PUT', '/api/gigatron/address', { street: a.street, number: a.number, city: a.city, postalCode: a.postal_code })),
+    ),
+  );
+
+  server.registerTool(
+    'gigatron_search',
+    {
+      title: 'Search Gigatron',
+      description: 'Search products at gigatron.rs (an electronics shop in Serbia). Search words work best in Serbian or as brand/model names. Prices are in RSD. Use the sku to add one to the cart.',
+      inputSchema: { query: z.string().min(1).max(200).describe('e.g. "usb c kabl", "LG 55UA75006LA"') },
+      annotations: { ...READ, openWorldHint: true },
+    },
+    tool(async ({ query }: { query: string }) => api('GET', `/api/gigatron/search?q=${encodeURIComponent(query)}`)),
+  );
+
+  server.registerTool(
+    'gigatron_cart',
+    {
+      title: 'Show the Gigatron cart',
+      description: `${me.display_name}'s cart at gigatron.rs: items, totals, and the delivery address it is set to.`,
+      annotations: { ...READ, openWorldHint: true },
+    },
+    tool(async () => {
+      const r = await api('GET', '/api/gigatron/cart');
+      return { ...gigatronStatus(r), cart: r.cart };
+    }),
+  );
+
+  server.registerTool(
+    'gigatron_add_to_cart',
+    {
+      title: 'Add to the Gigatron cart',
+      description: 'Add a product (its sku, from gigatron_search) to the cart. Adding one already in the cart adds to its quantity.',
+      inputSchema: {
+        sku: z.string().regex(/^\d+$/).describe('From gigatron_search'),
+        quantity: z.number().int().min(1).max(99).default(1),
+      },
+      annotations: SHOP,
+    },
+    tool(async ({ sku, quantity }: { sku: string; quantity: number }) => api('POST', '/api/gigatron/cart/items', { sku, quantity })),
+  );
+
+  server.registerTool(
+    'gigatron_set_cart_quantity',
+    {
+      title: 'Change the Gigatron cart',
+      description: 'Set how many of a product are in the cart; 0 removes it.',
+      inputSchema: {
+        sku: z.string().regex(/^\d+$/).describe('From gigatron_cart'),
+        quantity: z.number().int().min(0).max(99),
+      },
+      annotations: SHOP,
+    },
+    tool(async ({ sku, quantity }: { sku: string; quantity: number }) => api('POST', `/api/gigatron/cart/items/${sku}`, { quantity })),
+  );
+
+  server.registerTool(
+    'gigatron_checkout_link',
+    {
+      title: 'Gigatron checkout link',
+      description:
+        "Set the cart's delivery to the person's address and give the link to Gigatron's checkout. You cannot pay or " +
+        'place the order: the person opens the link, checks the address, chooses the payment (e.g. card) and pays ' +
+        'there, approving it in their bank app. Give them the link and the total.',
+      annotations: SHOP,
+    },
+    tool(async () => {
+      const r = await api('POST', '/api/gigatron/checkout');
+      return { ...r, next: 'Open the link, check the address, pick card payment and pay.' };
     }),
   );
 

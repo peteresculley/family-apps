@@ -26,6 +26,7 @@ import {
 } from '../src/store.js';
 import { addDueRepeats, localToday, occurrence } from '../src/todoRepeats.js';
 import { matchCamera } from '../src/cries.js';
+import { sameAddress } from '../src/gigatron.js';
 
 /** Stands in for downloading recipe pictures: links ending in missing.png fail, others give an 800×600 picture. */
 async function fakeDownload(url: string) {
@@ -33,6 +34,108 @@ async function fakeDownload(url: string) {
   return sharp({ create: { width: 800, height: 600, channels: 3, background: '#e80' } }).png().toBuffer();
 }
 
+/**
+ * A stand-in for gigatron.rs (VTEX): login by emailed code (123456), product search, and one cart. Like the real
+ * shop at its worst, it switches the cart back to the first saved address and a pickup point on every cart change.
+ */
+function fakeGigatron() {
+  const jwt = `h.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 86_400 })).toString('base64url')}.s`;
+  const saved = [
+    { addressId: 'a1', addressType: 'residential', receiverName: 'P S', street: 'Wrong Street', number: '5', postalCode: '11000', city: 'Beograd', country: 'SRB' },
+    { addressId: 'a2', addressType: 'residential', receiverName: 'P S', street: 'Lipova', number: '12', postalCode: '18000', city: 'Niš', country: 'SRB' },
+  ];
+  const products: Record<string, { name: string; price: number; slug: string }> = {
+    '111': { name: 'USB kabl 2m', price: 149_900, slug: 'usb-kabl-2m' },
+    '222': { name: 'Miš bežični', price: 299_900, slug: 'mis-bezicni' },
+  };
+  const state = {
+    sentTo: [] as string[],
+    items: [] as { id: string; quantity: number }[],
+    selected: saved[0] as any,
+    logistics: [] as { selectedSla: string; selectedDeliveryChannel: string }[],
+  };
+  const slas = [
+    { id: 'pickup (G-1)', deliveryChannel: 'pickup-in-point', price: 0 },
+    { id: 'express', deliveryChannel: 'delivery', price: 50_000 },
+    { id: 'delivery', deliveryChannel: 'delivery', price: 30_000 },
+  ];
+  const shopReset = () => {
+    state.selected = saved[0];
+    state.logistics = state.items.map(() => ({ selectedSla: 'pickup (G-1)', selectedDeliveryChannel: 'pickup-in-point' }));
+  };
+  const orderForm = (loggedIn: boolean) => ({
+    orderFormId: 'of1',
+    loggedIn,
+    value: state.items.reduce((n, i) => n + products[i.id].price * i.quantity, 0),
+    items: state.items.map((i) => ({ id: i.id, name: products[i.id].name, quantity: i.quantity, price: products[i.id].price, sellingPrice: products[i.id].price, detailUrl: `/${products[i.id].slug}/p`, availability: 'available' })),
+    totalizers: [{ id: 'Items', value: state.items.reduce((n, i) => n + products[i.id].price * i.quantity, 0) }],
+    messages: [],
+    clientProfileData: { firstName: 'Peter', lastName: 'S' },
+    shippingData: {
+      availableAddresses: saved,
+      selectedAddresses: state.items.length ? [state.selected] : [],
+      logisticsInfo: state.logistics.map((l, itemIndex) => ({ itemIndex, ...l, slas })),
+    },
+  });
+  const json = (body: unknown, setCookie?: string) =>
+    new Response(JSON.stringify(body), { headers: [['content-type', 'application/json'], ...(setCookie ? [['set-cookie', setCookie]] : [])] as [string, string][] });
+
+  const fetch = async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    const cookie = String((init.headers as any)?.cookie ?? '');
+    const loggedIn = cookie.includes(`VtexIdclientAutCookie_gigatron=${jwt}`);
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body instanceof FormData ? Object.fromEntries(init.body) : {};
+    const p = url.pathname;
+    if (p === '/api/vtexid/pub/authentication/start') return json({ authenticationToken: 'tok1' }, '_vss=v1; Path=/');
+    if (p === '/api/vtexid/pub/authentication/accesskey/send') {
+      if (body.authenticationToken !== 'tok1' || !cookie.includes('_vss=v1')) return json({ error: 'bad' });
+      state.sentTo.push(body.email);
+      return json({});
+    }
+    if (p === '/api/vtexid/pub/authentication/accesskey/validate') {
+      if (body.accessKey !== '123456' || body.authenticationToken !== 'tok1' || !cookie.includes('_vss=v1')) return json({ authStatus: 'WrongCredentials' });
+      return json({ authStatus: 'Success', authCookie: { Name: 'VtexIdclientAutCookie_gigatron', Value: jwt } });
+    }
+    if (p.startsWith('/api/io/_v/api/intelligent-search/product_search')) {
+      const q = url.searchParams.get('query')!;
+      const hits = Object.entries(products).filter(([, v]) => v.name.toLowerCase().includes(q.toLowerCase()));
+      return json({
+        recordsFiltered: hits.length,
+        products: hits.map(([id, v]) => ({
+          productName: v.name,
+          brand: 'X',
+          linkText: v.slug,
+          items: [{ itemId: id, name: v.name, sellers: [{ sellerId: '1', sellerDefault: true, commertialOffer: { Price: v.price / 100, ListPrice: v.price / 100, AvailableQuantity: 5 } }] }],
+        })),
+      });
+    }
+    if (p === '/api/catalog_system/pub/products/search') {
+      const id = url.searchParams.get('fq')!.replace('skuId:', '');
+      return json(products[id] ? [{ items: [{ itemId: id, sellers: [{ sellerId: '1', sellerDefault: true }] }] }] : []);
+    }
+    if (p === '/api/checkout/pub/orderForm' || p === '/api/checkout/pub/orderForm/of1') return json(orderForm(loggedIn));
+    if (p === '/api/checkout/pub/orderForm/of1/items') {
+      for (const o of body.orderItems) state.items.push({ id: o.id, quantity: o.quantity });
+      shopReset();
+      return json(orderForm(loggedIn));
+    }
+    if (p === '/api/checkout/pub/orderForm/of1/items/update') {
+      for (const o of body.orderItems) state.items[o.index].quantity = o.quantity;
+      state.items = state.items.filter((i) => i.quantity > 0);
+      shopReset();
+      return json(orderForm(loggedIn));
+    }
+    if (p === '/api/checkout/pub/orderForm/of1/attachments/shippingData') {
+      state.selected = { addressId: 'new', ...body.selectedAddresses[0] };
+      for (const l of body.logisticsInfo ?? []) state.logistics[l.itemIndex] = { selectedSla: l.selectedSla, selectedDeliveryChannel: l.selectedDeliveryChannel };
+      return json(orderForm(loggedIn));
+    }
+    return new Response('{}', { status: 404 });
+  };
+  return { fetch: fetch as typeof globalThis.fetch, state };
+}
+
+let gigatron: ReturnType<typeof fakeGigatron>;
 let dir: string;
 let db: DB;
 let app: Awaited<ReturnType<typeof buildApp>>;
@@ -49,7 +152,8 @@ beforeEach(async () => {
     cookieSecure: false,
     maxUploadBytes: 1024 * 1024,
   };
-  app = await buildApp(db, config, { logger: false, recipes: { download: fakeDownload } });
+  gigatron = fakeGigatron();
+  app = await buildApp(db, config, { logger: false, recipes: { download: fakeDownload }, gigatronFetch: gigatron.fetch });
   const peter = await createUser(db, { username: 'peter', displayName: 'Peter', password: 'password-1' });
   const wife = await createUser(db, { username: 'wife', displayName: 'Wife', password: 'password-2' });
   const stranger = await createUser(db, { username: 'stranger', displayName: 'S', password: 'password-3' });
@@ -1327,6 +1431,75 @@ describe('AI assistants (OAuth + MCP)', () => {
     expect(result.tools.map((t: any) => t.name)).not.toContain('delete_recipe');
     const del = await app.inject({ method: 'DELETE', url: `/api/recipes/${saved.saved.id}`, headers: { authorization: `Bearer ${peter}` } });
     expect(del.statusCode).toBe(403);
+  });
+
+  it('fills the Gigatron cart, always delivering to the person\'s own address', async () => {
+    const { access_token: peter } = await tokensFor();
+    const { access_token: wife } = await tokensFor(['wife', 'password-2']);
+    expect((await call(peter, 'gigatron_cart')).error).toMatch(/Not logged in/);
+
+    // Log in by emailed code.
+    expect((await call(peter, 'gigatron_login', { email: 'peter@example.com' })).codeSentTo).toBe('peter@example.com');
+    expect(gigatron.state.sentTo).toEqual(['peter@example.com']);
+    expect((await call(peter, 'gigatron_login', { code: '000000' })).error).toBe('That code is wrong or expired');
+    expect(await call(peter, 'gigatron_login', { code: '123 456' })).toMatchObject({ loggedIn: true, email: 'peter@example.com', deliveryAddress: 'not set' });
+    expect((await call(wife, 'gigatron_cart')).error).toMatch(/Not logged in/); // each person has their own login
+
+    const found = await call(peter, 'gigatron_search', { query: 'kabl' });
+    expect(found.products).toEqual([{ sku: '111', name: 'USB kabl 2m', brand: 'X', price: expect.stringMatching(/^1\.499,00 RSD$/), available: true, url: 'https://gigatron.rs/proizvod/usb-kabl-2m' }]);
+
+    // No address yet: the cart says so, and there is no checkout link.
+    const first = await call(peter, 'gigatron_add_to_cart', { sku: '111' });
+    expect(first.cart).toMatchObject({ deliveryAddressIsYours: null, warning: expect.stringMatching(/No delivery address/) });
+    expect((await call(peter, 'gigatron_checkout_link')).error).toBe('Set your delivery address first');
+
+    await call(peter, 'gigatron_set_delivery_address', { street: 'Lipova', number: '12', city: 'Niš', postal_code: '18000' });
+    // The shop switches to the wrong saved address and a pickup point on every change; each change pins it back.
+    for (const step of [() => call(peter, 'gigatron_add_to_cart', { sku: '111', quantity: 2 }), () => call(peter, 'gigatron_add_to_cart', { sku: '222' })]) {
+      const { cart } = await step();
+      expect(cart).toMatchObject({ deliveryAddress: 'Lipova 12, 18000 Niš', deliveryAddressIsYours: true, homeDelivery: true });
+      expect(gigatron.state.selected.addressId).toBe('a2'); // the saved one, not a copy
+      expect(gigatron.state.logistics.every((l) => l.selectedSla === 'delivery')).toBe(true); // cheapest home delivery
+    }
+    let cart = (await call(peter, 'gigatron_cart')).cart;
+    expect(cart.items.map((i: any) => [i.sku, i.quantity])).toEqual([['111', 3], ['222', 1]]);
+    expect(cart.items[0].url).toBe('https://gigatron.rs/proizvod/usb-kabl-2m');
+
+    cart = (await call(peter, 'gigatron_set_cart_quantity', { sku: '222', quantity: 0 })).cart;
+    expect(cart.items.map((i: any) => i.sku)).toEqual(['111']);
+    expect(cart.deliveryAddressIsYours).toBe(true);
+    expect((await call(peter, 'gigatron_set_cart_quantity', { sku: '222', quantity: 1 })).error).toBe('That product is not in the cart');
+
+    gigatron.state.selected = { addressId: 'a1', street: 'Wrong Street', number: '5', postalCode: '11000', city: 'Beograd' };
+    const out = await call(peter, 'gigatron_checkout_link');
+    expect(out.link).toBe('https://secure.gigatron.rs/checkout/?orderFormId=of1#/payment');
+    expect(out.cart.deliveryAddress).toBe('Lipova 12, 18000 Niš');
+
+    // An address not saved in the shop account is sent as a new one, in the profile's name.
+    await call(peter, 'gigatron_set_delivery_address', { street: 'Nova', number: '1', city: 'Novi Sad', postal_code: '21000' });
+    await call(peter, 'gigatron_add_to_cart', { sku: '222' });
+    expect(gigatron.state.selected).toMatchObject({ addressId: 'new', street: 'Nova', number: '1', receiverName: 'Peter S', country: 'SRB' });
+
+    // Bots get nothing; logging out forgets the shop login.
+    const bot = createApiToken(db, ids.bot, 'test');
+    expect((await app.inject({ url: '/api/gigatron', headers: { authorization: `Bearer ${bot}` } })).statusCode).toBe(403);
+    await app.inject({ method: 'DELETE', url: '/api/gigatron/login', headers: { authorization: `Bearer ${peter}` } });
+    expect((await call(peter, 'gigatron_cart')).error).toMatch(/Not logged in/);
+  });
+});
+
+describe('gigatron addresses', () => {
+  it('matches street and house number, not just similar words', () => {
+    const want = { street: 'Lipova', number: '12', city: 'Niš', postalCode: '18000' };
+    expect(sameAddress({ street: 'Lipova', number: '12', postalCode: '18000' }, want)).toBe(true);
+    expect(sameAddress({ street: 'LIPOVA 12', number: '', postalCode: '18 000' }, want)).toBe(true);
+    expect(sameAddress({ street: 'Lipova', number: '120', postalCode: '18000' }, want)).toBe(false);
+    expect(sameAddress({ street: 'Lipova', number: '12', postalCode: '11000' }, want)).toBe(false);
+    expect(sameAddress({ street: 'Nova Lipova', number: '12', postalCode: '18000' }, want)).toBe(false);
+    expect(sameAddress({ street: 'Ulica Lipova', number: '12', postalCode: '18000' }, want)).toBe(true);
+    expect(sameAddress({ street: 'Šumska', number: '12', postalCode: '18000' }, want)).toBe(false);
+    expect(sameAddress({ street: 'Šumska', number: '3', postalCode: '18000' }, { ...want, street: 'Sumska', number: '3' })).toBe(true);
+    expect(sameAddress(null, want)).toBe(false);
   });
 });
 
