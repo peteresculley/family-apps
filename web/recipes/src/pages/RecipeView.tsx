@@ -15,7 +15,10 @@ export function RecipeView({ id }: { id: number }) {
   const [dialog, setDialog] = useState<'shopping' | 'history' | null>(null);
   const file = useRef<HTMLInputElement>(null);
 
-  useEffect(() => window.scrollTo(0, 0), [id]);
+  // Braces matter: newer Chrome's scrollTo returns a Promise, which React would take as the cleanup and crash on.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [id]);
 
   if (!recipe) {
     return (

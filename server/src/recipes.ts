@@ -395,6 +395,10 @@ export function registerRecipeRoutes(app: FastifyInstance, db: DB, hub: Hub, ima
       const image = await imageFromUrl(b.imageUrl, warnings);
       if (image) f.image = image;
       else if (b.image === null) f.image = null;
+      // Saving the editor without changing anything shouldn't fill the history with identical versions.
+      const content = (r: typeof f) =>
+        JSON.stringify([r.title, r.description, r.servings, r.prepMin, r.cookMin, r.tags, r.notes, r.ingredients, r.steps, r.image]);
+      if (content(f) === content(current)) return { recipe: current, warnings };
       db.transaction(() => {
         saveVersion(db, current, req.user!.id);
         writeRecipe(db, current.id, f, req.user!.id);

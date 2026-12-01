@@ -1394,6 +1394,9 @@ describe('recipes (EatWell)', () => {
     const edit = await app.inject({ method: 'PATCH', url: `/api/recipes/${r.id}`, headers: w, payload: { title: 'Red lentil soup', servings: 0 } });
     expect(edit.statusCode).toBe(400);
     await app.inject({ method: 'PATCH', url: `/api/recipes/${r.id}`, headers: w, payload: { title: 'Red lentil soup' } });
+    // Saving again without a change (the editor's Save) adds no version.
+    const same = await app.inject({ method: 'PATCH', url: `/api/recipes/${r.id}`, headers: p, payload: { ...r, title: 'Red lentil soup' } });
+    expect(same.statusCode).toBe(200);
     const after = (await app.inject({ url: `/api/recipes/${r.id}`, headers: p })).json().recipe;
     expect(after).toMatchObject({ title: 'Red lentil soup', addedBy: ids.peter, updatedBy: ids.wife });
 
