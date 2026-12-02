@@ -26,7 +26,6 @@ import {
 } from '../src/store.js';
 import { addDueRepeats, localToday, occurrence } from '../src/todoRepeats.js';
 import { matchCamera } from '../src/cries.js';
-import { sameAddress } from '../src/gigatron.js';
 
 /** Stands in for downloading recipe pictures: links ending in missing.png fail, others give an 800×600 picture. */
 async function fakeDownload(url: string) {
@@ -36,15 +35,11 @@ async function fakeDownload(url: string) {
 
 /**
  * A stand-in for gigatron.rs (VTEX): login by emailed code (123456), the hand-off that logs in to the site too,
- * product search, one cart, and the site's record of which cart is the account's. Like the real shop at its worst,
- * it switches the cart back to the first saved address and a pickup point on every cart change.
+ * product search, one cart, and the site's record of which cart is the account's. `attachments` records any change
+ * to the cart's delivery or payment data, which the tools leave to the shop.
  */
 function fakeGigatron() {
   const jwt = `h.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 86_400 })).toString('base64url')}.s`;
-  const saved = [
-    { addressId: 'a1', addressType: 'residential', receiverName: 'P S', street: 'Wrong Street', number: '5', postalCode: '11000', city: 'Beograd', country: 'SRB' },
-    { addressId: 'a2', addressType: 'residential', receiverName: 'P S', street: 'Lipova', number: '12', postalCode: '18000', city: 'Niš', country: 'SRB' },
-  ];
   const products: Record<string, { name: string; price: number; slug: string }> = {
     '111': { name: 'USB kabl 2m', price: 149_900, slug: 'usb-kabl-2m' },
     '222': { name: 'Miš bežični', price: 299_900, slug: 'mis-bezicni' },
@@ -56,19 +51,7 @@ function fakeGigatron() {
     /** The site refuses the hand-off (as if the shop changed how login works). */
     siteRefuses: false,
     items: [] as { id: string; quantity: number }[],
-    selected: saved[0] as any,
-    logistics: [] as { selectedSla: string; selectedDeliveryChannel: string }[],
-    payments: [] as { paymentSystem: string; value: number }[],
-  };
-  const slas = [
-    { id: 'pickup (G-1)', deliveryChannel: 'pickup-in-point', price: 0 },
-    { id: 'express', deliveryChannel: 'delivery', price: 50_000 },
-    { id: 'delivery', deliveryChannel: 'delivery', price: 30_000 },
-  ];
-  const shopReset = () => {
-    state.selected = saved[0];
-    state.logistics = state.items.map(() => ({ selectedSla: 'pickup (G-1)', selectedDeliveryChannel: 'pickup-in-point' }));
-    state.payments = [];
+    attachments: [] as string[],
   };
   const orderForm = (loggedIn: boolean) => ({
     orderFormId: 'of1',
@@ -77,16 +60,6 @@ function fakeGigatron() {
     items: state.items.map((i) => ({ id: i.id, name: products[i.id].name, quantity: i.quantity, price: products[i.id].price, sellingPrice: products[i.id].price, detailUrl: `/${products[i.id].slug}/p`, availability: 'available' })),
     totalizers: [{ id: 'Items', value: state.items.reduce((n, i) => n + products[i.id].price * i.quantity, 0) }],
     messages: [],
-    clientProfileData: { firstName: 'Peter', lastName: 'S', phone: '+381600000000' },
-    paymentData: {
-      paymentSystems: [{ id: 47, name: 'Cash' }, { id: 201, name: 'Plaćanje platnim karticama' }],
-      payments: state.payments,
-    },
-    shippingData: {
-      availableAddresses: saved,
-      selectedAddresses: state.items.length ? [state.selected] : [],
-      logisticsInfo: state.logistics.map((l, itemIndex) => ({ itemIndex, ...l, slas })),
-    },
   });
   const json = (body: unknown, setCookie?: string) =>
     new Response(JSON.stringify(body), { headers: [['content-type', 'application/json'], ...(setCookie ? [['set-cookie', setCookie]] : [])] as [string, string][] });
@@ -143,22 +116,15 @@ function fakeGigatron() {
     if (p === '/api/checkout/pub/orderForm' || p === '/api/checkout/pub/orderForm/of1') return json(orderForm(loggedIn));
     if (p === '/api/checkout/pub/orderForm/of1/items') {
       for (const o of body.orderItems) state.items.push({ id: o.id, quantity: o.quantity });
-      shopReset();
       return json(orderForm(loggedIn));
     }
     if (p === '/api/checkout/pub/orderForm/of1/items/update') {
       for (const o of body.orderItems) state.items[o.index].quantity = o.quantity;
       state.items = state.items.filter((i) => i.quantity > 0);
-      shopReset();
       return json(orderForm(loggedIn));
     }
-    if (p === '/api/checkout/pub/orderForm/of1/attachments/paymentData') {
-      state.payments = body.payments;
-      return json(orderForm(loggedIn));
-    }
-    if (p === '/api/checkout/pub/orderForm/of1/attachments/shippingData') {
-      state.selected = { addressId: 'new', ...body.selectedAddresses[0] };
-      for (const l of body.logisticsInfo ?? []) state.logistics[l.itemIndex] = { selectedSla: l.selectedSla, selectedDeliveryChannel: l.selectedDeliveryChannel };
+    if (p.startsWith('/api/checkout/pub/orderForm/of1/attachments/')) {
+      state.attachments.push(p.split('/').pop()!);
       return json(orderForm(loggedIn));
     }
     return new Response('{}', { status: 404 });
@@ -1464,7 +1430,7 @@ describe('AI assistants (OAuth + MCP)', () => {
     expect(del.statusCode).toBe(403);
   });
 
-  it('fills the Gigatron cart, always delivering to the person\'s own address', async () => {
+  it('fills the Gigatron cart and links to it, leaving delivery and payment to the shop', async () => {
     const { access_token: peter } = await tokensFor();
     const { access_token: wife } = await tokensFor(['wife', 'password-2']);
     expect((await call(peter, 'gigatron_cart')).error).toMatch(/Not logged in/);
@@ -1476,66 +1442,32 @@ describe('AI assistants (OAuth + MCP)', () => {
     gigatron.state.siteRefuses = true; // gigatron.rs itself must take the login too, or nothing claims success
     expect((await call(peter, 'gigatron_login', { code: '123456' })).error).toMatch(/gigatron\.rs didn't accept the login/);
     gigatron.state.siteRefuses = false;
-    expect(await call(peter, 'gigatron_login', { code: '123 456' })).toMatchObject({ loggedIn: true, email: 'peter@example.com', deliveryAddress: 'not set' });
+    expect(await call(peter, 'gigatron_login', { code: '123 456' })).toMatchObject({ loggedIn: true, email: 'peter@example.com' });
     expect((await call(wife, 'gigatron_cart')).error).toMatch(/Not logged in/); // each person has their own login
 
     const found = await call(peter, 'gigatron_search', { query: 'kabl' });
     expect(found.products).toEqual([{ sku: '111', name: 'USB kabl 2m', brand: 'X', price: expect.stringMatching(/^1\.499,00 RSD$/), available: true, url: 'https://gigatron.rs/proizvod/usb-kabl-2m' }]);
 
-    // No address yet: the cart says so.
-    const first = await call(peter, 'gigatron_add_to_cart', { sku: '111' });
-    expect(gigatron.state.savedCart).toBe('of1'); // the account's cart on gigatron.rs is this one
-    expect(first.cart).toMatchObject({ deliveryAddressIsYours: null, warning: expect.stringMatching(/No delivery address/) });
-
-    await call(peter, 'gigatron_set_delivery_address', { street: 'Lipova', number: '12', city: 'Niš', postal_code: '18000' });
-    // The shop switches to the wrong saved address and a pickup point on every change; each change pins it back.
-    for (const step of [() => call(peter, 'gigatron_add_to_cart', { sku: '111', quantity: 2 }), () => call(peter, 'gigatron_add_to_cart', { sku: '222' })]) {
-      const { cart } = await step();
-      expect(cart).toMatchObject({ deliveryAddress: 'Lipova 12, 18000 Niš', deliveryAddressIsYours: true, homeDelivery: true });
-      expect(gigatron.state.selected.addressId).toBe('a2'); // the saved one, not a copy
-      expect(gigatron.state.logistics.every((l) => l.selectedSla === 'delivery')).toBe(true); // cheapest home delivery
-      expect(cart).toMatchObject({ payment: 'Plaćanje platnim karticama', phoneOnFile: true }); // card, so checkout opens with it chosen
-      expect(cart.link).toBe('https://gigatron.rs/korpa'); // every cart result links to the cart
-      expect(gigatron.state.payments).toMatchObject([{ paymentSystem: '201', installments: 1 }]);
-    }
-    let cart = (await call(peter, 'gigatron_cart')).cart;
+    // Every cart result links to the cart, which is the account's cart on gigatron.rs.
+    let cart = (await call(peter, 'gigatron_add_to_cart', { sku: '111', quantity: 2 })).cart;
+    expect(gigatron.state.savedCart).toBe('of1');
+    expect(cart).toMatchObject({ link: 'https://gigatron.rs/korpa', total: expect.stringMatching(/^2\.998,00 RSD$/) });
+    await call(peter, 'gigatron_add_to_cart', { sku: '111' });
+    cart = (await call(peter, 'gigatron_add_to_cart', { sku: '222' })).cart;
     expect(cart.items.map((i: any) => [i.sku, i.quantity])).toEqual([['111', 3], ['222', 1]]);
     expect(cart.items[0].url).toBe('https://gigatron.rs/proizvod/usb-kabl-2m');
+    expect((await call(peter, 'gigatron_cart')).cart.link).toBe('https://gigatron.rs/korpa');
 
     cart = (await call(peter, 'gigatron_set_cart_quantity', { sku: '222', quantity: 0 })).cart;
     expect(cart.items.map((i: any) => i.sku)).toEqual(['111']);
-    expect(cart.deliveryAddressIsYours).toBe(true);
     expect((await call(peter, 'gigatron_set_cart_quantity', { sku: '222', quantity: 1 })).error).toBe('That product is not in the cart');
-
-    gigatron.state.selected = { addressId: 'a1', street: 'Wrong Street', number: '5', postalCode: '11000', city: 'Beograd' };
-    const shown = (await call(peter, 'gigatron_cart')).cart; // showing the cart sets the address back too
-    expect(shown).toMatchObject({ link: 'https://gigatron.rs/korpa', deliveryAddress: 'Lipova 12, 18000 Niš', payment: 'Plaćanje platnim karticama' });
-
-    // An address not saved in the shop account is sent as a new one, in the profile's name.
-    await call(peter, 'gigatron_set_delivery_address', { street: 'Nova', number: '1', city: 'Novi Sad', postal_code: '21000' });
-    await call(peter, 'gigatron_add_to_cart', { sku: '222' });
-    expect(gigatron.state.selected).toMatchObject({ addressId: 'new', street: 'Nova', number: '1', receiverName: 'Peter S', country: 'SRB' });
+    expect(gigatron.state.attachments).toEqual([]); // delivery address and payment stay as the shop's profile sets them
 
     // Bots get nothing; logging out forgets the shop login.
     const bot = createApiToken(db, ids.bot, 'test');
     expect((await app.inject({ url: '/api/gigatron', headers: { authorization: `Bearer ${bot}` } })).statusCode).toBe(403);
     await app.inject({ method: 'DELETE', url: '/api/gigatron/login', headers: { authorization: `Bearer ${peter}` } });
     expect((await call(peter, 'gigatron_cart')).error).toMatch(/Not logged in/);
-  });
-});
-
-describe('gigatron addresses', () => {
-  it('matches street and house number, not just similar words', () => {
-    const want = { street: 'Lipova', number: '12', city: 'Niš', postalCode: '18000' };
-    expect(sameAddress({ street: 'Lipova', number: '12', postalCode: '18000' }, want)).toBe(true);
-    expect(sameAddress({ street: 'LIPOVA 12', number: '', postalCode: '18 000' }, want)).toBe(true);
-    expect(sameAddress({ street: 'Lipova', number: '120', postalCode: '18000' }, want)).toBe(false);
-    expect(sameAddress({ street: 'Lipova', number: '12', postalCode: '11000' }, want)).toBe(false);
-    expect(sameAddress({ street: 'Nova Lipova', number: '12', postalCode: '18000' }, want)).toBe(false);
-    expect(sameAddress({ street: 'Ulica Lipova', number: '12', postalCode: '18000' }, want)).toBe(true);
-    expect(sameAddress({ street: 'Šumska', number: '12', postalCode: '18000' }, want)).toBe(false);
-    expect(sameAddress({ street: 'Šumska', number: '3', postalCode: '18000' }, { ...want, street: 'Sumska', number: '3' })).toBe(true);
-    expect(sameAddress(null, want)).toBe(false);
   });
 });
 

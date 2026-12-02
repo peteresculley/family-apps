@@ -1106,7 +1106,6 @@ function buildServer(api: Api, me: UserRow) {
     loggedIn: st.loggedIn,
     ...(st.email && { email: st.email }),
     ...(st.loginExpiresAt && { loginExpires: fmt(st.loginExpiresAt) }),
-    deliveryAddress: st.deliveryAddress ? `${st.deliveryAddress.street} ${st.deliveryAddress.number}, ${st.deliveryAddress.postalCode} ${st.deliveryAddress.city}` : 'not set',
   });
 
   server.registerTool(
@@ -1132,26 +1131,6 @@ function buildServer(api: Api, me: UserRow) {
   );
 
   server.registerTool(
-    'gigatron_set_delivery_address',
-    {
-      title: 'Set the Gigatron delivery address',
-      description:
-        "The address every Gigatron order goes to. The cart is always set to this address (home delivery), so the shop " +
-        "can't pick another saved one. Only change it when the person asks to.",
-      inputSchema: {
-        street: z.string().min(1).max(100).describe('Street name, e.g. "Knez Mihailova"'),
-        number: z.string().min(1).max(100).describe('House number, e.g. "12a"'),
-        city: z.string().min(1).max(100),
-        postal_code: z.string().min(1).max(100),
-      },
-      annotations: SHOP,
-    },
-    tool(async (a: { street: string; number: string; city: string; postal_code: string }) =>
-      gigatronStatus(await api('PUT', '/api/gigatron/address', { street: a.street, number: a.number, city: a.city, postalCode: a.postal_code })),
-    ),
-  );
-
-  server.registerTool(
     'gigatron_search',
     {
       title: 'Search Gigatron',
@@ -1167,12 +1146,10 @@ function buildServer(api: Api, me: UserRow) {
     {
       title: 'Show the Gigatron cart',
       description:
-        `${me.display_name}'s cart at gigatron.rs: items, totals, delivery address and payment (setting them to their ` +
-        'address and card payment again if the shop changed them). ' +
-        'Every result has `link`, their cart on gigatron.rs: always give it with the total. There they confirm the ' +
-        'checkout steps (courier delivery, their address and card payment are already chosen) and pay, approving it in ' +
-        'their bank app. You cannot pay or place the order. Mention it if phoneOnFile is false or there is a warning.',
-      annotations: SHOP,
+        `${me.display_name}'s cart at gigatron.rs: items and totals. ` +
+        'Every result has `link`, their cart on gigatron.rs: always give it with the total. There they check out ' +
+        '(delivery and payment as set in their Gigatron profile) and pay. You cannot pay or place the order.',
+      annotations: { ...READ, openWorldHint: true },
     },
     tool(async () => {
       const r = await api('GET', '/api/gigatron/cart');
@@ -1186,9 +1163,8 @@ function buildServer(api: Api, me: UserRow) {
       title: 'Add to the Gigatron cart',
       description:
         'Add a product (its sku, from gigatron_search) to the cart. Adding one already in the cart adds to its quantity. ' +
-        'Every result has `link`, their cart on gigatron.rs: always give it with the total. There they confirm the ' +
-        'checkout steps (courier delivery, their address and card payment are already chosen) and pay, approving it in ' +
-        'their bank app. You cannot pay or place the order. Mention it if phoneOnFile is false or there is a warning.',
+        'Every result has `link`, their cart on gigatron.rs: always give it with the total. There they check out ' +
+        '(delivery and payment as set in their Gigatron profile) and pay. You cannot pay or place the order.',
       inputSchema: {
         sku: z.string().regex(/^\d+$/).describe('From gigatron_search'),
         quantity: z.number().int().min(1).max(99).default(1),

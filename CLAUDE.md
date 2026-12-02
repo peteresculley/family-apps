@@ -43,11 +43,11 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   both the server and `web/recipes`. The `add_recipe` tool description in `mcp.ts` is where the AI is told how to
   write recipes (tokens, metric, step order); change it with care.
 - `gigatron.ts`: a person's cart at gigatron.rs (an electronics shop on VTEX), for the `gigatron_*` MCP tools. It
-  calls the shop's own web API on `secure.gigatron.rs` (not an official API, so it can change). Login is by an emailed
-  code (no password stored; the shop's login cookie is, and expires). Every cart change pins delivery to the
-  person's own address (stored with their account, not in the repo) by home delivery, because the shop can pick
-  another saved address. It never pays or places an order: every cart result has `link` (gigatron.rs/korpa), where the person confirms and pays.
-  Tests use a fake shop (`fakeGigatron` in the test file).
+  calls the shop's own web APIs (`secure.gigatron.rs` and the site's `/api/*`; not official, so they can change).
+  Login is by an emailed code (no password stored; the shop's login cookies are, and expire), then the browser's
+  hand-off to gigatron.rs. The cart is the account's own cart on the site (`/api/cart/saved`). Delivery address and
+  payment are left to the person's Gigatron profile. It never pays or places an order: every cart result has `link`
+  (gigatron.rs/korpa), where the person checks out and pays. Tests use a fake shop (`fakeGigatron` in the test file).
 - `sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
 - `store.ts`: shared helpers (`HttpError`, `now`, `personIds`, session pruning).
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.

@@ -284,6 +284,10 @@ const MIGRATIONS: string[] = [
     updated_at INTEGER NOT NULL
   );
   `,
+  `
+  -- Gigatron: the delivery address is left to the shop (the person's profile there), so it is no longer kept here.
+  ALTER TABLE gigatron_accounts DROP COLUMN address;
+  `,
 ];
 
 export function openDb(file: string): DB {

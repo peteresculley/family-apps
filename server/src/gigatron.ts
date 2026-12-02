@@ -13,37 +13,25 @@ import { HttpError, now } from './store.js';
 //   code, the same hand-off a browser does (secure.gigatron.rs/headless-login/complete) logs in to gigatron.rs too.
 // - The person's cart is the one gigatron.rs keeps for their account (/api/cart/saved), so it is the cart they see
 //   on the site and in the app. A VTEX cart made here would be a separate one nobody sees.
-// - Every cart change pins delivery to the person's own address (set once), because the shop's checkout can
-//   otherwise pick a different saved address. Home delivery, never a pickup point.
 // - Paying is never done here: every cart result carries `link`, the cart page on gigatron.rs, where the person
-//   checks out and pays (card with 3-D Secure in their bank app). Nothing here can place an order. Card payment is
-//   preselected in the cart, so the site's checkout steps (delivery, address, payment) open already filled in and
-//   only need confirming. (Not VTEX's own checkout pages: those are an untranslated leftover the site doesn't use.)
+//   checks out and pays (card with 3-D Secure in their bank app). Nothing here can place an order. Delivery address,
+//   delivery method and payment are left to the shop, which fills them in from the person's Gigatron profile. (Not
+//   VTEX's own checkout pages: those are an untranslated leftover the site doesn't use.)
 
 const BASE = 'https://secure.gigatron.rs';
 const SHOP = 'https://gigatron.rs';
 const HANDOFF = `${BASE}/headless-login/complete?env=production&path=%2F`;
-/** "Plaćanje platnim karticama": paying by card (any bank) on the payment page the shop's checkout leads to. */
-const CARD_PAYMENT = '201';
 const ACCOUNT = 'gigatron';
 const AUTH_COOKIE = `VtexIdclientAutCookie_${ACCOUNT}`;
 const USER_AGENT = 'Mozilla/5.0 (compatible; family-apps)';
 
 export type Fetch = typeof fetch;
 
-export interface GigatronAddress {
-  street: string;
-  number: string;
-  city: string;
-  postalCode: string;
-}
-
 interface AccountRow {
   user_id: number;
   email: string | null;
   cookies: string;
   order_form_id: string | null;
-  address: string | null;
   pending_email: string | null;
   pending_token: string | null;
   pending_cookies: string | null;
@@ -149,46 +137,13 @@ export function loginExpiry(jar: Jar): number | null {
   }
 }
 
-// ---------- addresses ----------
-
-const norm = (s: unknown) =>
-  String(s ?? '')
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .replace(/đ/gi, 'dj')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-
-/**
- * Whether a shop address is the wanted one: same postal code, and the same words for street + house number
- * (ignoring "ulica"/"ul." and how they are split between the two fields). So "Lipova" + "12" matches "LIPOVA 12",
- * but not "Lipova 120" or "Nova Lipova 12".
- */
-export function sameAddress(a: any, want: GigatronAddress): boolean {
-  if (!a || norm(a.postalCode).replace(/ /g, '') !== norm(want.postalCode).replace(/ /g, '')) return false;
-  const words = (s: string) => [...new Set(norm(s).split(' ').filter((w) => w && w !== 'ulica' && w !== 'ul'))].sort().join(' ');
-  return words(`${a.street ?? ''} ${a.number ?? ''}`) === words(`${want.street} ${want.number}`);
-}
-
-const addressText = (a: any) => (a ? `${[a.street, a.number].filter(Boolean).join(' ')}, ${a.postalCode ?? ''} ${a.city ?? ''}`.trim() : null);
-
 // ---------- results ----------
 
 /** Prices from the shop are in para (1/100 dinar). */
 const rsd = (para: number | null | undefined) =>
   para === null || para === undefined ? null : `${(para / 100).toLocaleString('sr-Latn-RS', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} RSD`;
 
-function paymentName(of: any): string | null {
-  const id = of.paymentData?.payments?.[0]?.paymentSystem;
-  if (id === undefined || id === null || id === '') return null;
-  return of.paymentData?.paymentSystems?.find((p: any) => String(p.id) === String(id))?.name ?? String(id);
-}
-
-function cartOut(of: any, want: GigatronAddress | null) {
-  const sd = of.shippingData;
-  const selected = sd?.selectedAddresses?.[0] ?? null;
-  const logistics: any[] = sd?.logisticsInfo ?? [];
+function cartOut(of: any) {
   const totals = Object.fromEntries((of.totalizers ?? []).map((t: any) => [t.id, t.value]));
   return {
     items: (of.items ?? []).map((i: any) => ({
@@ -203,12 +158,7 @@ function cartOut(of: any, want: GigatronAddress | null) {
     itemsTotal: rsd(totals.Items ?? 0),
     shipping: rsd(totals.Shipping ?? 0),
     total: rsd(of.value ?? 0),
-    deliveryAddress: addressText(selected),
-    deliveryAddressIsYours: want ? sameAddress(selected, want) : null,
-    homeDelivery: logistics.length ? logistics.every((l) => l.selectedDeliveryChannel === 'delivery' && l.selectedSla) : null,
-    payment: paymentName(of),
     ...((of.items ?? []).length > 0 && { link: `${SHOP}/korpa` }),
-    phoneOnFile: !!of.clientProfileData?.phone,
     ...(of.messages?.length && { shopMessages: of.messages.map((m: any) => m.text) }),
   };
 }
@@ -252,7 +202,6 @@ export function registerGigatronRoutes(app: FastifyInstance, db: DB, opts: { fet
       userId,
     );
   };
-  const addressOf = (r: AccountRow | undefined): GigatronAddress | null => (r?.address ? JSON.parse(r.address) : null);
 
   function status(r: AccountRow | undefined) {
     const jar: Jar = r ? JSON.parse(r.cookies) : {};
@@ -263,7 +212,6 @@ export function registerGigatronRoutes(app: FastifyInstance, db: DB, opts: { fet
       email: loggedIn ? r!.email : null,
       loginExpiresAt: loggedIn ? expires : null,
       waitingForCode: !!r?.pending_token,
-      deliveryAddress: addressOf(r),
     };
   }
 
@@ -297,68 +245,6 @@ export function registerGigatronRoutes(app: FastifyInstance, db: DB, opts: { fet
     return of;
   }
 
-  /**
-   * Delivery to the person's own address, by home delivery. Uses the matching address saved in the shop account
-   * when there is one (else a new one with the profile's name), sends it, and checks the shop kept it.
-   */
-  async function pinAddress(s: ReturnType<typeof session>, of: any) {
-    const want = addressOf(s.r);
-    if (!want || !(of.items ?? []).length) return of;
-    const url = `/api/checkout/pub/orderForm/${encodeURIComponent(of.orderFormId)}/attachments/shippingData`;
-    const sd = of.shippingData ?? {};
-    const current = sd.selectedAddresses?.[0];
-    const homeDelivery = (sd.logisticsInfo ?? []).every((l: any) => l.selectedDeliveryChannel === 'delivery' && l.selectedSla);
-    if (sameAddress(current, want) && homeDelivery) return of;
-
-    const saved = (sd.availableAddresses ?? []).find((a: any) => sameAddress(a, want));
-    const profile = of.clientProfileData ?? {};
-    const address = saved
-      ? { ...saved }
-      : {
-          addressType: 'residential',
-          receiverName: [profile.firstName, profile.lastName].filter(Boolean).join(' ') || null,
-          street: want.street,
-          number: want.number,
-          city: want.city,
-          postalCode: want.postalCode,
-          country: 'SRB',
-        };
-    let next = await shop(s.jar, 'POST', url, { json: { clearAddressIfPostalCodeNotFound: false, selectedAddresses: [address] } });
-    // Home delivery (not a pickup point or parcel locker): the cheapest "delivery" option for each item.
-    const logisticsInfo = (next.shippingData?.logisticsInfo ?? []).map((l: any) => {
-      const options = (l.slas ?? []).filter((o: any) => o.deliveryChannel === 'delivery').sort((a: any, b: any) => a.price - b.price);
-      return { itemIndex: l.itemIndex, selectedDeliveryChannel: 'delivery', selectedSla: options[0]?.id ?? null };
-    });
-    if (logisticsInfo.some((l: any) => !l.selectedSla)) throw new HttpError(502, 'Gigatron offers no home delivery for something in the cart.');
-    next = await shop(s.jar, 'POST', url, {
-      json: { clearAddressIfPostalCodeNotFound: false, selectedAddresses: next.shippingData.selectedAddresses, logisticsInfo },
-    });
-    s.persist();
-    if (!sameAddress(next.shippingData?.selectedAddresses?.[0], want)) {
-      throw new HttpError(502, `Gigatron didn't keep the delivery address (it shows ${addressText(next.shippingData?.selectedAddresses?.[0]) ?? 'none'}). Check the cart on the site.`);
-    }
-    return next;
-  }
-
-  /**
-   * Card payment for the whole total, so the site's payment step opens with it chosen. Sent again whenever the
-   * total changed (the shop drops it then).
-   */
-  async function pinPayment(s: ReturnType<typeof session>, of: any) {
-    if (!(of.items ?? []).length) return of;
-    if (!(of.paymentData?.paymentSystems ?? []).some((p: any) => String(p.id) === CARD_PAYMENT)) return of;
-    const current = of.paymentData?.payments ?? [];
-    if (current.length === 1 && String(current[0].paymentSystem) === CARD_PAYMENT && current[0].value === of.value) return of;
-    const next = await shop(s.jar, 'POST', `/api/checkout/pub/orderForm/${encodeURIComponent(of.orderFormId)}/attachments/paymentData`, {
-      json: { payments: [{ paymentSystem: CARD_PAYMENT, installments: 1, referenceValue: of.value, value: of.value }] },
-    });
-    s.persist();
-    return next;
-  }
-  /** Delivery to the person's address, then card payment for the resulting total. */
-  const prepare = async (s: ReturnType<typeof session>, of: any) => pinPayment(s, await pinAddress(s, of));
-
-  const withCart = (of: any, r: AccountRow) => ({ ...cartOut(of, addressOf(r)), ...(!addressOf(r) && { warning: 'No delivery address set yet: set it before checking out, or the shop may pick another saved address.' }) });
 
   // ----- account -----
 
@@ -422,23 +308,6 @@ export function registerGigatronRoutes(app: FastifyInstance, db: DB, opts: { fet
     return status(row(req.user!.id));
   });
 
-  app.put<{ Body: Partial<Record<keyof GigatronAddress, unknown>> }>('/api/gigatron/address', auth, async (req, reply) => {
-    try {
-      const b = req.body ?? {};
-      const field = (k: keyof GigatronAddress) => {
-        const v = typeof b[k] === 'string' ? (b[k] as string).trim() : typeof b[k] === 'number' ? String(b[k]) : '';
-        if (!v || v.length > 100) throw new HttpError(400, `Give the address's ${k === 'postalCode' ? 'postal code' : k}`);
-        return v;
-      };
-      const address: GigatronAddress = { street: field('street'), number: field('number'), city: field('city'), postalCode: field('postalCode') };
-      ensureRow(req.user!.id);
-      save(req.user!.id, { address: JSON.stringify(address) });
-      return status(row(req.user!.id));
-    } catch (err) {
-      return fail(reply, err);
-    }
-  });
-
   // ----- shopping -----
 
   app.get<{ Querystring: { q?: string } }>('/api/gigatron/search', auth, async (req, reply) => {
@@ -471,7 +340,7 @@ export function registerGigatronRoutes(app: FastifyInstance, db: DB, opts: { fet
   app.get('/api/gigatron/cart', auth, async (req, reply) => {
     try {
       const s = session(req.user!.id);
-      return { ...status(s.r), cart: withCart(await prepare(s, await cart(s)), s.r) };
+      return { ...status(s.r), cart: cartOut(await cart(s)) };
     } catch (err) {
       return fail(reply, err);
     }
@@ -506,7 +375,7 @@ export function registerGigatronRoutes(app: FastifyInstance, db: DB, opts: { fet
         }
       }
       s.persist();
-      return { cart: withCart(await prepare(s, of), s.r) };
+      return { cart: cartOut(of) };
     } catch (err) {
       return fail(reply, err);
     }
@@ -525,7 +394,7 @@ export function registerGigatronRoutes(app: FastifyInstance, db: DB, opts: { fet
         json: { orderItems: [{ index, quantity }] },
       });
       s.persist();
-      return { cart: withCart(await prepare(s, of), s.r) };
+      return { cart: cartOut(of) };
     } catch (err) {
       return fail(reply, err);
     }
