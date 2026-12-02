@@ -15,10 +15,10 @@ import { HttpError, now } from './store.js';
 //   on the site and in the app. A VTEX cart made here would be a separate one nobody sees.
 // - Every cart change pins delivery to the person's own address (set once), because the shop's checkout can
 //   otherwise pick a different saved address. Home delivery, never a pickup point.
-// - Paying is never done here: the checkout link opens the shop's payment page, where the person pays (card with
-//   3-D Secure in their bank app). Nothing here can place an order. Card payment is preselected in the cart, so
-//   the site's checkout steps (delivery, address, payment) open already filled in and only need confirming. The link is the site's cart page, not VTEX's
-//   own checkout pages (those are an untranslated leftover the site doesn't use).
+// - Paying is never done here: every cart result carries `link`, the cart page on gigatron.rs, where the person
+//   checks out and pays (card with 3-D Secure in their bank app). Nothing here can place an order. Card payment is
+//   preselected in the cart, so the site's checkout steps (delivery, address, payment) open already filled in and
+//   only need confirming. (Not VTEX's own checkout pages: those are an untranslated leftover the site doesn't use.)
 
 const BASE = 'https://secure.gigatron.rs';
 const SHOP = 'https://gigatron.rs';
@@ -207,6 +207,7 @@ function cartOut(of: any, want: GigatronAddress | null) {
     deliveryAddressIsYours: want ? sameAddress(selected, want) : null,
     homeDelivery: logistics.length ? logistics.every((l) => l.selectedDeliveryChannel === 'delivery' && l.selectedSla) : null,
     payment: paymentName(of),
+    ...((of.items ?? []).length > 0 && { link: `${SHOP}/korpa` }),
     phoneOnFile: !!of.clientProfileData?.phone,
     ...(of.messages?.length && { shopMessages: of.messages.map((m: any) => m.text) }),
   };
@@ -357,7 +358,7 @@ export function registerGigatronRoutes(app: FastifyInstance, db: DB, opts: { fet
   /** Delivery to the person's address, then card payment for the resulting total. */
   const prepare = async (s: ReturnType<typeof session>, of: any) => pinPayment(s, await pinAddress(s, of));
 
-  const withCart = (of: any, r: AccountRow) => ({ ...cartOut(of, addressOf(r)), ...(!addressOf(r) && { warning: 'No delivery address set yet: set one before checking out.' }) });
+  const withCart = (of: any, r: AccountRow) => ({ ...cartOut(of, addressOf(r)), ...(!addressOf(r) && { warning: 'No delivery address set yet: set it before checking out, or the shop may pick another saved address.' }) });
 
   // ----- account -----
 
@@ -470,7 +471,7 @@ export function registerGigatronRoutes(app: FastifyInstance, db: DB, opts: { fet
   app.get('/api/gigatron/cart', auth, async (req, reply) => {
     try {
       const s = session(req.user!.id);
-      return { ...status(s.r), cart: withCart(await cart(s), s.r) };
+      return { ...status(s.r), cart: withCart(await prepare(s, await cart(s)), s.r) };
     } catch (err) {
       return fail(reply, err);
     }
@@ -525,24 +526,6 @@ export function registerGigatronRoutes(app: FastifyInstance, db: DB, opts: { fet
       });
       s.persist();
       return { cart: withCart(await prepare(s, of), s.r) };
-    } catch (err) {
-      return fail(reply, err);
-    }
-  });
-
-  // The link to the cart on gigatron.rs (the person's own account cart), with delivery pinned to their address
-  // first. They go on to checkout and pay there.
-  app.post('/api/gigatron/checkout', auth, async (req, reply) => {
-    try {
-      const s = session(req.user!.id);
-      if (!addressOf(s.r)) throw new HttpError(400, 'Set your delivery address first');
-      let of = await cart(s);
-      if (!(of.items ?? []).length) throw new HttpError(400, 'The cart is empty');
-      of = await prepare(s, of);
-      return {
-        link: `${SHOP}/korpa`,
-        cart: withCart(of, s.r),
-      };
     } catch (err) {
       return fail(reply, err);
     }

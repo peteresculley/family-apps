@@ -1482,11 +1482,10 @@ describe('AI assistants (OAuth + MCP)', () => {
     const found = await call(peter, 'gigatron_search', { query: 'kabl' });
     expect(found.products).toEqual([{ sku: '111', name: 'USB kabl 2m', brand: 'X', price: expect.stringMatching(/^1\.499,00 RSD$/), available: true, url: 'https://gigatron.rs/proizvod/usb-kabl-2m' }]);
 
-    // No address yet: the cart says so, and there is no checkout link.
+    // No address yet: the cart says so.
     const first = await call(peter, 'gigatron_add_to_cart', { sku: '111' });
     expect(gigatron.state.savedCart).toBe('of1'); // the account's cart on gigatron.rs is this one
     expect(first.cart).toMatchObject({ deliveryAddressIsYours: null, warning: expect.stringMatching(/No delivery address/) });
-    expect((await call(peter, 'gigatron_checkout_link')).error).toBe('Set your delivery address first');
 
     await call(peter, 'gigatron_set_delivery_address', { street: 'Lipova', number: '12', city: 'Niš', postal_code: '18000' });
     // The shop switches to the wrong saved address and a pickup point on every change; each change pins it back.
@@ -1496,6 +1495,7 @@ describe('AI assistants (OAuth + MCP)', () => {
       expect(gigatron.state.selected.addressId).toBe('a2'); // the saved one, not a copy
       expect(gigatron.state.logistics.every((l) => l.selectedSla === 'delivery')).toBe(true); // cheapest home delivery
       expect(cart).toMatchObject({ payment: 'Plaćanje platnim karticama', phoneOnFile: true }); // card, so checkout opens with it chosen
+      expect(cart.link).toBe('https://gigatron.rs/korpa'); // every cart result links to the cart
       expect(gigatron.state.payments).toMatchObject([{ paymentSystem: '201', installments: 1 }]);
     }
     let cart = (await call(peter, 'gigatron_cart')).cart;
@@ -1508,9 +1508,8 @@ describe('AI assistants (OAuth + MCP)', () => {
     expect((await call(peter, 'gigatron_set_cart_quantity', { sku: '222', quantity: 1 })).error).toBe('That product is not in the cart');
 
     gigatron.state.selected = { addressId: 'a1', street: 'Wrong Street', number: '5', postalCode: '11000', city: 'Beograd' };
-    const out = await call(peter, 'gigatron_checkout_link');
-    expect(out.link).toBe('https://gigatron.rs/korpa');
-    expect(out.cart.deliveryAddress).toBe('Lipova 12, 18000 Niš');
+    const shown = (await call(peter, 'gigatron_cart')).cart; // showing the cart sets the address back too
+    expect(shown).toMatchObject({ link: 'https://gigatron.rs/korpa', deliveryAddress: 'Lipova 12, 18000 Niš', payment: 'Plaćanje platnim karticama' });
 
     // An address not saved in the shop account is sent as a new one, in the profile's name.
     await call(peter, 'gigatron_set_delivery_address', { street: 'Nova', number: '1', city: 'Novi Sad', postal_code: '21000' });

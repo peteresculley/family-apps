@@ -150,9 +150,9 @@ send messages, and save, find, change and shop for recipes (not delete them). Ea
 
 It can also fill your cart at **gigatron.rs**: say "log me in to Gigatron with <email>" (the shop emails a code;
 tell it the code), "set my Gigatron delivery address to <street number, postal code city>" once, then "find a USB-C
-cable on Gigatron and add it to my cart". Every cart change sets delivery to that address. "Give me the Gigatron
-checkout link" returns a link where you check the cart and pay yourself (card payments need approval in your bank
-app). It can never pay or place an order. The shop's login lasts a limited time; log in again when it says so.
+cable on Gigatron and add it to my cart". Every cart change sets delivery to that address. Each answer includes the link to
+your cart on gigatron.rs, with courier delivery, your address and card payment already chosen: confirm the steps and
+pay yourself (card payments need approval in your bank app). It can never pay or place an order. The shop's login lasts a limited time; log in again when it says so.
 
 **Claude** (any plan; Free allows one custom connector):
 1. On claude.ai go to **Customize → Connectors → + Add → Add custom connector**. Give it a name (e.g. "Family") and
