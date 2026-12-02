@@ -35,8 +35,9 @@ async function fakeDownload(url: string) {
 }
 
 /**
- * A stand-in for gigatron.rs (VTEX): login by emailed code (123456), product search, and one cart. Like the real
- * shop at its worst, it switches the cart back to the first saved address and a pickup point on every cart change.
+ * A stand-in for gigatron.rs (VTEX): login by emailed code (123456), the hand-off that logs in to the site too,
+ * product search, one cart, and the site's record of which cart is the account's. Like the real shop at its worst,
+ * it switches the cart back to the first saved address and a pickup point on every cart change.
  */
 function fakeGigatron() {
   const jwt = `h.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 86_400 })).toString('base64url')}.s`;
@@ -50,6 +51,10 @@ function fakeGigatron() {
   };
   const state = {
     sentTo: [] as string[],
+    /** The cart gigatron.rs shows for the account. */
+    savedCart: null as string | null,
+    /** The site refuses the hand-off (as if the shop changed how login works). */
+    siteRefuses: false,
     items: [] as { id: string; quantity: number }[],
     selected: saved[0] as any,
     logistics: [] as { selectedSla: string; selectedDeliveryChannel: string }[],
@@ -84,8 +89,24 @@ function fakeGigatron() {
     const url = new URL(String(input));
     const cookie = String((init.headers as any)?.cookie ?? '');
     const loggedIn = cookie.includes(`VtexIdclientAutCookie_gigatron=${jwt}`);
+    const onSite = cookie.includes('site_auth=yes');
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body instanceof FormData ? Object.fromEntries(init.body) : {};
     const p = url.pathname;
+    const redirect = (location: string, setCookie?: string) =>
+      new Response(null, { status: 302, headers: [['location', location], ...(setCookie ? [['set-cookie', setCookie]] : [])] as [string, string][] });
+    if (url.hostname === 'gigatron.rs') {
+      if (p === '/api/auth/handoff') return url.searchParams.get('t') === 'ok' && !state.siteRefuses ? redirect('/', 'site_auth=yes; Path=/; Domain=.gigatron.rs') : redirect('/');
+      if (p === '/') return new Response('<html></html>');
+      if (p === '/api/auth/bootstrap') return json({ status: 'ok' });
+      if (p === '/api/session') return json({ user: { status: 'ok', data: { authenticated: onSite } } });
+      if (p === '/api/cart/saved') {
+        if (!onSite) return json({ orderFormId: null });
+        if (init.method === 'POST') state.savedCart = body.orderFormId;
+        return json({ orderFormId: state.savedCart });
+      }
+      return new Response('{}', { status: 404 });
+    }
+    if (p === '/headless-login/complete') return redirect(`https://gigatron.rs/api/auth/handoff?t=${loggedIn ? 'ok' : 'no'}`);
     if (p === '/api/vtexid/pub/authentication/start') return json({ authenticationToken: 'tok1' }, '_vss=v1; Path=/');
     if (p === '/api/vtexid/pub/authentication/accesskey/send') {
       if (body.authenticationToken !== 'tok1' || !cookie.includes('_vss=v1')) return json({ error: 'bad' });
@@ -1442,6 +1463,9 @@ describe('AI assistants (OAuth + MCP)', () => {
     expect((await call(peter, 'gigatron_login', { email: 'peter@example.com' })).codeSentTo).toBe('peter@example.com');
     expect(gigatron.state.sentTo).toEqual(['peter@example.com']);
     expect((await call(peter, 'gigatron_login', { code: '000000' })).error).toBe('That code is wrong or expired');
+    gigatron.state.siteRefuses = true; // gigatron.rs itself must take the login too, or nothing claims success
+    expect((await call(peter, 'gigatron_login', { code: '123456' })).error).toMatch(/gigatron\.rs didn't accept the login/);
+    gigatron.state.siteRefuses = false;
     expect(await call(peter, 'gigatron_login', { code: '123 456' })).toMatchObject({ loggedIn: true, email: 'peter@example.com', deliveryAddress: 'not set' });
     expect((await call(wife, 'gigatron_cart')).error).toMatch(/Not logged in/); // each person has their own login
 
@@ -1450,6 +1474,7 @@ describe('AI assistants (OAuth + MCP)', () => {
 
     // No address yet: the cart says so, and there is no checkout link.
     const first = await call(peter, 'gigatron_add_to_cart', { sku: '111' });
+    expect(gigatron.state.savedCart).toBe('of1'); // the account's cart on gigatron.rs is this one
     expect(first.cart).toMatchObject({ deliveryAddressIsYours: null, warning: expect.stringMatching(/No delivery address/) });
     expect((await call(peter, 'gigatron_checkout_link')).error).toBe('Set your delivery address first');
 
@@ -1472,7 +1497,7 @@ describe('AI assistants (OAuth + MCP)', () => {
 
     gigatron.state.selected = { addressId: 'a1', street: 'Wrong Street', number: '5', postalCode: '11000', city: 'Beograd' };
     const out = await call(peter, 'gigatron_checkout_link');
-    expect(out.link).toBe('https://secure.gigatron.rs/checkout/?orderFormId=of1#/payment');
+    expect(out.link).toBe('https://gigatron.rs/korpa');
     expect(out.cart.deliveryAddress).toBe('Lipova 12, 18000 Niš');
 
     // An address not saved in the shop account is sent as a new one, in the profile's name.
