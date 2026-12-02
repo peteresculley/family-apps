@@ -58,6 +58,7 @@ function fakeGigatron() {
     items: [] as { id: string; quantity: number }[],
     selected: saved[0] as any,
     logistics: [] as { selectedSla: string; selectedDeliveryChannel: string }[],
+    payments: [] as { paymentSystem: string; value: number }[],
   };
   const slas = [
     { id: 'pickup (G-1)', deliveryChannel: 'pickup-in-point', price: 0 },
@@ -67,6 +68,7 @@ function fakeGigatron() {
   const shopReset = () => {
     state.selected = saved[0];
     state.logistics = state.items.map(() => ({ selectedSla: 'pickup (G-1)', selectedDeliveryChannel: 'pickup-in-point' }));
+    state.payments = [];
   };
   const orderForm = (loggedIn: boolean) => ({
     orderFormId: 'of1',
@@ -75,7 +77,11 @@ function fakeGigatron() {
     items: state.items.map((i) => ({ id: i.id, name: products[i.id].name, quantity: i.quantity, price: products[i.id].price, sellingPrice: products[i.id].price, detailUrl: `/${products[i.id].slug}/p`, availability: 'available' })),
     totalizers: [{ id: 'Items', value: state.items.reduce((n, i) => n + products[i.id].price * i.quantity, 0) }],
     messages: [],
-    clientProfileData: { firstName: 'Peter', lastName: 'S' },
+    clientProfileData: { firstName: 'Peter', lastName: 'S', phone: '+381600000000' },
+    paymentData: {
+      paymentSystems: [{ id: 47, name: 'Cash' }, { id: 201, name: 'Plaćanje platnim karticama' }],
+      payments: state.payments,
+    },
     shippingData: {
       availableAddresses: saved,
       selectedAddresses: state.items.length ? [state.selected] : [],
@@ -144,6 +150,10 @@ function fakeGigatron() {
       for (const o of body.orderItems) state.items[o.index].quantity = o.quantity;
       state.items = state.items.filter((i) => i.quantity > 0);
       shopReset();
+      return json(orderForm(loggedIn));
+    }
+    if (p === '/api/checkout/pub/orderForm/of1/attachments/paymentData') {
+      state.payments = body.payments;
       return json(orderForm(loggedIn));
     }
     if (p === '/api/checkout/pub/orderForm/of1/attachments/shippingData') {
@@ -1485,6 +1495,8 @@ describe('AI assistants (OAuth + MCP)', () => {
       expect(cart).toMatchObject({ deliveryAddress: 'Lipova 12, 18000 Niš', deliveryAddressIsYours: true, homeDelivery: true });
       expect(gigatron.state.selected.addressId).toBe('a2'); // the saved one, not a copy
       expect(gigatron.state.logistics.every((l) => l.selectedSla === 'delivery')).toBe(true); // cheapest home delivery
+      expect(cart).toMatchObject({ payment: 'Plaćanje platnim karticama', phoneOnFile: true }); // card, so checkout opens with it chosen
+      expect(gigatron.state.payments).toMatchObject([{ paymentSystem: '201', installments: 1 }]);
     }
     let cart = (await call(peter, 'gigatron_cart')).cart;
     expect(cart.items.map((i: any) => [i.sku, i.quantity])).toEqual([['111', 3], ['222', 1]]);

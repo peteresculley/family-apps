@@ -1208,15 +1208,16 @@ function buildServer(api: Api, me: UserRow) {
     {
       title: 'Gigatron checkout link',
       description:
-        "Set the cart's delivery to the person's address and give the link to their cart on gigatron.rs (the same " +
-        'cart they see on the site, when logged in there with the same account). You cannot pay or place the order: ' +
-        'the person opens the link, goes to checkout, checks the address, chooses the payment (e.g. card) and pays ' +
-        'there, approving it in their bank app. Give them the link and the total.',
+        "Set the cart's delivery to the person's address and card payment, and give the link to their cart on " +
+        'gigatron.rs (the same cart they see on the site, when logged in there with the same account). You cannot pay ' +
+        'or place the order: the person opens the link and confirms the checkout steps (already filled in: courier ' +
+        'delivery, their address, card payment), then pays on the card page, approving it in their bank app. Give ' +
+        'them the link and the total, and mention it if phoneOnFile is false.',
       annotations: SHOP,
     },
     tool(async () => {
       const r = await api('POST', '/api/gigatron/checkout');
-      return { ...r, next: 'Open the link (logged in to gigatron.rs with the same account), go to checkout, check the address, pick card payment and pay.' };
+      return { ...r, next: 'Open the link (logged in to gigatron.rs with the same account) and confirm each checkout step: delivery, address and card payment are already chosen. Then pay on the card page.' };
     }),
   );
 
