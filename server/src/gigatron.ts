@@ -143,17 +143,23 @@ export function loginExpiry(jar: Jar): number | null {
 const rsd = (para: number | null | undefined) =>
   para === null || para === undefined ? null : `${(para / 100).toLocaleString('sr-Latn-RS', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} RSD`;
 
+/** The product's page on gigatron.rs, from VTEX's "/<slug>/p" (or a bare slug). */
+const productPage = (detail: unknown) => {
+  const slug = String(detail ?? '').replace(/^\//, '').replace(/\/p$/, '');
+  return slug ? `${SHOP}/proizvod/${slug}` : null;
+};
+
 function cartOut(of: any) {
   const totals = Object.fromEntries((of.totalizers ?? []).map((t: any) => [t.id, t.value]));
   return {
     items: (of.items ?? []).map((i: any) => ({
       sku: String(i.id),
       name: i.name,
+      productPage: productPage(i.detailUrl),
       quantity: i.quantity,
       price: rsd(i.sellingPrice ?? i.price),
       total: rsd((i.sellingPrice ?? i.price) * i.quantity),
       ...(i.availability && i.availability !== 'available' && { availability: i.availability }),
-      url: i.detailUrl ? `${SHOP}/proizvod${String(i.detailUrl).replace(/\/p$/, '')}` : undefined,
     })),
     itemsTotal: rsd(totals.Items ?? 0),
     shipping: rsd(totals.Shipping ?? 0),
@@ -323,11 +329,11 @@ export function registerGigatronRoutes(app: FastifyInstance, db: DB, opts: { fet
             return {
               sku: String(i.itemId),
               name: p.items.length > 1 ? `${p.productName} – ${i.name}` : p.productName,
+              productPage: productPage(p.linkText),
               brand: p.brand,
               price: offer.Price ? rsd(Math.round(offer.Price * 100)) : null,
               ...(offer.ListPrice > offer.Price && { listPrice: rsd(Math.round(offer.ListPrice * 100)) }),
               available: (offer.AvailableQuantity ?? 0) > 0,
-              url: `${SHOP}/proizvod/${p.linkText}`,
             };
           }),
         ),
@@ -376,6 +382,31 @@ export function registerGigatronRoutes(app: FastifyInstance, db: DB, opts: { fet
       }
       s.persist();
       return { cart: cartOut(of) };
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  // Remove products from the cart: those given by sku, or everything with `all`.
+  app.post<{ Body: { skus?: unknown; all?: unknown } }>('/api/gigatron/cart/remove', auth, async (req, reply) => {
+    try {
+      const all = req.body?.all === true;
+      const skus = Array.isArray(req.body?.skus) ? [...new Set(req.body.skus.map((x) => String(x).trim()))] : [];
+      if (!all && (!skus.length || skus.length > 100 || skus.some((x) => !/^\d+$/.test(x)))) {
+        throw new HttpError(400, 'Give the skus to remove (from the cart), or all to empty it');
+      }
+      const s = session(req.user!.id);
+      let of = await cart(s);
+      const items: any[] = of.items ?? [];
+      const doomed = items.flatMap((i, index) => (all || skus.includes(String(i.id)) ? [{ index, quantity: 0, sku: String(i.id), name: i.name }] : []));
+      const notInCart = all ? [] : skus.filter((x) => !items.some((i) => String(i.id) === x));
+      if (doomed.length) {
+        of = await shop(s.jar, 'POST', `/api/checkout/pub/orderForm/${encodeURIComponent(of.orderFormId)}/items/update`, {
+          json: { orderItems: doomed.map(({ index, quantity }) => ({ index, quantity })) },
+        });
+        s.persist();
+      }
+      return { removed: doomed.map(({ sku, name }) => ({ sku, name })), ...(notInCart.length && { notInCart }), cart: cartOut(of) };
     } catch (err) {
       return fail(reply, err);
     }

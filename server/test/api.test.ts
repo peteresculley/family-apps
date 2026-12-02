@@ -1446,7 +1446,7 @@ describe('AI assistants (OAuth + MCP)', () => {
     expect((await call(wife, 'gigatron_cart')).error).toMatch(/Not logged in/); // each person has their own login
 
     const found = await call(peter, 'gigatron_search', { query: 'kabl' });
-    expect(found.products).toEqual([{ sku: '111', name: 'USB kabl 2m', brand: 'X', price: expect.stringMatching(/^1\.499,00 RSD$/), available: true, url: 'https://gigatron.rs/proizvod/usb-kabl-2m' }]);
+    expect(found.products).toEqual([{ sku: '111', name: 'USB kabl 2m', brand: 'X', price: expect.stringMatching(/^1\.499,00 RSD$/), productPage: 'https://gigatron.rs/proizvod/usb-kabl-2m', available: true }]);
 
     // Every cart result links to the cart, which is the account's cart on gigatron.rs.
     let cart = (await call(peter, 'gigatron_add_to_cart', { sku: '111', quantity: 2 })).cart;
@@ -1455,13 +1455,25 @@ describe('AI assistants (OAuth + MCP)', () => {
     await call(peter, 'gigatron_add_to_cart', { sku: '111' });
     cart = (await call(peter, 'gigatron_add_to_cart', { sku: '222' })).cart;
     expect(cart.items.map((i: any) => [i.sku, i.quantity])).toEqual([['111', 3], ['222', 1]]);
-    expect(cart.items[0].url).toBe('https://gigatron.rs/proizvod/usb-kabl-2m');
+    expect(cart.items.map((i: any) => i.productPage)).toEqual(['https://gigatron.rs/proizvod/usb-kabl-2m', 'https://gigatron.rs/proizvod/mis-bezicni']);
     expect((await call(peter, 'gigatron_cart')).cart.link).toBe('https://gigatron.rs/korpa');
 
     cart = (await call(peter, 'gigatron_set_cart_quantity', { sku: '222', quantity: 0 })).cart;
     expect(cart.items.map((i: any) => i.sku)).toEqual(['111']);
     expect((await call(peter, 'gigatron_set_cart_quantity', { sku: '222', quantity: 1 })).error).toBe('That product is not in the cart');
     expect(gigatron.state.attachments).toEqual([]); // delivery address and payment stay as the shop's profile sets them
+
+    // Removing several at once (unknown ones are reported), then emptying the cart.
+    await call(peter, 'gigatron_add_to_cart', { sku: '222', quantity: 2 });
+    const removed = await call(peter, 'gigatron_remove_from_cart', { skus: ['111', '999'] });
+    expect(removed).toMatchObject({ removed: [{ sku: '111', name: 'USB kabl 2m' }], notInCart: ['999'] });
+    expect(removed.cart.items.map((i: any) => [i.sku, i.quantity])).toEqual([['222', 2]]);
+    await call(peter, 'gigatron_add_to_cart', { sku: '111' });
+    const emptied = await call(peter, 'gigatron_remove_from_cart', { all: true });
+    expect(emptied.removed.map((r: any) => r.sku)).toEqual(['222', '111']);
+    expect(emptied.cart).toMatchObject({ items: [], total: expect.stringMatching(/^0,00 RSD$/) });
+    expect(emptied.cart.link).toBeUndefined();
+    expect((await call(peter, 'gigatron_remove_from_cart', {})).error).toMatch(/Give the skus/);
 
     // Bots get nothing; logging out forgets the shop login.
     const bot = createApiToken(db, ids.bot, 'test');

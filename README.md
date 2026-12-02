@@ -149,7 +149,8 @@ To-do, Sleep, Messages and EatWell as the person who connected it: add items, ch
 send messages, and save, find, change and shop for recipes (not delete them). Each person connects their own account once.
 
 It can also fill your cart at **gigatron.rs**: say "log me in to Gigatron with <email>" (the shop emails a code;
-tell it the code), then "find a USB-C cable on Gigatron and add it to my cart". It is the same cart you see on the site.
+tell it the code), then "find a USB-C cable on Gigatron and add it to my cart" or "empty my Gigatron cart". It is the same cart you see
+on the site, and items come with links to their product pages.
 Each answer includes the link to it (gigatron.rs/korpa), where you check out and pay yourself; delivery address and
 payment come from your Gigatron profile. It can never pay or place an order. The shop's login lasts a limited time;
 log in again when it says so.

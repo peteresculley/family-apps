@@ -1108,6 +1108,11 @@ function buildServer(api: Api, me: UserRow) {
     ...(st.loginExpiresAt && { loginExpires: fmt(st.loginExpiresAt) }),
   });
 
+  const CART_RESULT =
+    'Show every item as a link to its productPage, with quantity and price. Every result has `link`, their cart on ' +
+    'gigatron.rs: always give it with the total. There they check out (delivery and payment as set in their ' +
+    'Gigatron profile) and pay. You cannot pay or place the order.';
+
   server.registerTool(
     'gigatron_login',
     {
@@ -1134,7 +1139,9 @@ function buildServer(api: Api, me: UserRow) {
     'gigatron_search',
     {
       title: 'Search Gigatron',
-      description: 'Search products at gigatron.rs (an electronics shop in Serbia). Search words work best in Serbian or as brand/model names. Prices are in RSD. Use the sku to add one to the cart.',
+      description:
+        'Search products at gigatron.rs (an electronics shop in Serbia). Search words work best in Serbian or as ' +
+        'brand/model names. Prices are in RSD. Show each product as a link to its productPage. Use the sku to add one to the cart.',
       inputSchema: { query: z.string().min(1).max(200).describe('e.g. "usb c kabl", "LG 55UA75006LA"') },
       annotations: { ...READ, openWorldHint: true },
     },
@@ -1147,8 +1154,7 @@ function buildServer(api: Api, me: UserRow) {
       title: 'Show the Gigatron cart',
       description:
         `${me.display_name}'s cart at gigatron.rs: items and totals. ` +
-        'Every result has `link`, their cart on gigatron.rs: always give it with the total. There they check out ' +
-        '(delivery and payment as set in their Gigatron profile) and pay. You cannot pay or place the order.',
+        CART_RESULT,
       annotations: { ...READ, openWorldHint: true },
     },
     tool(async () => {
@@ -1163,8 +1169,7 @@ function buildServer(api: Api, me: UserRow) {
       title: 'Add to the Gigatron cart',
       description:
         'Add a product (its sku, from gigatron_search) to the cart. Adding one already in the cart adds to its quantity. ' +
-        'Every result has `link`, their cart on gigatron.rs: always give it with the total. There they check out ' +
-        '(delivery and payment as set in their Gigatron profile) and pay. You cannot pay or place the order.',
+        CART_RESULT,
       inputSchema: {
         sku: z.string().regex(/^\d+$/).describe('From gigatron_search'),
         quantity: z.number().int().min(1).max(99).default(1),
@@ -1178,7 +1183,7 @@ function buildServer(api: Api, me: UserRow) {
     'gigatron_set_cart_quantity',
     {
       title: 'Change the Gigatron cart',
-      description: 'Set how many of a product are in the cart; 0 removes it. The result has `link`, as with gigatron_add_to_cart.',
+      description: 'Set how many of a product are in the cart; 0 removes it. ' + CART_RESULT,
       inputSchema: {
         sku: z.string().regex(/^\d+$/).describe('From gigatron_cart'),
         quantity: z.number().int().min(0).max(99),
@@ -1186,6 +1191,25 @@ function buildServer(api: Api, me: UserRow) {
       annotations: SHOP,
     },
     tool(async ({ sku, quantity }: { sku: string; quantity: number }) => api('POST', `/api/gigatron/cart/items/${sku}`, { quantity })),
+  );
+
+  server.registerTool(
+    'gigatron_remove_from_cart',
+    {
+      title: 'Remove from the Gigatron cart',
+      description:
+        'Remove one or more products from the cart (their skus, from gigatron_cart), or everything with all: true ' +
+        '(empties the cart). ' + CART_RESULT,
+      inputSchema: {
+        skus: z.array(z.string().regex(/^\d+$/)).max(100).optional().describe('Products to remove'),
+        all: z.boolean().default(false).describe('Remove everything'),
+      },
+      annotations: { ...SHOP, destructiveHint: true },
+    },
+    tool(async ({ skus, all }: { skus?: string[]; all: boolean }) => {
+      if (!all && !skus?.length) throw new ToolError('Give the skus to remove, or all: true to empty the cart.');
+      return api('POST', '/api/gigatron/cart/remove', all ? { all: true } : { skus });
+    }),
   );
 
   return server;
