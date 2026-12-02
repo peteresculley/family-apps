@@ -46,7 +46,7 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   calls the shop's own web API on `secure.gigatron.rs` (not an official API, so it can change). Login is by an emailed
   code (no password stored; the shop's login cookie is, and expires). Every cart change pins delivery to the
   person's own address (stored with their account, not in the repo) by home delivery, because the shop can pick
-  another saved address. It never pays or places an order: the checkout link opens the shop's payment page.
+  another saved address. It never pays or places an order: every cart result has `link` (gigatron.rs/korpa), where the person confirms and pays.
   Tests use a fake shop (`fakeGigatron` in the test file).
 - `sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
 - `store.ts`: shared helpers (`HttpError`, `now`, `personIds`, session pruning).
