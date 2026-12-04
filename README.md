@@ -127,6 +127,39 @@ relay and looks for it on each visit; the camera button appears whenever it's ru
 The relay answers only the family site (and `localhost:3000`/`:5175` for development) and only plays `rtsp://`
 addresses; go2rtc's own API stays private to it.
 
+**Starting it automatically** (instead of `npm run cameras`; don't run both, they use the same port):
+
+- **Linux** (systemd user service: starts at log-in, restarts if it stops). Save as
+  `~/.config/systemd/user/family-cameras.service`, with `WorkingDirectory` set to this folder:
+
+  ```ini
+  [Unit]
+  Description=Family apps camera relay (go2rtc)
+  After=network-online.target
+
+  [Service]
+  WorkingDirectory=%h/projects/family-apps
+  # Node 22 from nvm (a service doesn't get your shell's PATH); with Node installed normally: ExecStart=/usr/bin/node laptop-cameras/relay.mjs
+  ExecStart=/bin/bash -c 'source "$HOME/.nvm/nvm.sh" && exec "$(nvm which 22)" laptop-cameras/relay.mjs'
+  Restart=always
+  RestartSec=5
+
+  [Install]
+  WantedBy=default.target
+  ```
+
+  ```bash
+  systemctl --user daemon-reload
+  systemctl --user enable --now family-cameras   # start now and at every log-in
+  journalctl --user -u family-cameras -f         # its output
+  systemctl --user restart family-cameras        # after a git pull that changes laptop-cameras/
+  systemctl --user disable --now family-cameras  # stop for good
+  ```
+
+- **Windows** (Task Scheduler → Create Task): trigger **At log on**; action: program `node`, arguments
+  `laptop-cameras\relay.mjs`, *Start in* this folder; tick *Run whether user is logged on or not* (no console window)
+  and, under Settings, *If the task fails, restart every 1 minute*; untick *Stop the task if it runs longer than*.
+
 ### Crying alerts (Sleep)
 
 Tapo-style cameras detect crying themselves but only tell their own app, as a phone notification; there's no API
