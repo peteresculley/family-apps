@@ -77,6 +77,16 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   server (`/api/sleep/cameras`, not available to OAuth/MCP since they hold passwords) and cached in localStorage. The web side detects the app via `web/shared/native.ts`;
   keep plugin method signatures stable, since installed APKs only change when someone reinstalls.
 
+### Cameras in a computer's browser (`laptop-cameras/`, not an npm workspace)
+- `npm run cameras` runs `relay.mjs` on the person's own computer: it downloads a pinned go2rtc (SHA-256 checked) and
+  turns RTSP into WebRTC. The page talks only to the relay on `http://127.0.0.1:47801` (`POST /play {url, sdp}`), which
+  answers only `SITE` (from `laptop-cameras/.env`, else `mobile/.env`'s `SERVER_URL`) and local dev origins; go2rtc's
+  API stays on an internal port. Streams are added with PATCH (memory only), so camera passwords aren't written to disk.
+- `web/sleep/src/laptopPlayer.ts` has a `play()` with the same options as the native `RtspPlayer`, so `camera.ts`
+  uses whichever exists. `pages/CameraView.tsx` copies `RtspPlayerActivity` (NOT LIVE watchdog, reconnects, crying
+  sign); keep the two in step. The browser only looks for the relay after it was found once (⋮ → Cameras on this
+  computer), so nobody else gets a local-network permission prompt.
+
 ## Commands
 - **Node 22 is required** (`.nvmrc`). A SessionStart hook (`.claude/hooks/use-nvmrc-node.sh`) puts it on
   PATH for Claude Code's Bash commands. If `node -v` still shows an older version, run

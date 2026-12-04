@@ -1,18 +1,21 @@
 import { nativePlugin } from '../../shared/native';
 import type { Camera } from './api';
+import { laptopPlayer } from './laptopPlayer';
 
 /**
- * The two baby cameras. Browsers can't play RTSP, so watching only exists in the Android app (mobile/), which
- * plays the streams itself, straight from the cameras on the home network. The addresses (with the cameras'
- * passwords) are shared by everyone and kept on the server (loaded in store.ts); each phone keeps a copy so the
- * button works at once, and refreshes it from the server in the background.
+ * The two baby cameras. Browsers can't play RTSP, so watching works in the Android app (mobile/), which plays the
+ * streams itself, straight from the cameras on the home network, and in a computer's browser that runs the camera
+ * relay (laptopPlayer.ts), which takes the same play() options. Both only work on the home network. The addresses
+ * (with the cameras' passwords) are shared by everyone and kept on the server (loaded in store.ts); each device
+ * keeps a copy so the button works at once, and refreshes it from the server in the background.
  */
-const player = nativePlugin('RtspPlayer');
+const native = nativePlugin('RtspPlayer');
 const KEY = 'sleep.cameras';
 /** Before the addresses moved to the server, each phone had one address of its own. */
 export const OLD_URL_KEY = 'sleep.cameraUrl';
 
-export const cameraAvailable = !!player;
+/** In the Android app. Otherwise the cameras are there once the relay is found (`cameraAvailable` in store.ts). */
+export const nativeCameras = !!native;
 
 export function cachedCameras(): Camera[] {
   try {
@@ -34,7 +37,7 @@ export async function playCameras(cams: Camera[]) {
   if (!cams.length || cams.some((c) => !c.url)) throw new Error('Camera not set up');
   // `url` is all that APKs from before the second camera understand; `slot` and `criesUrl` are for the crying
   // sign, which the player polls for itself (older APKs ignore them).
-  await player!.play({
+  await (native ?? laptopPlayer).play({
     url: cams[0].url,
     cameras: cams.map((c) => ({ url: c.url, name: c.name, slot: c.slot })),
     criesUrl: new URL('/api/sleep/cries', location.origin).href,

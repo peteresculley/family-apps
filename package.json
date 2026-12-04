@@ -22,7 +22,8 @@
     "convo:add": "npm run convo:add -w server --",
     "admin": "npm run admin -w server --",
     "dev:home": "npm run dev -w web/home",
-    "dev:recipes": "npm run dev -w web/recipes"
+    "dev:recipes": "npm run dev -w web/recipes",
+    "cameras": "node laptop-cameras/relay.mjs"
   },
   "engines": {
     "node": ">=22"

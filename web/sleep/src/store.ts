@@ -2,7 +2,8 @@ import { ApiError, goToLogin, signOut, type User } from '../../shared/api';
 import { startLive } from '../../shared/live';
 import { createStore } from '../../shared/store';
 import { api, type Camera, type Child, type Cry, type Sleep, type SleepInput } from './api';
-import { cacheCameras, cachedCameras, cameraAvailable, OLD_URL_KEY } from './camera';
+import { cacheCameras, cachedCameras, nativeCameras, OLD_URL_KEY } from './camera';
+import { findRelay, relayRemembered } from './laptopPlayer';
 
 /** How much history is loaded: enough for the longest trends range. */
 export const HISTORY_DAYS = 31;
@@ -19,6 +20,8 @@ interface State {
   connected: boolean;
   /** Both cameras, from this phone's copy until the server's arrives. */
   cameras: Camera[];
+  /** Cameras can be watched here: in the Android app, or in a browser with the camera relay running. */
+  cameraAvailable: boolean;
   error: string | null;
 }
 
@@ -31,6 +34,7 @@ export const store = createStore<State>({
   cries: [],
   connected: false,
   cameras: cachedCameras(),
+  cameraAvailable: nativeCameras,
   error: null,
 });
 export const useStore = store.use;
@@ -61,6 +65,7 @@ async function enter(me: User) {
   set({ phase: 'ready' });
   void loadCameras().catch(() => {});
   void loadCries().catch(() => {});
+  if (!nativeCameras && relayRemembered()) void connectRelay().catch(() => {});
   stopLive?.();
   stopLive = startLive({
     onEvent: (evt) => {
@@ -161,9 +166,17 @@ function useCameras(cameras: Camera[]) {
   set({ cameras });
 }
 
+/** Looks for the camera relay on this computer (see laptopPlayer.ts); if it's there, the cameras can be watched. */
+export async function connectRelay() {
+  if (!(await findRelay())) return false;
+  set({ cameraAvailable: true });
+  await loadCameras();
+  return true;
+}
+
 /** Fetches the camera addresses, moving this phone's old single address to the server if none is set up. */
 export async function loadCameras() {
-  if (!cameraAvailable) return;
+  if (!store.get().cameraAvailable) return;
   let { cameras } = await api.cameras();
   const old = localStorage.getItem(OLD_URL_KEY);
   if (old && cameras.every((c) => !c.url)) ({ cameras } = await api.setCamera(1, { name: cameras[0].name, url: old }));

@@ -106,6 +106,27 @@ What they add over the PWAs:
   APK from this version or later.
 - Each app has its own sign-in, separate from the browser and from the other apps.
 
+### Cameras on a computer (Sleep)
+
+Browsers can't play RTSP, so on a laptop or desktop at home, run the camera relay from this folder (Node 22, on
+Linux, Windows or macOS) and leave it running while you watch:
+
+```bash
+echo "SITE=https://chat.example.com" > laptop-cameras/.env   # once: the family site (else mobile/.env's SERVER_URL)
+npm run cameras
+```
+
+The first run downloads [go2rtc](https://github.com/AlexxIT/go2rtc) (a pinned version, checked by SHA-256) into
+`laptop-cameras/.go2rtc/`. It turns each camera's stream into WebRTC, with sound, about half a second behind. The
+video goes from the cameras to that computer only. Then, in the Sleep app in that computer's browser: **⋮ → Cameras on
+this computer → Connect** (allow the site to reach devices on your network if the browser asks). The camera button
+then works as on the phone: one camera or both stacked, in the window or full screen, with the **NOT LIVE** sign,
+reconnecting by itself, and the crying sign. Double-click or scroll to zoom, drag to move. The browser remembers the
+relay and looks for it on each visit; the camera button appears whenever it's running.
+
+The relay answers only the family site (and `localhost:3000`/`:5175` for development) and only plays `rtsp://`
+addresses; go2rtc's own API stays private to it.
+
 ### Crying alerts (Sleep)
 
 Tapo-style cameras detect crying themselves but only tell their own app, as a phone notification; there's no API
@@ -205,6 +226,7 @@ web/sleep/     React + Vite PWA: sleep tracking
 web/recipes/   React + Vite PWA: EatWell recipes
 web/shared/    API client, live updates, dialogs, base styles and Vite config used by the apps
 mobile/        Android apps: Capacitor shells around the web apps, plus the RTSP camera player
+laptop-cameras/  camera relay (go2rtc) so a computer's browser can watch the cameras: npm run cameras
 deploy/   docker-compose + Caddy (HTTPS) + backup script
 examples/ echo bot
 ```
