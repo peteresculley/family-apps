@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import sharp from 'sharp';
 import { buildApp } from '../src/app.js';
@@ -779,6 +779,50 @@ describe('todo', () => {
     expect(db.prepare('SELECT COUNT(*) AS n FROM todo_repeats').get()).toEqual({ n: 0 });
   });
 
+  it('repeating items can count from when the last one was done', async () => {
+    const p = await asPeter();
+    const list = (await create(p, { title: 'House', shared: true })).json().list;
+    const items = async () => (await app.inject({ url: `/api/todo/lists/${list.id}/items`, headers: p })).json().items;
+    const openItem = async () => (await items()).find((i: any) => !i.done);
+    const repeat = async () => (await app.inject({ url: `/api/todo/lists/${list.id}/repeats`, headers: p })).json().repeats[0];
+    const today = localToday();
+    const later = (days: number) => occurrence(today, days, 'day', 1);
+    const at = (day: string) => vi.setSystemTime(new Date(`${day}T12:00:00`));
+
+    const r = (
+      await app.inject({ method: 'POST', url: `/api/todo/lists/${list.id}/repeats`, headers: p, payload: { text: 'Clean filter', afterDone: true } })
+    ).json().repeat;
+    expect(r).toMatchObject({ afterDone: true, nextDate: null }); // its first item is on the list now
+    expect(await items()).toHaveLength(1);
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // Done 3 days late: the next one comes a week after that, not on the weekly schedule.
+      at(later(10));
+      await app.inject({ method: 'PATCH', url: `/api/todo/items/${(await openItem()).id}`, headers: p, payload: { done: true } });
+      expect((await repeat()).nextDate).toBe(later(17));
+      expect(addDueRepeats(db, later(14))).toEqual([]);
+      expect(addDueRepeats(db, later(17))).toHaveLength(1);
+      expect(addDueRepeats(db, later(17))).toEqual([]);
+      // Deleting the open item counts as done too; clearing done items doesn't.
+      at(later(20));
+      await app.inject({ method: 'DELETE', url: `/api/todo/items/${(await openItem()).id}`, headers: p });
+      at(later(22));
+      await app.inject({ method: 'POST', url: `/api/todo/lists/${list.id}/clear-done`, headers: p });
+      expect((await repeat()).nextDate).toBe(later(27));
+      expect(addDueRepeats(db, later(26))).toEqual([]);
+      expect(addDueRepeats(db, later(27))).toHaveLength(1);
+      // Switching back to the fixed schedule (weekly from today).
+      at(later(30));
+      await app.inject({ method: 'PATCH', url: `/api/todo/items/${(await openItem()).id}`, headers: p, payload: { done: true } });
+      const patched = await app.inject({ method: 'PATCH', url: `/api/todo/repeats/${r.id}`, headers: p, payload: { afterDone: false } });
+      expect(patched.json().repeat).toMatchObject({ afterDone: false, nextDate: later(35) });
+      expect((await app.inject({ method: 'PATCH', url: `/api/todo/repeats/${r.id}`, headers: p, payload: { afterDone: 'yes' } })).statusCode).toBe(400);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('works out repeat dates, keeping month ends', () => {
     expect([0, 1, 2, 3].map((k) => occurrence('2026-01-31', 1, 'month', k))).toEqual(['2026-01-31', '2026-02-28', '2026-03-31', '2026-04-30']);
     expect(occurrence('2024-02-29', 1, 'year', 1)).toBe('2025-02-28');
@@ -1338,6 +1382,10 @@ describe('AI assistants (OAuth + MCP)', () => {
     expect((await call(peter, 'get_todo_items', { list: 'Shopping' })).items.at(-1)).toMatchObject({ text: 'Water plants', addedByRepeat: true });
     expect((await call(wife, 'update_repeating_todo_item', { list: 'Shopping', repeating_item: 'water', every: 2 })).repeating.every).toBe('2 weeks');
     expect((await call(wife, 'list_repeating_todo_items', { list: 'Shopping' })).repeating).toHaveLength(1);
+    expect((await call(wife, 'update_repeating_todo_item', { list: 'Shopping', repeating_item: 'water', after_done: true })).repeating).toMatchObject({
+      countsFrom: 'when the last item it added was done or deleted',
+      nextDate: 'one step after the open item is done',
+    });
     expect(await call(peter, 'delete_repeating_todo_item', { list: 'Shopping', repeating_item: 'water' })).toMatchObject({ stopped: 'Water plants' });
     await call(peter, 'delete_todo_item', { list: 'Shopping', item: 'water' });
 

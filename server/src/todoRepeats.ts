@@ -7,6 +7,8 @@ import { HttpError, now, personIds } from './store.js';
 // Repeating to-do items ("every week: call about ID card"). Each rule adds an ordinary item to its list on each
 // occurrence (local dates, the server's TZ), with the rule's text and assignee, unless the item it added before
 // is still open. The items it adds can be checked off, edited or deleted like any other; the rule stays.
+// With after_done, it counts from when its last item was done (checked off, or deleted while open) instead: "every
+// week" then means a week after the last one was done, and the start date is only the first (or earliest) date.
 
 const MAX_TEXT = 500;
 const UNITS = ['day', 'week', 'month', 'year'] as const;
@@ -21,6 +23,8 @@ interface RepeatRow {
   unit: Unit;
   start_date: string;
   last_date: string | null;
+  after_done: number;
+  done_date: string | null;
   created_by: number | null;
   created_at: number;
 }
@@ -39,8 +43,10 @@ export interface TodoRepeatDTO {
   every: number;
   unit: Unit;
   startDate: string;
-  /** The next day it will add the item (YYYY-MM-DD). */
-  nextDate: string;
+  /** Counts from when the last item it added was done (checked off or deleted), not from startDate. */
+  afterDone: boolean;
+  /** The next day it will add the item (YYYY-MM-DD); null while an afterDone rule's item is still open. */
+  nextDate: string | null;
   createdAt: number;
 }
 
@@ -87,7 +93,24 @@ function around(r: Pick<RepeatRow, 'start_date' | 'every' | 'unit'>, day: string
     : { last: null, next: kth };
 }
 
-function rowToRepeat(r: RepeatRow, today = localToday()): TodoRepeatDTO {
+/** An afterDone rule's next date: one step after its last item was done (or added), and not before the start. */
+function nextAfterDone(r: RepeatRow): string {
+  const anchor = [r.done_date, r.last_date].filter((d): d is string => d !== null).sort().at(-1);
+  const next = anchor ? occurrence(anchor, r.every, r.unit, 1) : r.start_date;
+  return next > r.start_date ? next : r.start_date;
+}
+
+const hasOpenItem = (db: DB, id: number) => !!db.prepare('SELECT 1 FROM todo_items WHERE repeat_id = ? AND done_at IS NULL').get(id);
+
+/** Call before item `itemId` is checked off or deleted: if it's an open item a rule added, that rule notes the day. */
+export function noteItemDone(db: DB, itemId: number, today = localToday()) {
+  db.prepare('UPDATE todo_repeats SET done_date = ? WHERE id = (SELECT repeat_id FROM todo_items WHERE id = ? AND done_at IS NULL)').run(
+    today,
+    itemId,
+  );
+}
+
+function rowToRepeat(db: DB, r: RepeatRow, today = localToday()): TodoRepeatDTO {
   return {
     id: r.id,
     listId: r.list_id,
@@ -96,7 +119,8 @@ function rowToRepeat(r: RepeatRow, today = localToday()): TodoRepeatDTO {
     every: r.every,
     unit: r.unit,
     startDate: r.start_date,
-    nextDate: around(r, today).next,
+    afterDone: !!r.after_done,
+    nextDate: !r.after_done ? around(r, today).next : hasOpenItem(db, r.id) ? null : nextAfterDone(r),
     createdAt: r.created_at,
   };
 }
@@ -104,7 +128,7 @@ function rowToRepeat(r: RepeatRow, today = localToday()): TodoRepeatDTO {
 export function listRepeats(db: DB, listId: number): TodoRepeatDTO[] {
   const today = localToday();
   return (db.prepare('SELECT * FROM todo_repeats WHERE list_id = ? ORDER BY id').all(listId) as RepeatRow[]).map((r) =>
-    rowToRepeat(r, today),
+    rowToRepeat(db, r, today),
   );
 }
 
@@ -121,11 +145,17 @@ export function addDueRepeats(db: DB, today = localToday(), only?: number): List
   const changed = new Map<number, ListRow>();
   db.transaction(() => {
     for (const r of rows) {
-      const due = around(r, today).last;
-      if (!due || (r.last_date !== null && due <= r.last_date)) continue;
-      db.prepare('UPDATE todo_repeats SET last_date = ? WHERE id = ?').run(due, r.id);
-      const open = db.prepare('SELECT 1 FROM todo_items WHERE repeat_id = ? AND done_at IS NULL').get(r.id);
-      if (open) continue;
+      if (r.after_done) {
+        // Nothing is due while its item is open; after that, the next date doesn't depend on today.
+        const due = nextAfterDone(r);
+        if (due > today || hasOpenItem(db, r.id)) continue;
+        db.prepare('UPDATE todo_repeats SET last_date = ? WHERE id = ?').run(today, r.id);
+      } else {
+        const due = around(r, today).last;
+        if (!due || (r.last_date !== null && due <= r.last_date)) continue;
+        db.prepare('UPDATE todo_repeats SET last_date = ? WHERE id = ?').run(due, r.id);
+        if (hasOpenItem(db, r.id)) continue;
+      }
       db.prepare(
         `INSERT INTO todo_items (list_id, text, created_by, assigned_to, repeat_id, created_at, position)
          VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM todo_items WHERE list_id = ?))`,
@@ -167,7 +197,12 @@ function checkAssignee(db: DB, v: unknown, list: ListRow): number | null {
   return v;
 }
 
-type RepeatBody = { text?: string; every?: number; unit?: string; startDate?: string; assignedTo?: number | null };
+function cleanAfterDone(v: unknown): boolean {
+  if (typeof v !== 'boolean') throw new HttpError(400, 'afterDone must be true or false');
+  return v;
+}
+
+type RepeatBody = { text?: string; every?: number; unit?: string; startDate?: string; afterDone?: boolean; assignedTo?: number | null };
 
 export function registerTodoRepeatRoutes(app: FastifyInstance, db: DB, hub: Hub) {
   const auth = { preHandler: requirePerson(db) };
@@ -187,7 +222,7 @@ export function registerTodoRepeatRoutes(app: FastifyInstance, db: DB, hub: Hub)
     const list = r && visibleList(r.list_id, userId);
     return r && list ? { r, list } : undefined;
   };
-  const getRepeat = (id: number) => rowToRepeat(db.prepare('SELECT * FROM todo_repeats WHERE id = ?').get(id) as RepeatRow);
+  const getRepeat = (id: number) => rowToRepeat(db, db.prepare('SELECT * FROM todo_repeats WHERE id = ?').get(id) as RepeatRow);
 
   // Add what's due: now, every few minutes (so a new day is picked up soon after midnight), and on each change.
   const tick = () => addDueRepeats(db).forEach(changed);
@@ -211,14 +246,15 @@ export function registerTodoRepeatRoutes(app: FastifyInstance, db: DB, hub: Hub)
       const every = b.every === undefined ? 1 : cleanEvery(b.every);
       const unit = b.unit === undefined ? 'week' : cleanUnit(b.unit);
       const start = b.startDate === undefined ? localToday() : cleanDate(b.startDate);
+      const afterDone = b.afterDone === undefined ? false : cleanAfterDone(b.afterDone);
       const assignee = b.assignedTo === undefined ? null : checkAssignee(db, b.assignedTo, list);
       const id = Number(
         db
           .prepare(
-            `INSERT INTO todo_repeats (list_id, text, assigned_to, every, unit, start_date, created_by, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO todo_repeats (list_id, text, assigned_to, every, unit, start_date, after_done, created_by, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
-          .run(list.id, text, assignee, every, unit, start, req.user!.id, now()).lastInsertRowid,
+          .run(list.id, text, assignee, every, unit, start, afterDone ? 1 : 0, req.user!.id, now()).lastInsertRowid,
       );
       addDueRepeats(db, localToday(), id); // starting today (or earlier) adds the first item right away
       changed(list);
@@ -239,14 +275,16 @@ export function registerTodoRepeatRoutes(app: FastifyInstance, db: DB, hub: Hub)
         every: b.every === undefined ? r.every : cleanEvery(b.every),
         unit: b.unit === undefined ? r.unit : cleanUnit(b.unit),
         start: b.startDate === undefined ? r.start_date : cleanDate(b.startDate),
+        afterDone: b.afterDone === undefined ? !!r.after_done : cleanAfterDone(b.afterDone),
         assignee: b.assignedTo === undefined ? r.assigned_to : checkAssignee(db, b.assignedTo, list),
       };
       db.transaction(() => {
-        db.prepare('UPDATE todo_repeats SET text = ?, every = ?, unit = ?, start_date = ?, assigned_to = ? WHERE id = ?').run(
+        db.prepare('UPDATE todo_repeats SET text = ?, every = ?, unit = ?, start_date = ?, after_done = ?, assigned_to = ? WHERE id = ?').run(
           next.text,
           next.every,
           next.unit,
           next.start,
+          next.afterDone ? 1 : 0,
           next.assignee,
           r.id,
         );

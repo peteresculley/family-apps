@@ -3,6 +3,7 @@ import { requirePerson } from './auth.js';
 import type { DB } from './db.js';
 import type { Hub } from './hub.js';
 import { HttpError, now, personIds, placeAfter } from './store.js';
+import { noteItemDone } from './todoRepeats.js';
 
 // To-do lists are either shared (everyone can see and change them) or personal (only the owner).
 
@@ -227,6 +228,7 @@ export function registerTodoRoutes(app: FastifyInstance, db: DB, hub: Hub) {
         const assignee = req.body?.assignedTo === undefined ? undefined : checkAssignee(db, req.body.assignedTo, list);
         if (req.body?.text !== undefined)
           db.prepare('UPDATE todo_items SET text = ? WHERE id = ?').run(cleanText(req.body.text, MAX_TEXT, 'Item'), id);
+        if (req.body?.done === true) noteItemDone(db, id);
         if (req.body?.done === true) db.prepare('UPDATE todo_items SET done_at = COALESCE(done_at, ?) WHERE id = ?').run(now(), id);
         if (req.body?.done === false) db.prepare('UPDATE todo_items SET done_at = NULL WHERE id = ?').run(id);
         if (assignee !== undefined) db.prepare('UPDATE todo_items SET assigned_to = ? WHERE id = ?').run(assignee, id);
@@ -258,6 +260,7 @@ export function registerTodoRoutes(app: FastifyInstance, db: DB, hub: Hub) {
     const id = Number(req.params.id);
     const list = listOfItem(id, req.user!.id);
     if (!list) return notFound(reply);
+    noteItemDone(db, id);
     db.prepare('DELETE FROM todo_items WHERE id = ?').run(id);
     changed(list);
     return { ok: true };

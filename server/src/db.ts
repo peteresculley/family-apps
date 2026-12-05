@@ -288,6 +288,14 @@ const MIGRATIONS: string[] = [
   -- Gigatron: the delivery address is left to the shop (the person's profile there), so it is no longer kept here.
   ALTER TABLE gigatron_accounts DROP COLUMN address;
   `,
+  `
+  -- Repeating to-do items can count from when the last item was done (checked off or deleted while open), instead of
+  -- from the start date. done_date is the local date that last happened, kept for every rule.
+  ALTER TABLE todo_repeats ADD COLUMN after_done INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE todo_repeats ADD COLUMN done_date TEXT;
+  UPDATE todo_repeats SET done_date =
+    (SELECT date(MAX(done_at) / 1000, 'unixepoch', 'localtime') FROM todo_items WHERE repeat_id = todo_repeats.id);
+  `,
 ];
 
 export function openDb(file: string): DB {

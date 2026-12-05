@@ -30,7 +30,10 @@ export interface TodoItem {
 
 export type RepeatUnit = 'day' | 'week' | 'month' | 'year';
 
-/** A repeating item: added to its list every `every` `unit`s from startDate, unless the last one is still open. */
+/**
+ * A repeating item: added to its list every `every` `unit`s from startDate (or, with afterDone, that long after the
+ * last one was checked off or deleted), unless the last one is still open.
+ */
 export interface TodoRepeat {
   id: number;
   listId: number;
@@ -40,12 +43,13 @@ export interface TodoRepeat {
   unit: RepeatUnit;
   /** YYYY-MM-DD */
   startDate: string;
-  /** The next day it adds the item (YYYY-MM-DD). */
-  nextDate: string;
+  afterDone: boolean;
+  /** The next day it adds the item (YYYY-MM-DD); null while an afterDone item's last one is still open. */
+  nextDate: string | null;
   createdAt: number;
 }
 
-export type RepeatFields = Pick<TodoRepeat, 'text' | 'every' | 'unit' | 'startDate' | 'assignedTo'>;
+export type RepeatFields = Pick<TodoRepeat, 'text' | 'every' | 'unit' | 'startDate' | 'afterDone' | 'assignedTo'>;
 
 export type Priority = 'low' | 'medium' | 'high';
 

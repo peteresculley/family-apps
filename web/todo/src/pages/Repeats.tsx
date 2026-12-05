@@ -6,7 +6,8 @@ import { addRepeat, deleteRepeat, loadRepeats, updateRepeat, useStore } from '..
 import { BackIcon, RepeatIcon } from './ListView';
 
 // A list's repeating items (/t/<id>/repeating), reached from the list's menu. Each one adds an ordinary item to the
-// list on schedule (the server does that), unless the item it added last time is still open.
+// list on schedule (the server does that), unless the item it added last time is still open. An "after done" one
+// counts from when the last item was checked off or deleted instead of keeping a fixed schedule.
 
 export function Repeats({ id }: { id: number }) {
   const list = useStore((s) => s.lists.find((l) => l.id === id));
@@ -76,7 +77,8 @@ export function Repeats({ id }: { id: number }) {
             <p className="hint">
               {repeats.length === 0 && 'Nothing repeats on this list yet. '}
               Each repeating item is added to the list on its day, unless the one added last time is still open. Items it adds
-              can be checked off or deleted as usual.
+              can be checked off or deleted as usual. One set to count from when it's done comes back that long after the last
+              one was checked off or deleted.
             </p>
           </>
         )}
@@ -105,7 +107,7 @@ function RepeatRow({ repeat, onClick }: { repeat: TodoRepeat; onClick: () => voi
       <button className="item-text" onClick={onClick}>
         {repeat.text}
         <small className="repeat-when">
-          {describeSchedule(repeat)} · next {describeDay(repeat.nextDate)}
+          {describeSchedule(repeat)} · {repeat.nextDate ? `next ${describeDay(repeat.nextDate)}` : 'on the list now'}
         </small>
       </button>
       {who && <span className="assignee" title={`Assigned to ${who.displayName}`}>{who.displayName.trim().charAt(0).toUpperCase() || '?'}</span>}
@@ -134,6 +136,7 @@ function RepeatDialog({
   const [every, setEvery] = useState(String(repeat?.every ?? 1));
   const [unit, setUnit] = useState<RepeatUnit>(repeat?.unit ?? 'week');
   const [startDate, setStartDate] = useState(repeat?.startDate ?? today());
+  const [afterDone, setAfterDone] = useState(repeat?.afterDone ?? false);
   const [assignedTo, setAssignedTo] = useState<number | null>(repeat?.assignedTo ?? null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -154,7 +157,7 @@ function RepeatDialog({
   function save(e: FormEvent) {
     e.preventDefault();
     if (!valid) return;
-    const fields: RepeatFields = { text: text.trim(), every: n, unit, startDate, assignedTo };
+    const fields: RepeatFields = { text: text.trim(), every: n, unit, startDate, afterDone, assignedTo };
     void run(async () => {
       if (repeat) await updateRepeat(repeat, fields);
       else await addRepeat(list.id, fields);
@@ -193,7 +196,14 @@ function RepeatDialog({
           </span>
         </label>
         <label>
-          {repeat ? 'Counting from' : 'First time'}
+          Counting from
+          <select className="text-input" value={afterDone ? 'done' : 'schedule'} onChange={(e) => setAfterDone(e.target.value === 'done')}>
+            <option value="schedule">A fixed schedule</option>
+            <option value="done">When the last one is done</option>
+          </select>
+        </label>
+        <label>
+          {!repeat ? 'First time' : afterDone ? 'Not before' : 'Schedule starts'}
           <input className="text-input" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
         </label>
         <label>
@@ -213,7 +223,7 @@ function RepeatDialog({
         </label>
         {valid && (
           <p className="hint repeat-summary">
-            {describeSchedule({ every: n, unit, startDate })}
+            {describeSchedule({ every: n, unit, startDate, afterDone })}
             {startsNow ? ', starting with one added now.' : `, first on ${describeDay(startDate)}.`}
           </p>
         )}
@@ -254,8 +264,9 @@ const toDate = (s: string) => {
   return new Date(y, m - 1, d);
 };
 
-/** "Every week on Monday", "Every 2 months on the 15th", "Every day". */
-function describeSchedule({ every, unit, startDate }: Pick<TodoRepeat, 'every' | 'unit' | 'startDate'>) {
+/** "Every week on Monday", "Every 2 months on the 15th", "Every day", "2 weeks after the last one is done". */
+function describeSchedule({ every, unit, startDate, afterDone }: Pick<TodoRepeat, 'every' | 'unit' | 'startDate' | 'afterDone'>) {
+  if (afterDone) return `${every === 1 ? `A ${unit}` : `${every} ${unit}s`} after the last one is done`;
   const base = every === 1 ? `Every ${unit}` : `Every ${every} ${unit}s`;
   const d = toDate(startDate);
   if (unit === 'week') return `${base} on ${d.toLocaleDateString(undefined, { weekday: 'long' })}`;

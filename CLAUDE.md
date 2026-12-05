@@ -34,6 +34,8 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   buying history. A new item without labels copies them from the latest row with the same `name_key`.
 - `todoRepeats.ts`: repeating to-do items. A timer (every 5 min, plus on each change) adds an item for each rule's
   latest due date (local dates, server `TZ`), once per date, and not while the rule's previous item (`repeat_id`) is open.
+  With `after_done` the next date is one step after `done_date` (set by `noteItemDone` when its open item is checked
+  off or deleted, called from `todo.ts`) instead of the fixed schedule.
 - `cries.ts`: crying detected by a camera. The Sleep APK's `CryListenerService` (notification listener) forwards the Tapo app's notification to
   `POST /api/sleep/cries` with a per-person cry token (`pmc_…`, valid only there). The camera is matched by name,
   one cry per camera per 2 min. The Android camera player polls `GET /api/sleep/cries?since=` to flash a sign.

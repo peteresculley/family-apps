@@ -322,14 +322,22 @@ function buildServer(api: Api, me: UserRow) {
     id: r.id,
     text: r.text,
     every: `${r.every} ${r.unit}${r.every === 1 ? '' : 's'}`,
+    ...(r.afterDone && { countsFrom: 'when the last item it added was done or deleted' }),
     startDate: r.startDate,
-    nextDate: r.nextDate,
+    nextDate: r.nextDate ?? 'one step after the open item is done',
     ...(r.assignedTo !== null && { assignedTo: nameOf(users, r.assignedTo) }),
   });
   const schedule = {
     every: z.number().int().min(1).max(999).optional().describe('Repeat every N units (default 1)'),
     unit: z.enum(['day', 'week', 'month', 'year']).optional().describe('Default week'),
     start_date: z.string().optional().describe('First day it adds the item, YYYY-MM-DD (default today). Weekly repeats fall on this weekday.'),
+    after_done: z
+      .boolean()
+      .optional()
+      .describe(
+        'Count each repeat from when the last item was checked off or deleted (e.g. "a week after I last did it"), ' +
+          'instead of a fixed schedule from start_date (default false)',
+      ),
     assign_to: z.string().optional().describe('Person name, "me", or "nobody"'),
   };
 
@@ -353,13 +361,14 @@ function buildServer(api: Api, me: UserRow) {
       title: 'Add a repeating to-do item',
       description:
         'Set up an item that is added to a to-do list on a schedule (e.g. every week). On each date it adds the item, ' +
-        'unless the one it added last time is still open. If the start date is today or earlier, the first item is added now.',
+        'unless the one it added last time is still open. If the start date is today or earlier, the first item is added now. ' +
+        'With after_done, it is added again one interval after the last one was checked off or deleted.',
       inputSchema: { list: z.string().describe('List name or id'), text: z.string().min(1).max(500), ...schedule },
       annotations: WRITE,
     },
-    tool(async (a: { list: string; text: string; every?: number; unit?: string; start_date?: string; assign_to?: string }) => {
+    tool(async (a: { list: string; text: string; every?: number; unit?: string; start_date?: string; after_done?: boolean; assign_to?: string }) => {
       const l = await findList(a.list);
-      const body = { text: a.text, every: a.every, unit: a.unit, startDate: a.start_date, assignedTo: await assignee(a.assign_to) };
+      const body = { text: a.text, every: a.every, unit: a.unit, startDate: a.start_date, afterDone: a.after_done, assignedTo: await assignee(a.assign_to) };
       const { repeat } = await api('POST', `/api/todo/lists/${l.id}/repeats`, body);
       return { list: l.title, repeating: repeatOut(await people())(repeat) };
     }),
@@ -378,10 +387,10 @@ function buildServer(api: Api, me: UserRow) {
       },
       annotations: WRITE,
     },
-    tool(async (a: { list: string; repeating_item: string; text?: string; every?: number; unit?: string; start_date?: string; assign_to?: string }) => {
+    tool(async (a: { list: string; repeating_item: string; text?: string; every?: number; unit?: string; start_date?: string; after_done?: boolean; assign_to?: string }) => {
       const l = await findList(a.list);
       const r = await findRepeat(l.id, a.repeating_item);
-      const body = { text: a.text, every: a.every, unit: a.unit, startDate: a.start_date, assignedTo: await assignee(a.assign_to) };
+      const body = { text: a.text, every: a.every, unit: a.unit, startDate: a.start_date, afterDone: a.after_done, assignedTo: await assignee(a.assign_to) };
       const { repeat } = await api('PATCH', `/api/todo/repeats/${r.id}`, body);
       return { list: l.title, repeating: repeatOut(await people())(repeat) };
     }),
