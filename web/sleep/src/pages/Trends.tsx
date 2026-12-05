@@ -5,17 +5,17 @@ import {
   formatOffset,
   formatTime,
   formatWeekday,
+  isNight,
   lastDays,
   summarize,
   type DayStats,
 } from '../analysis';
-import type { Child, Cry } from '../api';
+import type { Child, Cry, Sleep } from '../api';
 import { useStore } from '../store';
 import { useNow } from '../useNow';
 
 const RANGES = [7, 14, 30];
 const avgOf = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
-const H = 3_600_000;
 const criesIn = (cries: Cry[], d: DayStats) => cries.filter((c) => c.at >= d.start && c.at < d.end);
 
 export function Trends({ child }: { child: Child }) {
@@ -23,13 +23,11 @@ export function Trends({ child }: { child: Child }) {
   const cries = useStore((s) => s.cries);
   const now = useNow(60_000);
   const [range, setRange] = useState(7);
-  const [selected, setSelected] = useState<number | null>(null);
   const [asTable, setAsTable] = useState(false);
   if (!sleeps) return null;
 
   const days = lastDays(sleeps, range, now);
   const sum = summarize(days);
-  const sel = days.find((d) => d.start === selected) ?? null;
   const fmt = (ms: number | null) => (ms === null ? '—' : formatDuration(ms));
 
   return (
@@ -61,19 +59,10 @@ export function Trends({ child }: { child: Child }) {
 
       <section className="chart-card">
         <div className="chart-head">
-          <h3>Sleep per day</h3>
-          <Legend />
-        </div>
-        <Readout day={sel} cries={sel ? criesIn(cries, sel).length : 0} />
-        <Bars days={days} selected={selected} onSelect={setSelected} />
-      </section>
-
-      <section className="chart-card">
-        <div className="chart-head">
           <h3>When</h3>
           <Legend cries={cries.length > 0} />
         </div>
-        <Timeline days={days} cries={cries} selected={selected} onSelect={setSelected} />
+        <Timeline days={days} sleeps={sleeps} cries={cries} now={now} />
       </section>
 
       <button className="ghost" onClick={() => setAsTable((v) => !v)}>
@@ -118,123 +107,61 @@ function Legend({ cries }: { cries?: boolean }) {
   );
 }
 
-/** Details for the bar / row under the pointer (or last tapped). */
-function Readout({ day, cries }: { day: DayStats | null; cries: number }) {
-  if (!day) return <div className="readout muted">Hover or tap a day for details</div>;
+/** One row per calendar day, midnight to midnight (unlike the 7 pm days the averages use). */
+function Timeline({ days, sleeps, cries, now }: { days: DayStats[]; sleeps: Sleep[]; cries: Cry[]; now: number }) {
+  const hours = [0, 6, 12, 18, 24];
   return (
-    <div className="readout">
-      <strong>{formatDate(day.date)}</strong>
-      {day.hasData ? (
-        <>
-          {' '}
-          · total {formatDuration(day.nightMs + day.napMs)} · night {formatDuration(day.nightMs)} · naps {formatDuration(day.napMs)} (
-          {day.naps}){day.bedtime && ` · bed ${formatTime(day.bedtime)}`}
-          {day.wakeUp && ` · up ${formatTime(day.wakeUp)}`}
-          {cries > 0 && ` · crying ${cries}×`}
-          {!day.complete && ' · so far'}
-        </>
-      ) : (
-        ' · nothing logged'
-      )}
-    </div>
-  );
-}
-
-const labelEvery = (n: number) => (n <= 7 ? 1 : n <= 14 ? 2 : 5);
-
-function Bars({ days, selected, onSelect }: { days: DayStats[]; selected: number | null; onSelect: (s: number | null) => void }) {
-  const maxH = Math.max(12, Math.ceil(Math.max(...days.map((d) => (d.nightMs + d.napMs) / H)) / 4) * 4);
-  const ticks = Array.from({ length: maxH / 4 + 1 }, (_, i) => i * 4);
-  const every = labelEvery(days.length);
-  return (
-    <div className="bars" onPointerLeave={() => onSelect(null)}>
-      <div className="y-axis">
-        {ticks.map((t) => (
-          <span key={t} style={{ bottom: `${(t / maxH) * 100}%` }}>
-            {t}h
-          </span>
-        ))}
-      </div>
-      <div className="plot">
-        <div className="grid">
-          {ticks.map((t) => (
-            <div key={t} className="grid-line" style={{ bottom: `${(t / maxH) * 100}%` }} />
-          ))}
-        </div>
-        {days.map((d, i) => (
-          <button
-            key={d.start}
-            className={`bar-col ${selected === d.start ? 'selected' : ''}`}
-            onPointerEnter={() => onSelect(d.start)}
-            onClick={() => onSelect(d.start)}
-            aria-label={`${formatDate(d.date)}: night ${formatDuration(d.nightMs)}, naps ${formatDuration(d.napMs)}`}
-          >
-            <span className="stack" style={{ height: `${((d.nightMs + d.napMs) / H / maxH) * 100}%` }}>
-              {d.napMs > 0 && <span className="seg nap" style={{ flexGrow: d.napMs }} />}
-              {d.nightMs > 0 && <span className="seg night" style={{ flexGrow: d.nightMs }} />}
-            </span>
-            <span className="x-label">{(days.length - 1 - i) % every === 0 ? formatWeekday(d.date) : ''}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function Timeline({
-  days,
-  cries,
-  selected,
-  onSelect,
-}: {
-  days: DayStats[];
-  cries: Cry[];
-  selected: number | null;
-  onSelect: (s: number | null) => void;
-}) {
-  const hours = [0, 6, 12, 18, 24]; // offsets from the 7 pm start
-  const span = 24 * H;
-  return (
-    <div className="timeline" onPointerLeave={() => onSelect(null)}>
+    <div className="timeline">
       <div className="tl-axis">
         {hours.map((h) => (
           <span key={h} style={{ left: `${(h / 24) * 100}%` }}>
-            {formatOffset(h * 60).replace(':00', '')}
+            {formatTime(new Date(2000, 0, 1, h).getTime()).replace(':00', '')}
           </span>
         ))}
       </div>
-      {[...days].reverse().map((d) => (
-        <div
-          key={d.start}
-          className={`tl-row ${selected === d.start ? 'selected' : ''}`}
-          onPointerEnter={() => onSelect(d.start)}
-          onClick={() => onSelect(d.start)}
-        >
-          <span className="tl-label">{formatWeekday(d.date)}</span>
-          <div className="tl-track">
-            {hours.slice(1, -1).map((h) => (
-              <i key={h} className="tl-tick" style={{ left: `${(h / 24) * 100}%` }} />
-            ))}
-            {d.blocks.map((b) => (
-              <span
-                key={b.sleep.id}
-                className={`tl-block ${b.night ? 'night' : 'nap'}`}
-                style={{ left: `${((b.from - d.start) / span) * 100}%`, width: `${((b.to - b.from) / span) * 100}%` }}
-                title={`${formatTime(b.sleep.startAt)} – ${b.sleep.endAt ? formatTime(b.sleep.endAt) : 'now'}`}
-              />
-            ))}
-            {criesIn(cries, d).map((c) => (
-              <span
-                key={c.id}
-                className="tl-cry"
-                style={{ left: `${((c.at - d.start) / span) * 100}%` }}
-                title={`Crying ${formatTime(c.at)}${c.cameraName ? ` · ${c.cameraName}` : ''}`}
-              />
-            ))}
+      {[...days].reverse().map((d) => {
+        const from = new Date(d.date);
+        from.setHours(0, 0, 0, 0);
+        const start = from.getTime();
+        from.setDate(from.getDate() + 1);
+        const end = from.getTime();
+        const span = end - start; // 23 or 25 h on DST days
+        const pos = (t: number) => `${((t - start) / span) * 100}%`;
+        return (
+          <div key={d.start} className="tl-row">
+            <span className="tl-label">{formatWeekday(d.date)}</span>
+            <div className="tl-track">
+              {hours.slice(1, -1).map((h) => (
+                <i key={h} className="tl-tick" style={{ left: `${(h / 24) * 100}%` }} />
+              ))}
+              {sleeps.map((s) => {
+                const a = Math.max(s.startAt, start);
+                const b = Math.min(s.endAt ?? now, end);
+                if (b <= a) return null;
+                return (
+                  <span
+                    key={s.id}
+                    className={`tl-block ${isNight(s) ? 'night' : 'nap'}`}
+                    style={{ left: pos(a), width: `${((b - a) / span) * 100}%` }}
+                    title={`${formatTime(s.startAt)} – ${s.endAt ? formatTime(s.endAt) : 'now'}`}
+                  />
+                );
+              })}
+              {cries
+                .filter((c) => c.at >= start && c.at < end)
+                .map((c) => (
+                  <span
+                    key={c.id}
+                    className="tl-cry"
+                    style={{ left: pos(c.at) }}
+                    title={`Crying ${formatTime(c.at)}${c.cameraName ? ` · ${c.cameraName}` : ''}`}
+                  />
+                ))}
+            </div>
           </div>
-        </div>
-      ))}
-      <p className="fineprint">Each row runs from {formatOffset(0)} the evening before to {formatOffset(0)} that day.</p>
+        );
+      })}
+      <p className="fineprint">Each row runs from midnight to midnight.</p>
     </div>
   );
 }

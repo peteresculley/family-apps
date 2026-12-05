@@ -106,32 +106,13 @@
 .legend { display: flex; gap: 12px; font-size: 0.8rem; color: var(--muted); }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
 .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
-.readout { font-size: 0.82rem; margin: 8px 0 4px; min-height: 2.4em; font-variant-numeric: tabular-nums; }
-
-.bars { display: flex; height: 220px; margin-top: 4px; }
-.y-axis { position: relative; width: 30px; flex-shrink: 0; margin-bottom: 20px; }
-.y-axis span { position: absolute; right: 6px; transform: translateY(50%); font-size: 0.7rem; color: var(--muted); }
-.plot { position: relative; flex: 1; display: flex; gap: 2px; padding-bottom: 20px; }
-.grid { position: absolute; inset: 0 0 20px 0; pointer-events: none; }
-.grid-line { position: absolute; left: 0; right: 0; height: 1px; background: var(--grid); }
-.bar-col { position: relative; flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; min-width: 0; height: 100%; }
-.bar-col.selected, .bar-col:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 6px 6px 0 0; }
-.stack {
-  width: min(70%, 28px); display: flex; flex-direction: column; gap: 2px;
-  border-radius: 4px 4px 0 0; overflow: hidden; z-index: 1;
-}
-.seg { display: block; min-height: 2px; flex-basis: 0; }
-.seg.night { background: var(--night); }
-.seg.nap { background: var(--nap); }
-.x-label { position: absolute; bottom: -20px; font-size: 0.7rem; color: var(--muted); white-space: nowrap; }
-
 .timeline { margin-top: 6px; }
 .tl-axis { position: relative; height: 18px; margin-left: 42px; }
 .tl-axis span { position: absolute; transform: translateX(-50%); font-size: 0.7rem; color: var(--muted); white-space: nowrap; }
 .tl-axis span:first-child { transform: none; }
 .tl-axis span:last-child { transform: translateX(-100%); }
 .tl-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; border-radius: 6px; }
-.tl-row.selected, .tl-row:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.tl-row:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .tl-label { width: 34px; font-size: 0.72rem; color: var(--muted); text-align: right; flex-shrink: 0; }
 .tl-track { position: relative; flex: 1; height: 14px; background: var(--panel-2); border-radius: 4px; }
 .tl-tick { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border); }
