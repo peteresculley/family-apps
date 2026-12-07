@@ -16,6 +16,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Rational;
 import android.util.TypedValue;
@@ -55,6 +56,7 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.lifecycle.Lifecycle;
+import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
@@ -88,6 +90,11 @@ import androidx.media3.ui.PlayerView;
  * pulses over that camera's picture (every picture if the camera isn't known) for CRY_SHOW_MS, for whoever has the
  * phone's sound off. Without criesUrl (pages from before this), it doesn't ask.
  *
+ * Screen off: the sound goes on (also from the floating window). While the camera view is open, CameraAudioService
+ * keeps the app running, and when the screen turns off each stream reconnects with sound only (no picture is drawn
+ * then anyway), its watchdog following the sound's progress instead of frames. The picture comes back, with fresh
+ * connections, when the screen does. The players hold a Wi-Fi and CPU lock while playing.
+ *
  * Sleeping time: with a childId, the same poll also says since when that child is asleep (asleepSince), and while
  * it is, the time asleep ("42m", "1h 02m", as in the app) shows once, just above the first picture (below the
  * phone's camera hole), not in picture-in-picture.
@@ -106,6 +113,8 @@ public class RtspPlayerActivity extends AppCompatActivity {
     static final String EXTRA_CRIES_URL = "criesUrl";
     /** The child whose sleeping time is shown; -1 for none. */
     static final String EXTRA_CHILD_ID = "childId";
+    /** From the notification's Stop: closes the cameras. */
+    static final String EXTRA_STOP = "stop";
     /** No new frame for this long → the red sign. */
     private static final long STALE_MS = 2000;
     /** A stream that was playing and has had no frame for this long gets a fresh connection. */
@@ -139,10 +148,17 @@ public class RtspPlayerActivity extends AppCompatActivity {
     /** Server clock minus this phone's, from the last poll. */
     private volatile long clockOffset;
     private TextView asleepLabel;
+    /** The screen is off and the streams play sound only. */
+    private boolean audioOnly;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (urlsOf(getIntent()).isEmpty()) {
+            // From the notification after the cameras were closed: nothing to show.
+            finishAndRemoveTask();
+            return;
+        }
         pipSupported = getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
         density = getResources().getDisplayMetrics().density;
 
@@ -246,6 +262,11 @@ public class RtspPlayerActivity extends AppCompatActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (intent.getBooleanExtra(EXTRA_STOP, false)) {
+            close();
+            return;
+        }
+        if (urlsOf(intent).isEmpty()) return; // the notification: just back to the cameras
         setIntent(intent);
         if (!urlsOf(intent).equals(currentUrls())) setFeeds(intent);
         else {
@@ -265,9 +286,12 @@ public class RtspPlayerActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         started = true;
-        // Coming back to the camera view starts zoomed out again.
+        CameraAudioService.start(this);
+        audioOnly = false;
+        // Coming back to the camera view starts zoomed out again, with fresh connections (with pictures).
         for (Feed f : feeds) f.resetZoom(false);
         for (Feed f : feeds) f.open();
+        handler.removeCallbacks(tick);
         handler.post(tick);
         startCryPolling();
     }
@@ -276,11 +300,28 @@ public class RtspPlayerActivity extends AppCompatActivity {
     protected void onStop() {
         super.onStop();
         started = false;
-        handler.removeCallbacks(tick);
-        for (Feed f : feeds) {
-            f.stop();
-            f.clearCry();
+        for (Feed f : feeds) f.clearCry();
+        PowerManager power = getSystemService(PowerManager.class);
+        if (!isFinishing() && !feeds.isEmpty() && power != null && !power.isInteractive()) {
+            // The screen went off: keep listening, sound only. The tick and the crying poll keep going.
+            audioOnly = true;
+            for (Feed f : feeds) f.open();
+            return;
         }
+        stopPlaying();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        stopPlaying();
+        CameraAudioService.stop(this);
+    }
+
+    private void stopPlaying() {
+        audioOnly = false;
+        handler.removeCallbacks(tick);
+        for (Feed f : feeds) f.stop();
         stopCryPolling();
     }
 
@@ -371,6 +412,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
 
     /** Ends it, without first going into picture-in-picture (which auto-enter could do as the window leaves). */
     private void close() {
+        CameraAudioService.stop(this);
         if (pipSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             setPictureInPictureParams(new PictureInPictureParams.Builder().setAutoEnterEnabled(false).build());
         }
@@ -511,6 +553,8 @@ public class RtspPlayerActivity extends AppCompatActivity {
         private String errorName;
         /** Connection attempts since the picture was last live. */
         private int attempts;
+        /** The player's position at the last tick, for the watchdog while there is sound only. */
+        private long lastPosition = -1;
         /** RTP over TCP (interleaved on the RTSP connection) or UDP. Flipped after an attempt that shows nothing. */
         private boolean useTcp = true;
 
@@ -735,8 +779,9 @@ public class RtspPlayerActivity extends AppCompatActivity {
             label.setPadding(labelPad, labelPad, labelPad, labelPad);
         }
 
-        /** Starts from scratch, as when the camera is first opened. */
+        /** Starts from scratch, as when the camera is first opened (with sound only while the screen is off). */
         void open() {
+            stop();
             lastPictureAt = SystemClock.elapsedRealtime();
             attempts = 0;
             start();
@@ -744,6 +789,12 @@ public class RtspPlayerActivity extends AppCompatActivity {
 
         void tick(long now) {
             if (player == null) return;
+            if (audioOnly) {
+                // No frames without a picture: the sound moving on is what shows the stream is alive.
+                long pos = player.getCurrentPosition();
+                if (player.isPlaying() && pos != lastPosition) lastFrameAt = now;
+                lastPosition = pos;
+            }
             if (lastFrameAt > lastPictureAt) {
                 lastPictureAt = lastFrameAt;
                 attempts = 0;
@@ -791,6 +842,12 @@ public class RtspPlayerActivity extends AppCompatActivity {
             // Small buffers: this is a live view, so being close to real time matters more than smoothness.
             DefaultLoadControl loadControl = new DefaultLoadControl.Builder().setBufferDurationsMs(500, 2000, 250, 250).build();
             player = new ExoPlayer.Builder(RtspPlayerActivity.this).setLoadControl(loadControl).build();
+            // Keeps Wi-Fi and the CPU awake while playing, so the sound goes on with the screen off.
+            player.setWakeMode(C.WAKE_MODE_NETWORK);
+            lastPosition = -1;
+            if (audioOnly) {
+                player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build());
+            }
             // UDP mode switches to TCP by itself if no packets arrive, but only after a long wait, so TCP goes first.
             player.setMediaSource(new RtspMediaSource.Factory().setForceUseRtpTcp(useTcp).createMediaSource(MediaItem.fromUri(Uri.parse(url))));
             // Called on the playback thread for every frame that goes to the screen.

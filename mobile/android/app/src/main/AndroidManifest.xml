@@ -38,6 +38,12 @@
             android:excludeFromRecents="true"
             android:exported="false" />
 
+        <!-- Keeps the app running while the camera view is open, so its sound goes on with the screen off. -->
+        <service
+            android:name=".CameraAudioService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="false" />
+
         <!-- Sleep app only (@bool/cry_listener per flavor in build.gradle): passes the cameras' "baby crying"
              notifications on to the server. Needs notification access, which the person grants in Android settings. -->
         <service
@@ -65,4 +71,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The camera view's sound with the screen off (CameraAudioService, ExoPlayer's Wi-Fi and wake locks). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 </manifest>
