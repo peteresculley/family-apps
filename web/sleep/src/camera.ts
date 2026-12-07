@@ -32,14 +32,19 @@ export function cachedCameras(): Camera[] {
 
 export const cacheCameras = (cameras: Camera[]) => localStorage.setItem(KEY, JSON.stringify(cameras));
 
-/** Opens one camera full screen, or both, one above the other. Rejects if any of them has no address. */
-export async function playCameras(cams: Camera[]) {
+/**
+ * Opens one camera full screen, or both, one above the other. Rejects if any of them has no address. While
+ * `childId` is asleep, the player shows for how long over the pictures.
+ */
+export async function playCameras(cams: Camera[], childId: number | null) {
   if (!cams.length || cams.some((c) => !c.url)) throw new Error('Camera not set up');
   // `url` is all that APKs from before the second camera understand; `slot` and `criesUrl` are for the crying
-  // sign, which the player polls for itself (older APKs ignore them).
+  // sign, which the player polls for itself, and `childId` for the sleeping time it gets in the same poll (older
+  // APKs ignore them).
   await (native ?? laptopPlayer).play({
     url: cams[0].url,
     cameras: cams.map((c) => ({ url: c.url, name: c.name, slot: c.slot })),
     criesUrl: new URL('/api/sleep/cries', location.origin).href,
+    ...(childId !== null && { childId }),
   });
 }

@@ -47,7 +47,7 @@ function Main() {
   const cameraAvailable = useStore((s) => s.cameraAvailable);
   const watching = viewer.use((v) => v.open);
   // A camera without an address opens the settings instead.
-  const watch = (cams: typeof cameras) => playCameras(cams).catch(() => setDialog('camera'));
+  const watch = (cams: typeof cameras) => playCameras(cams, childId).catch(() => setDialog('camera'));
 
   return (
     <div className="app">

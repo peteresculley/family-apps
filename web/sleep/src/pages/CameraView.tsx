@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { formatDuration } from '../analysis';
 import { connect, framesDecoded, viewer, type PlayOptions } from '../laptopPlayer';
+import { useStore } from '../store';
+import { useNow } from '../useNow';
 
 /**
  * The cameras in a computer's browser, filling the window: one, or two one above the other. It works like the
  * Android app's player (mobile/…/RtspPlayerActivity.java): it's a baby monitor, so it must never look live when it
  * isn't. Each picture has a watchdog: no new frame for STALE_MS → a red "NOT LIVE" sign, and a fresh connection
  * when frames stop, a connection shows nothing in time, or it fails. While open it asks the server for crying
- * (criesUrl?since=) and pulses a sound sign over the camera that heard it, and keeps the screen on.
+ * (criesUrl?since=) and pulses a sound sign over the camera that heard it, and keeps the screen on. While the child
+ * is asleep, how long shows once at the top (the page's own data here; the Android player polls for it).
  *
  * Double-click zooms in there (or back out), the mouse wheel zooms, and dragging moves a zoomed picture.
  */
@@ -25,6 +29,8 @@ export function CameraView({ options }: { options: PlayOptions }) {
   const [muted, setMuted] = useState(false);
   /** When each slot (0 = any camera) last heard crying. */
   const [cries, setCries] = useState<Record<number, number>>({});
+  const asleep = useStore((s) => (options.childId === undefined ? undefined : s.sleeps[options.childId]?.find((x) => x.endAt === null)));
+  const now = useNow(10_000);
   const close = () => {
     if (document.fullscreenElement) void document.exitFullscreen();
     viewer.set({ open: null });
@@ -100,6 +106,7 @@ export function CameraView({ options }: { options: PlayOptions }) {
           cryAt={cryAt(c.slot)}
         />
       ))}
+      {asleep && <div className="camera-asleep">{formatDuration(Math.max(0, now - asleep.startAt))}</div>}
       <div className="camera-buttons">
         <button className="camera-button" title={muted ? 'Sound on' : 'Sound off'} aria-label={muted ? 'Sound on' : 'Sound off'} onClick={() => setMuted((m) => !m)}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

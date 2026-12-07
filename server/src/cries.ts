@@ -116,12 +116,24 @@ export function registerCryRoutes(app: FastifyInstance, db: DB, hub: Hub) {
     },
   );
 
-  // ?since=<ms>: cries after that time (for the camera player). Or ?from&to, by default the last 31 days.
-  app.get<{ Querystring: { since?: string; from?: string; to?: string } }>('/api/sleep/cries', auth, async (req, reply) => {
+  // ?since=<ms>: cries after that time (for the camera player), and with &child=<id> also `asleepSince`, the start
+  // of that child's sleep in progress (null when awake), for the sleeping time over the cameras.
+  // Or ?from&to, by default the last 31 days.
+  app.get<{ Querystring: { since?: string; child?: string; from?: string; to?: string } }>('/api/sleep/cries', auth, async (req, reply) => {
     const since = Number(req.query.since);
     if (req.query.since !== undefined) {
       if (!Number.isFinite(since) || since < 0) return reply.code(400).send({ error: 'Bad since' });
-      return { cries: listCries(db, since + 1, Number.MAX_SAFE_INTEGER), now: now() };
+      const body: { cries: unknown[]; now: number; asleepSince?: number | null } = {
+        cries: listCries(db, since + 1, Number.MAX_SAFE_INTEGER),
+        now: now(),
+      };
+      if (req.query.child !== undefined) {
+        const open = db
+          .prepare('SELECT start_at FROM sleeps WHERE child_id = ? AND end_at IS NULL ORDER BY start_at DESC LIMIT 1')
+          .get(Number(req.query.child)) as { start_at: number } | undefined;
+        body.asleepSince = open?.start_at ?? null;
+      }
+      return body;
     }
     const to = Number(req.query.to) || now() + DAY;
     const from = Number(req.query.from) || to - 32 * DAY;

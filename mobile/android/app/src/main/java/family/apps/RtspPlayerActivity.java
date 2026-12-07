@@ -85,6 +85,9 @@ import androidx.media3.ui.PlayerView;
  * the last ask (GET criesUrl?since=, with the app page's session cookie). For each, a half-transparent sound sign
  * pulses over that camera's picture (every picture if the camera isn't known) for CRY_SHOW_MS, for whoever has the
  * phone's sound off. Without criesUrl (pages from before this), it doesn't ask.
+ *
+ * Sleeping time: with a childId, the same poll also says since when that child is asleep (asleepSince), and while
+ * it is, the time asleep ("42m", "1h 02m", as in the app) shows once at the top, not in picture-in-picture.
  */
 @OptIn(markerClass = UnstableApi.class)
 public class RtspPlayerActivity extends AppCompatActivity {
@@ -98,6 +101,8 @@ public class RtspPlayerActivity extends AppCompatActivity {
     static final String EXTRA_SLOTS = "slots";
     /** The server's /api/sleep/cries. */
     static final String EXTRA_CRIES_URL = "criesUrl";
+    /** The child whose sleeping time is shown; -1 for none. */
+    static final String EXTRA_CHILD_ID = "childId";
     /** No new frame for this long → the red sign. */
     private static final long STALE_MS = 2000;
     /** A stream that was playing and has had no frame for this long gets a fresh connection. */
@@ -125,6 +130,12 @@ public class RtspPlayerActivity extends AppCompatActivity {
     private ScheduledExecutorService cryPoller;
     /** Server time (epoch ms) up to which cries have been seen; 0 until the first answer. */
     private long criesSince;
+    private volatile int childId = -1;
+    /** Start of the child's sleep in progress, by the server's clock; 0 when awake or not known. */
+    private volatile long asleepSince;
+    /** Server clock minus this phone's, from the last poll. */
+    private volatile long clockOffset;
+    private TextView asleepLabel;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -147,6 +158,20 @@ public class RtspPlayerActivity extends AppCompatActivity {
         rowParams.setMargins(0, margin, 0, 0);
         root.addView(row, rowParams);
         buttons = row;
+
+        asleepLabel = new TextView(this);
+        asleepLabel.setTextColor(Color.WHITE);
+        asleepLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
+        asleepLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(Color.argb(115, 0, 0, 0));
+        pill.setCornerRadius(100 * density);
+        asleepLabel.setBackground(pill);
+        asleepLabel.setPadding((int) (14 * density), (int) (4 * density), (int) (14 * density), (int) (4 * density));
+        asleepLabel.setVisibility(View.GONE);
+        FrameLayout.LayoutParams asleepParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        asleepParams.setMargins(0, margin + (int) (6 * density), 0, 0);
+        root.addView(asleepLabel, asleepParams);
         setContentView(root);
         setFeeds(getIntent());
 
@@ -198,6 +223,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
         String[] names = intent.getStringArrayExtra(EXTRA_NAMES);
         int[] slots = intent.getIntArrayExtra(EXTRA_SLOTS);
         criesUrl = intent.getStringExtra(EXTRA_CRIES_URL);
+        setChild(intent);
         for (Feed f : feeds) {
             f.stop();
             f.clearCry();
@@ -220,7 +246,17 @@ public class RtspPlayerActivity extends AppCompatActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         if (!urlsOf(intent).equals(currentUrls())) setFeeds(intent);
-        else criesUrl = intent.getStringExtra(EXTRA_CRIES_URL);
+        else {
+            criesUrl = intent.getStringExtra(EXTRA_CRIES_URL);
+            setChild(intent);
+        }
+    }
+
+    private void setChild(Intent intent) {
+        int id = intent.getIntExtra(EXTRA_CHILD_ID, -1);
+        if (id != childId) asleepSince = 0; // until the next poll says
+        childId = id;
+        updateAsleep();
     }
 
     @Override
@@ -267,7 +303,8 @@ public class RtspPlayerActivity extends AppCompatActivity {
         if (base == null) return;
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(base + "?since=" + criesSince).openConnection();
+            int child = childId;
+            c = (HttpURLConnection) new URL(base + "?since=" + criesSince + (child >= 0 ? "&child=" + child : "")).openConnection();
             c.setConnectTimeout(5000);
             c.setReadTimeout(5000);
             c.setRequestProperty("Accept", "application/json");
@@ -278,6 +315,8 @@ public class RtspPlayerActivity extends AppCompatActivity {
             JSONArray cries = body.getJSONArray("cries");
             // The server's clock from now on, so the phone's being off can't skip or repeat cries.
             criesSince = Math.max(criesSince, body.optLong("now", criesSince));
+            if (body.has("now")) clockOffset = body.getLong("now") - System.currentTimeMillis();
+            if (child == childId) asleepSince = child < 0 || body.isNull("asleepSince") ? 0 : body.optLong("asleepSince", 0);
             for (int i = 0; i < cries.length(); i++) {
                 JSONObject cry = cries.getJSONObject(i);
                 criesSince = Math.max(criesSince, cry.optLong("at", 0));
@@ -371,6 +410,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
 
     private void showPipLayout(boolean inPip) {
         buttons.setVisibility(inPip ? View.GONE : View.VISIBLE);
+        updateAsleep();
         long now = SystemClock.elapsedRealtime();
         for (Feed f : feeds) {
             f.showPipLayout(inPip);
@@ -382,7 +422,21 @@ public class RtspPlayerActivity extends AppCompatActivity {
     private void tick() {
         long now = SystemClock.elapsedRealtime();
         for (Feed f : feeds) f.tick(now);
+        updateAsleep();
         handler.postDelayed(tick, TICK_MS);
+    }
+
+    /** The time asleep at the top, while the child is asleep and not in picture-in-picture. */
+    private void updateAsleep() {
+        long since = asleepSince;
+        if (since <= 0 || isInPictureInPictureMode()) {
+            asleepLabel.setVisibility(View.GONE);
+            return;
+        }
+        long m = Math.round(Math.max(0, System.currentTimeMillis() + clockOffset - since) / 60000.0);
+        String text = m < 60 ? m + "m" : (m / 60) + "h " + String.format(java.util.Locale.ROOT, "%02d", m % 60) + "m";
+        if (!text.contentEquals(asleepLabel.getText())) asleepLabel.setText(text);
+        asleepLabel.setVisibility(View.VISIBLE);
     }
 
     private static String ago(long ms) {

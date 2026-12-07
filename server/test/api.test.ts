@@ -1121,6 +1121,20 @@ describe('cries', () => {
     expect((await app.inject({ method: 'DELETE', url: '/api/sleep/cries/999', headers: p })).statusCode).toBe(404);
   });
 
+  it("tells the camera player since when the chosen child is asleep", async () => {
+    const p = await login('peter', 'password-1');
+    const child = (await app.inject({ method: 'POST', url: '/api/sleep/children', headers: p, payload: { name: 'Ada' } })).json().child;
+    const poll = async (q: string) => (await app.inject({ url: `/api/sleep/cries?since=0${q}`, headers: p })).json();
+    expect(await poll('')).not.toHaveProperty('asleepSince');
+    expect((await poll(`&child=${child.id}`)).asleepSince).toBe(null);
+    const startAt = Date.now() - 42 * 60_000;
+    const made = await app.inject({ method: 'POST', url: `/api/sleep/children/${child.id}/sleeps`, headers: p, payload: { startAt, endAt: null } });
+    expect(made.statusCode).toBe(201);
+    expect((await poll(`&child=${child.id}`)).asleepSince).toBe(startAt);
+    await app.inject({ method: 'PATCH', url: `/api/sleep/sleeps/${made.json().sleep.id}`, headers: p, payload: { endAt: Date.now() } });
+    expect((await poll(`&child=${child.id}`)).asleepSince).toBe(null);
+  });
+
   it("finds the camera in Tapo's notification, even one named like the alert", () => {
     const cams = [
       { slot: 1 as const, name: 'Baby' },

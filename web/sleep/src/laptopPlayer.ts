@@ -16,6 +16,8 @@ export interface PlayOptions {
   url: string;
   cameras?: { url: string; name: string; slot: number }[];
   criesUrl?: string;
+  /** Whose sleeping time to show over the pictures. */
+  childId?: number;
 }
 
 /** What the camera view shows; null when closed. */
