@@ -91,9 +91,9 @@ import androidx.media3.ui.PlayerView;
  * phone's sound off. Without criesUrl (pages from before this), it doesn't ask.
  *
  * Screen off: the sound goes on (also from the floating window). While the camera view is open, CameraAudioService
- * keeps the app running, and when the screen turns off each stream reconnects with sound only (no picture is drawn
- * then anyway), its watchdog following the sound's progress instead of frames. The picture comes back, with fresh
- * connections, when the screen does. The players hold a Wi-Fi and CPU lock while playing.
+ * keeps the app running, and when the screen turns off the streams simply play on, as they are (no reconnect: a gap
+ * or a sound-only connection could lose the sound), their watchdogs following the sound's progress instead of frames,
+ * which may stop being drawn. The players hold a Wi-Fi and CPU lock while playing.
  *
  * Sleeping time: with a childId, the same poll also says since when that child is asleep (asleepSince), and while
  * it is, the time asleep ("42m", "1h 02m", as in the app) shows once, just above the first picture (below the
@@ -148,7 +148,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
     /** Server clock minus this phone's, from the last poll. */
     private volatile long clockOffset;
     private TextView asleepLabel;
-    /** The screen is off and the streams play sound only. */
+    /** The screen is off: the streams play on, and the watchdogs follow the sound. */
     private boolean audioOnly;
 
     @Override
@@ -192,6 +192,10 @@ public class RtspPlayerActivity extends AppCompatActivity {
         root.addView(asleepLabel, asleepParams);
         setContentView(root);
         setFeeds(getIntent());
+        // For CameraAudioService's notification (Android 13+ hides it otherwise). Android stops asking once refused.
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, 1);
+        }
 
         WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), root);
         bars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
@@ -287,10 +291,12 @@ public class RtspPlayerActivity extends AppCompatActivity {
         super.onStart();
         started = true;
         CameraAudioService.start(this);
-        audioOnly = false;
-        // Coming back to the camera view starts zoomed out again, with fresh connections (with pictures).
+        // Coming back to the camera view starts zoomed out again. After the screen was off, the streams are still
+        // playing; otherwise they start again.
         for (Feed f : feeds) f.resetZoom(false);
-        for (Feed f : feeds) f.open();
+        if (!audioOnly) for (Feed f : feeds) f.open();
+        else for (Feed f : feeds) f.screenOn();
+        audioOnly = false;
         handler.removeCallbacks(tick);
         handler.post(tick);
         startCryPolling();
@@ -303,12 +309,18 @@ public class RtspPlayerActivity extends AppCompatActivity {
         for (Feed f : feeds) f.clearCry();
         PowerManager power = getSystemService(PowerManager.class);
         if (!isFinishing() && !feeds.isEmpty() && power != null && !power.isInteractive()) {
-            // The screen went off: keep listening, sound only. The tick and the crying poll keep going.
+            // The screen went off: keep listening. The players, the tick and the crying poll keep going.
             audioOnly = true;
-            for (Feed f : feeds) f.open();
             return;
         }
         stopPlaying();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        // Notifications just allowed: post the service's again (the first one was dropped).
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) CameraAudioService.start(this);
     }
 
     @Override
@@ -779,7 +791,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
             label.setPadding(labelPad, labelPad, labelPad, labelPad);
         }
 
-        /** Starts from scratch, as when the camera is first opened (with sound only while the screen is off). */
+        /** Starts from scratch, as when the camera is first opened. */
         void open() {
             stop();
             lastPictureAt = SystemClock.elapsedRealtime();
@@ -787,10 +799,15 @@ public class RtspPlayerActivity extends AppCompatActivity {
             start();
         }
 
+        /** Back from the screen being off: frames show again, or the watchdog reconnects soon. */
+        void screenOn() {
+            lastFrameAt = SystemClock.elapsedRealtime();
+        }
+
         void tick(long now) {
             if (player == null) return;
             if (audioOnly) {
-                // No frames without a picture: the sound moving on is what shows the stream is alive.
+                // Frames may not be drawn with the screen off: the sound moving on is what shows the stream is alive.
                 long pos = player.getCurrentPosition();
                 if (player.isPlaying() && pos != lastPosition) lastFrameAt = now;
                 lastPosition = pos;
@@ -845,9 +862,6 @@ public class RtspPlayerActivity extends AppCompatActivity {
             // Keeps Wi-Fi and the CPU awake while playing, so the sound goes on with the screen off.
             player.setWakeMode(C.WAKE_MODE_NETWORK);
             lastPosition = -1;
-            if (audioOnly) {
-                player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build());
-            }
             // UDP mode switches to TCP by itself if no packets arrive, but only after a long wait, so TCP goes first.
             player.setMediaSource(new RtspMediaSource.Factory().setForceUseRtpTcp(useTcp).createMediaSource(MediaItem.fromUri(Uri.parse(url))));
             // Called on the playback thread for every frame that goes to the screen.
