@@ -19,6 +19,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Rational;
 import android.util.TypedValue;
+import android.view.DisplayCutout;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -26,6 +27,7 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.webkit.CookieManager;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -87,7 +89,8 @@ import androidx.media3.ui.PlayerView;
  * phone's sound off. Without criesUrl (pages from before this), it doesn't ask.
  *
  * Sleeping time: with a childId, the same poll also says since when that child is asleep (asleepSince), and while
- * it is, the time asleep ("42m", "1h 02m", as in the app) shows once at the top, not in picture-in-picture.
+ * it is, the time asleep ("42m", "1h 02m", as in the app) shows once, just above the first picture (below the
+ * phone's camera hole), not in picture-in-picture.
  */
 @OptIn(markerClass = UnstableApi.class)
 public class RtspPlayerActivity extends AppCompatActivity {
@@ -170,7 +173,6 @@ public class RtspPlayerActivity extends AppCompatActivity {
         asleepLabel.setPadding((int) (14 * density), (int) (4 * density), (int) (14 * density), (int) (4 * density));
         asleepLabel.setVisibility(View.GONE);
         FrameLayout.LayoutParams asleepParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        asleepParams.setMargins(0, margin + (int) (6 * density), 0, 0);
         root.addView(asleepLabel, asleepParams);
         setContentView(root);
         setFeeds(getIntent());
@@ -437,6 +439,34 @@ public class RtspPlayerActivity extends AppCompatActivity {
         String text = m < 60 ? m + "m" : (m / 60) + "h " + String.format(java.util.Locale.ROOT, "%02d", m % 60) + "m";
         if (!text.contentEquals(asleepLabel.getText())) asleepLabel.setText(text);
         asleepLabel.setVisibility(View.VISIBLE);
+        placeAsleep();
+    }
+
+    /**
+     * Just above the top camera's picture (letterboxed in the middle of its half by the "fit" resize mode), but never
+     * up into the phone's camera hole or status bar area; when the picture fills the height, over its top edge.
+     */
+    private void placeAsleep() {
+        if (feeds.isEmpty()) return;
+        Feed first = feeds.get(0);
+        int w = first.view.getWidth(), h = first.view.getHeight();
+        if (w == 0 || h == 0) return; // not laid out yet: the next tick places it
+        float pictureH = Math.min(h, w / first.ratio);
+        float pictureTop = first.view.getTop() + (h - pictureH) / 2;
+        int labelH = asleepLabel.getHeight();
+        if (labelH == 0) {
+            asleepLabel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+            labelH = asleepLabel.getMeasuredHeight();
+        }
+        int safeTop = 0;
+        WindowInsets insets = asleepLabel.getRootWindowInsets();
+        if (insets != null) {
+            DisplayCutout cutout = insets.getDisplayCutout();
+            if (cutout != null) safeTop = cutout.getSafeInsetTop();
+        }
+        float gap = 8 * density;
+        float y = Math.max(safeTop + gap, pictureTop - labelH - gap);
+        if (asleepLabel.getTranslationY() != y) asleepLabel.setTranslationY(y);
     }
 
     private static String ago(long ms) {
