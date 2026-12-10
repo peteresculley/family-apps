@@ -80,9 +80,10 @@ Tests: `npm test`.
 
 ## Android apps (and the baby camera)
 
-`mobile/` builds three Android apps, Messages, To-do and Sleep, as an alternative to installing the PWAs. Each is a
+`mobile/` builds an Android app only for an app that needs something a browser can't do; today that is just Sleep
+(the RTSP baby cameras and the crying notifications). Messages, To-do and EatWell are installed as PWAs. The app is a
 thin [Capacitor](https://capacitorjs.com) shell that shows the live web app from your server. Deploying the server
-as usual updates them too. A new APK is only needed when something in `mobile/` changes.
+as usual updates it too. A new APK is only needed when something in `mobile/` changes.
 
 What they add over the PWAs:
 - **Sleep: the baby cameras.** The camera button is a dropdown: either of the two cameras, or both at once (one
@@ -104,7 +105,7 @@ What they add over the PWAs:
   picture for a few seconds whenever that camera reports crying (see *Crying alerts* below), in case the phone's
   sound is off. If the crying camera isn't the one open, or isn't known, the sign shows on every picture. Needs the
   APK from this version or later.
-- Each app has its own sign-in, separate from the browser and from the other apps.
+- The app has its own sign-in, separate from the browser.
 
 ### Cameras on a computer (Sleep)
 
@@ -183,8 +184,8 @@ every 2 minutes). To test, play a crying sound near a camera.
 ```bash
 cd mobile && npm install
 printf 'SERVER_URL=https://chat.example.com\nUPLOAD_TO=me@server:messages/data/apks/\n' > .env
-npm run build      # → mobile/dist/messages.apk, todo.apk, sleep.apk
-npm run upload     # scp them to the server (first time: mkdir -p data/apks on the server)
+npm run build      # → mobile/dist/sleep.apk
+npm run upload     # scp it to the server (first time: mkdir -p data/apks on the server)
 ```
 The first build creates the signing key, `mobile/release.jks` + `mobile/keystore.properties`. **Back both up.**
 (A copy is kept on the server in `/root/backups/android-signing/`, root-only.) Android only installs an update signed with the same key. Without it, you'd have to uninstall the apps and sign in

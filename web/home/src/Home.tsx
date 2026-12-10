@@ -93,13 +93,13 @@ function AndroidApps() {
   }, []);
   if (!apks.length) return null;
 
-  const names: Record<string, string> = { messages: 'Messages', todo: 'To-do', sleep: 'Sleep' };
+  const names: Record<string, string> = { sleep: 'Sleep' };
   const date = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   return (
     <section className="connections">
       <h2>Android apps</h2>
       <p className="tip">
-        Needed for the baby camera in Sleep. Each app signs in separately. Open the file on the phone to install it,
+        Needed for the baby camera in Sleep. It signs in separately from the browser. Open the file on the phone to install it,
         allowing installs from your browser if asked. Reinstall the same way when the date here changes.
       </p>
       <ul>

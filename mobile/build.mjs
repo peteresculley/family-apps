@@ -1,4 +1,5 @@
-// Builds the three Android apps (Messages, To-do, Sleep) into mobile/dist/<app>.apk.
+// Builds the Android apps into mobile/dist/<app>.apk. Only apps that need something a browser can't do get one
+// (see CLAUDE.md): today just Sleep. Messages, To-do and EatWell are installed as PWAs.
 //
 // Each app is a thin Capacitor shell around the live web app on the server, so a normal server deploy updates
 // what the apps show. A new APK is only needed when the Android side changes (this folder).
@@ -23,8 +24,6 @@ const androidDir = path.join(here, 'android');
 const distDir = path.join(here, 'dist');
 
 const APPS = [
-  { flavor: 'messages', name: 'Messages', prefix: '/c/', web: 'messages' },
-  { flavor: 'todo', name: 'To-do', prefix: '/t/', web: 'todo' },
   { flavor: 'sleep', name: 'Sleep', prefix: '/s/', web: 'sleep' },
 ];
 

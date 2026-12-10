@@ -3,6 +3,12 @@
 Four small private family apps (Messages, To-do, Sleep, EatWell recipes) on **one Node server, one SQLite file, one hostname,
 one set of accounts**. User-facing docs, deploy steps and the bot API are in `README.md`.
 
+**Design rule: web first, native only when a browser can't do it.** Every app is a PWA. An app gets an Android APK
+only when it needs a feature from outside the browser (today only Sleep: RTSP cameras, reading the Tapo app's
+crying notifications). Don't add an APK (a `mobile/` flavor, `mobile/build.mjs` `APPS`, `server/src/apks.ts` `APPS`)
+for convenience, looks or "feels more like an app"; if the web can do it, do it in the web app. Messages and To-do had
+APKs once and were dropped for this reason.
+
 ## Structure
 
 npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo`, `web/sleep`, `web/recipes`. Node 22.
@@ -67,8 +73,9 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   starting 19:00–06:00 count as night. The server stores epoch-ms start/end times; the MCP tools use its `TZ`.
 
 ### Android apps (`mobile/`, Capacitor 8, not an npm workspace)
-- One Gradle project, three product flavors (`messages`, `todo`, `sleep`) = three apps (`family.apps.<flavor>`).
-  Each loads the live site via Capacitor `server.url` (`https://<host>/c/` etc.), so web changes need no new APK.
+- One Gradle project with a product flavor per app that needs native features (see the design rule above); today only
+  `sleep` (`family.apps.sleep`). It loads the live site via Capacitor `server.url` (`https://<host>/s/`), so web
+  changes need no new APK.
 - `mobile/build.mjs` (`npm run build` in `mobile/`) writes the gitignored `android/app/src/<flavor>/` (capacitor
   config with `SERVER_URL` from `mobile/.env`, icon from `web/<app>/public/icon-maskable-512.png`, colour), creates
   the signing key on first run, and outputs `mobile/dist/<flavor>.apk`. Phones download them from the home page;

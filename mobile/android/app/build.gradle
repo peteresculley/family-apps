@@ -1,7 +1,8 @@
 apply plugin: 'com.android.application'
 
 // Build with mobile/build.mjs, which writes each flavor's src/<flavor>/ (server URL, icon, colour) and
-// passes the version. One project, three apps: each flavor is its own app with its own sign-in.
+// passes the version. Each flavor is its own app with its own sign-in. Only apps that need something a browser
+// can't do get one (see CLAUDE.md): today just Sleep (RTSP cameras, crying notifications).
 
 def keystoreProps = new Properties()
 def keystoreFile = rootProject.file('../keystore.properties')
@@ -27,18 +28,6 @@ android {
 
     flavorDimensions = ['app']
     productFlavors {
-        messages {
-            dimension 'app'
-            applicationId 'family.apps.messages'
-            resValue 'string', 'app_name', 'Messages'
-            resValue 'bool', 'cry_listener', 'false'
-        }
-        todo {
-            dimension 'app'
-            applicationId 'family.apps.todo'
-            resValue 'string', 'app_name', 'To-do'
-            resValue 'bool', 'cry_listener', 'false'
-        }
         sleep {
             dimension 'app'
             applicationId 'family.apps.sleep'

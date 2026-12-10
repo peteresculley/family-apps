@@ -8,7 +8,8 @@ import type { DB } from './db.js';
 // the home page. Phones install them by hand; after that the apps load the web apps from this server, so only
 // changes to mobile/ need a new APK.
 
-const APPS = ['messages', 'todo', 'sleep'] as const;
+// Only apps that need something a browser can't do have an APK (see CLAUDE.md).
+const APPS = ['sleep'] as const;
 
 export function registerApkRoutes(app: FastifyInstance, db: DB, apkDir: string) {
   const auth = { preHandler: requirePerson(db) };
