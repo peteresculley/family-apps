@@ -200,21 +200,25 @@ The SDK: unzip Google's [command-line tools](https://developer.android.com/studi
 
 ## Buttons: run scripts on your computer
 
-1. In the app, **⋮ → Computers → Add computer**. It shows the computer's token once.
-2. On that computer, in its checkout of this repo (Node 22): `npm run buttons`. The first time it asks for the site's
-   address and the token, and saves them in `laptop-buttons/.env` (gitignored). It connects out to the site, so it works
-   on any network with nothing to open on the computer.
+1. On the computer, in its checkout of this repo (Node 22): `npm run buttons -- --install`. It asks for the site's
+   address (unless `mobile/.env` has it), saves it in `laptop-buttons/.env` (gitignored), and installs the helper as a
+   service that runs now and at every login (a systemd user service on Linux, a hidden Startup item on Windows).
+   On Linux: `journalctl --user -u family-buttons -f` for its log, `systemctl --user disable --now family-buttons` to stop.
+   (`npm run buttons` runs it in a terminal instead.)
+2. On that computer, open the app: **⋮ → Computers → Set up this computer**. The page finds the helper on
+   `http://127.0.0.1:47811`, makes the computer's token (as a new computer, or in place of one you had) and hands it
+   over; the helper saves it in its `.env` and connects. The browser may ask to let the site reach this device: allow it.
 3. Put scripts in `~/buttons` (or set `BUTTONS_DIR=` in that `.env`): `.sh`, `.py`, `.js`/`.mjs`, `.ps1`, `.bat`/`.cmd`
    (Windows), or any executable file on Linux and macOS. They show up under the computer in the app; tap **Add button**.
-4. `npm run buttons -- --install` starts it at login (a systemd user service on Linux, a hidden Startup item on Windows).
-   On Linux: `journalctl --user -u family-buttons -f` for its log, `systemctl --user disable --now family-buttons` to stop.
    Scripts that open windows may need `DISPLAY`/`WAYLAND_DISPLAY`, which a user service gets from a normal desktop login.
 
 How it stays safe: a press sends the computer only a script's name. The helper runs it only if that file is in the
 folder at that moment, with no arguments, and stops it after 5 minutes; the last 4000 characters it printed go back to
 the app. So neither the site nor anyone who got into it can make the computer run something you didn't put in the folder.
-Each computer has its own token (`pmb_…`, stored hashed, valid only for that connection); **New token** in the computer's
-menu replaces a leaked one and cuts the old connection. Buttons are for signed-in people only: not bots, and not AI
+Each computer has its own token (`pmb_…`, stored hashed on the server, valid only for that connection); **Revoke token**
+in the computer's menu cuts it off (set it up again from that computer). The helper's local port listens on 127.0.0.1
+only and answers only pages of the site in its `SITE` (checked by `Origin`, and `Host` must be 127.0.0.1/localhost),
+so other websites can't read it or give it a token; the site is fixed at install, so a page can't redirect it. Buttons are for signed-in people only: not bots, and not AI
 assistants (no MCP tools). Each press is kept with who pressed it, the exit code and the output; on a shared button,
 others see only their own presses' output.
 

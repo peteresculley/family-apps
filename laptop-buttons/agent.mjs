@@ -1,15 +1,19 @@
 // Runs scripts on this computer when someone presses a button in the Buttons app (/b/ on the family site).
-// Start it from the repo root with `npm run buttons`; `npm run buttons -- --install` makes it start at login.
 //
-// It connects out to the site (nothing on this computer listens for connections) with this computer's token, made
-// in the app under Computers, and tells the site which scripts are in the folder (~/buttons unless BUTTONS_DIR says
-// otherwise). A press sends only a script's name. A script runs only if it is in that folder right now, with no
-// arguments, its working folder set to the folder, and is stopped after 5 minutes. The last lines it printed go
-// back to the app. So the site can never make this computer run anything you didn't put in the folder.
+// Install it once as a service that starts at login, from the repo root:  npm run buttons -- --install
+// (or run it in a terminal: npm run buttons). Then open the Buttons app on this computer, Computers →
+// "Set up this computer": the page makes this computer's token and hands it to the helper over
+// http://127.0.0.1:47811, which only answers the family site's own pages. No token to copy around.
 //
-// Settings, in laptop-buttons/.env (asked for and written on the first run):
-//   SITE=https://your-family-site       (else mobile/.env's SERVER_URL)
-//   BUTTONS_TOKEN=pmb_…                  this computer's token
+// It connects out to the site with that token and tells it which scripts are in the folder (~/buttons unless
+// BUTTONS_DIR says otherwise). A press sends only a script's name. A script runs only if it is in that folder right
+// now, with no arguments, its working folder set to the folder, and is stopped after 5 minutes. The last lines it
+// printed go back to the app. So the site can never make this computer run anything you didn't put in the folder.
+//
+// Settings, in laptop-buttons/.env:
+//   SITE=https://your-family-site       asked for on the first run (else mobile/.env's SERVER_URL). Only this site's
+//                                        pages may set the token, so a web page can't point the helper elsewhere.
+//   BUTTONS_TOKEN=pmb_…                  this computer's token, written by "Set up this computer"
 //   BUTTONS_DIR=/home/you/buttons        optional
 //
 // Scripts: .sh (bash), .py (python), .js/.mjs (node), .ps1 (PowerShell), .bat/.cmd (Windows), and on Linux and
@@ -17,6 +21,7 @@
 // Works on Linux, Windows and macOS with Node 22; nothing else to install.
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
@@ -24,10 +29,15 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.dirname(here);
-const envFile = path.join(here, '.env');
+/** BUTTONS_ENV and BUTTONS_PORT are for the server's tests. */
+const envFile = process.env.BUTTONS_ENV || path.join(here, '.env');
+/** Must match HELPER in web/buttons/src/helper.ts. */
+const PORT = Number(process.env.BUTTONS_PORT) || 47811;
 const TIMEOUT_MS = 5 * 60_000;
 const MAX_OUTPUT = 4000;
 const NAME = /^[\p{L}\p{N}_][\p{L}\p{N}_ .,()+-]{0,199}$/u;
+const TOKEN = /^pmb_[\w-]{20,200}$/;
+const SITE = /^https?:\/\/[^/]+$/;
 const win = process.platform === 'win32';
 
 /** How each kind of script is run: the program and its arguments before the script's path. */
@@ -46,25 +56,52 @@ for (const env of [envFile, path.join(repo, 'mobile', '.env')]) {
 }
 
 let site = (process.env.SITE || process.env.SERVER_URL || '').replace(/\/+$/, '');
-let token = process.env.BUTTONS_TOKEN || '';
-if (!/^https?:\/\/[^/]+$/.test(site) || !token.startsWith('pmb_')) await setup();
+if (!SITE.test(site)) await askSite();
 if (process.argv.includes('--install')) {
+  saveSetting('SITE', site);
   install();
   process.exit(0);
 }
+let token = TOKEN.test(process.env.BUTTONS_TOKEN || '') ? process.env.BUTTONS_TOKEN : '';
 const dir = path.resolve(process.env.BUTTONS_DIR || path.join(os.homedir(), 'buttons'));
 fs.mkdirSync(dir, { recursive: true });
+/** The family site, plus `npm start` and the Buttons dev server. */
+const ORIGINS = new Set([site, 'http://localhost:3000', 'http://localhost:5177']);
+const setupHint = `Open ${site}/b/computers on this computer and tap “Set up this computer”.`;
 
 /** Scripts running now, by run id. */
 const running = new Map();
 let socket = null;
 let sent = '';
 let retry = 0;
+let retryTimer;
+/** waiting (no token), connecting, connected, rejected (the site refused the token). */
+let state = 'waiting';
+/** This computer as the site knows it, once connected. */
+let machine = null;
+/** Calls waiting for the outcome of a new token. */
+let waiters = [];
 
-connect();
+const local = http.createServer((req, res) => void handle(req, res));
+local.on('error', (e) =>
+  fail(e.code === 'EADDRINUSE' ? `Port ${PORT} is taken: the helper is probably already running (as a service?).` : e.message),
+);
+local.listen(PORT, '127.0.0.1', () => {
+  if (token) connect();
+  else log(`Waiting to be set up. ${setupHint}`);
+});
 watchFolder();
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
+
+function setState(s, m = machine) {
+  state = s;
+  machine = m;
+  if (s === 'connected' || s === 'rejected') {
+    for (const w of waiters) w();
+    waiters = [];
+  }
+}
 
 // ---------- the connection ----------
 
@@ -72,9 +109,11 @@ function connect() {
   const url = `${site.replace(/^http/, 'ws')}/api/buttons/agent`;
   const ws = new WebSocket(url);
   socket = ws;
+  if (state !== 'connected') setState('connecting');
   let heard = Date.now();
   // The server answers each ping; silence means the connection died quietly (sleep, a network change).
   const heartbeat = setInterval(() => {
+    if (socket !== ws) return clearInterval(heartbeat); // replaced by a new token
     if (Date.now() - heard > 75_000) return lost(4000, 'no answer');
     send({ type: 'ping' });
   }, 30_000);
@@ -92,6 +131,7 @@ function connect() {
     }
     if (msg.type === 'welcome') {
       retry = 0;
+      setState('connected', { id: msg.id ?? null, name: msg.name });
       log(`Connected to ${site} as “${msg.name}”. Scripts in ${dir}: ${JSON.parse(sent).join(', ') || 'none yet'}`);
     } else if (msg.type === 'run' && Number.isInteger(msg.runId) && typeof msg.script === 'string') {
       run(msg.runId, msg.script);
@@ -110,16 +150,20 @@ function connect() {
     } catch {}
     let wait = Math.min(60_000, 1000 * 2 ** retry++);
     if (code === 4401) {
-      log('The site did not accept this computer’s token (new token made, or the computer removed in the app?).');
-      log(`Put the new one in ${envFile} as BUTTONS_TOKEN=…, then restart. Trying again in 5 minutes.`);
+      setState('rejected', null);
+      log(`The site did not accept this computer’s token (revoked, or the computer removed in the app). ${setupHint}`);
       wait = 5 * 60_000;
     } else if (code === 4409) {
-      log('Another copy of this helper connected with the same token; this one stops.');
-      process.exit(1);
-    } else if (retry === 1) {
+      // As a service, exiting would only restart it and take the connection back, over and over.
+      log('Another computer connected with this token; trying again in 10 minutes.');
+      wait = 10 * 60_000;
+    } else if (state === 'connected') {
+      setState('connecting');
+    }
+    if (code !== 4401 && retry === 1) {
       log(`Not connected (${code}${reason ? ` ${reason}` : ''}); retrying…`);
     }
-    setTimeout(connect, wait);
+    retryTimer = setTimeout(connect, wait);
   }
 }
 
@@ -225,32 +269,124 @@ function kill(child) {
   } catch {}
 }
 
+function fail(message) {
+  console.error(message);
+  process.exit(1);
+}
+
 function stop() {
   for (const child of running.values()) kill(child);
   socket?.close(1000);
   process.exit(0);
 }
 
-// ---------- setup ----------
+// ---------- setup from the page (http://127.0.0.1:PORT) ----------
+//
+//   GET  /        → {app: 'family-buttons', version, site, hostname, state, machine, scripts}
+//   POST /setup   {token} → the same, once the site accepted or refused the token (at most 10 s)
 
-async function setup() {
-  if (!process.stdin.isTTY) {
-    console.error(`Set SITE and BUTTONS_TOKEN in ${envFile} (see the top of laptop-buttons/agent.mjs).`);
-    process.exit(1);
+/** Uses a new token from now on (and after restarts): reconnects with it. */
+function useToken(t) {
+  token = t;
+  saveSetting('BUTTONS_TOKEN', t);
+  clearTimeout(retryTimer);
+  const old = socket;
+  socket = null;
+  try {
+    old?.close(1000);
+  } catch {}
+  retry = 0;
+  setState('connecting', null);
+  connect();
+}
+
+const status = () => ({
+  app: 'family-buttons',
+  version: 1,
+  site,
+  hostname: os.hostname(),
+  state,
+  machine,
+  scripts: listScripts().length,
+});
+
+async function handle(req, res) {
+  // Only requests addressed to this computer (a web page can't use a DNS name that points here).
+  if (!/^(127\.0\.0\.1|localhost):\d+$/.test(req.headers.host ?? '')) return reply(res, 403, { error: 'Not allowed' });
+  // Browsers always send Origin on these requests; anything else (another website, a local program) is refused.
+  const origin = req.headers.origin;
+  if (!origin || !ORIGINS.has(origin)) return reply(res, 403, { error: 'Not allowed' });
+  res.setHeader('Access-Control-Allow-Origin', origin);
+  res.setHeader('Vary', 'Origin');
+  if (req.method === 'OPTIONS') {
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    // Chrome asks before a public site may reach this computer (Private Network Access).
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+    res.setHeader('Access-Control-Max-Age', '600');
+    return reply(res, 204);
   }
+  const url = new URL(req.url ?? '/', 'http://x');
+  if (req.method === 'GET' && url.pathname === '/') return reply(res, 200, status());
+  if (req.method === 'POST' && url.pathname === '/setup') {
+    // JSON only: a plain form post from another page can't send it (and the preflight above checks the origin).
+    if (!String(req.headers['content-type']).startsWith('application/json')) return reply(res, 415, { error: 'JSON only' });
+    let body;
+    try {
+      body = JSON.parse(await readBody(req));
+    } catch {
+      return reply(res, 400, { error: 'Bad JSON' });
+    }
+    if (typeof body?.token !== 'string' || !TOKEN.test(body.token)) return reply(res, 400, { error: 'Bad token' });
+    log('Got a new token from the Buttons page.');
+    const settled = new Promise((r) => {
+      waiters.push(r);
+      setTimeout(r, 10_000);
+    });
+    useToken(body.token);
+    await settled;
+    return reply(res, 200, status());
+  }
+  reply(res, 404, { error: 'Not found' });
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => {
+      data += chunk;
+      if (data.length > 10_000) req.destroy(new Error('Too large'));
+    });
+    req.on('end', () => resolve(data));
+    req.on('error', reject);
+  });
+}
+
+function reply(res, code, json) {
+  if (json === undefined) return res.writeHead(code).end();
+  res.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify(json));
+}
+
+// ---------- settings ----------
+
+async function askSite() {
+  if (!process.stdin.isTTY) fail(`Set SITE=https://your-family-site in ${envFile} (see the top of laptop-buttons/agent.mjs).`);
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  console.log('Setting up this computer for the Buttons app.');
-  while (!/^https?:\/\/[^/]+$/.test(site)) {
+  while (!SITE.test(site)) {
     site = (await rl.question('The family site’s address (like https://family.example.com): ')).trim().replace(/\/+$/, '');
   }
-  console.log(`In the app (${site}/b/computers), add this computer and copy its token.`);
-  while (!token.startsWith('pmb_')) token = (await rl.question('Paste the token: ')).trim();
   rl.close();
+  saveSetting('SITE', site);
+}
+
+/** Sets one line of the settings file, keeping the rest; only this user can read it. */
+function saveSetting(key, value) {
   let text = fs.existsSync(envFile) ? fs.readFileSync(envFile, 'utf8') : '';
-  text = text.replace(/^(SITE|BUTTONS_TOKEN)=.*\n?/gm, '');
+  text = text.replace(new RegExp(`^${key}=.*(\\r?\\n|$)`, 'gm'), '');
   if (text && !text.endsWith('\n')) text += '\n';
-  fs.writeFileSync(envFile, `${text}SITE=${site}\nBUTTONS_TOKEN=${token}\n`, { mode: 0o600 });
-  console.log(`Saved in ${envFile}.`);
+  fs.writeFileSync(envFile, `${text}${key}=${value}\n`, { mode: 0o600 });
+  if (!win) fs.chmodSync(envFile, 0o600);
 }
 
 /** Starts the helper at login: a systemd user service on Linux, a hidden Startup item on Windows. */
@@ -276,8 +412,9 @@ WantedBy=default.target
     );
     execFileSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'inherit' });
     execFileSync('systemctl', ['--user', 'enable', '--now', 'family-buttons.service'], { stdio: 'inherit' });
-    console.log('Installed: it now starts at login. Log: journalctl --user -u family-buttons -f');
+    console.log('Installed: it runs now and starts at login. Log: journalctl --user -u family-buttons -f');
     console.log('To remove: systemctl --user disable --now family-buttons');
+    console.log(`Next: open ${site}/b/computers on this computer and tap “Set up this computer”.`);
   } else if (win) {
     const startup = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
     const vbs = path.join(startup, 'family-buttons.vbs');
@@ -285,6 +422,7 @@ WantedBy=default.target
     fs.writeFileSync(vbs, `CreateObject("WScript.Shell").Run "${q(process.execPath)} ${q(script)}", 0, False\r\n`);
     execFileSync('wscript.exe', [vbs]);
     console.log(`Installed: it now starts (hidden) at login, and is running. To remove, delete ${vbs}`);
+    console.log(`Next: open ${site}/b/computers on this computer and tap “Set up this computer”.`);
   } else {
     console.log('Starting at login is set up for Linux and Windows only; on a Mac, add `npm run buttons` as a login item.');
   }

@@ -1819,28 +1819,89 @@ describe('buttons', () => {
     expect((await list(p)).machines).toEqual([]);
   });
 
-  it('works with the real helper (laptop-buttons/agent.mjs) running a script from its folder', async () => {
+  it('works with the real helper (laptop-buttons/agent.mjs): set up from the page over localhost, then runs scripts', async () => {
     const { p, machine, token, list, listen } = await setup();
-    // A free port, for a server that isn't up yet when the helper starts.
-    const free = http.createServer();
-    await new Promise<void>((r) => free.listen(0, '127.0.0.1', r));
-    const port = (free.address() as any).port as number;
-    await new Promise((r) => free.close(r));
+    const freePort = async () => {
+      const free = http.createServer();
+      await new Promise<void>((r) => free.listen(0, '127.0.0.1', r));
+      const port = (free.address() as any).port as number;
+      await new Promise((r) => free.close(r));
+      return port;
+    };
+    // The site isn't up yet when the helper starts (as after a reboot).
+    const port = await freePort();
+    const helperPort = await freePort();
+    const site = `http://127.0.0.1:${port}`;
     const scripts = path.join(dir, 'scripts');
     fs.mkdirSync(scripts);
     fs.writeFileSync(path.join(scripts, 'hello.js'), "console.log('hi from', require('path').basename(process.cwd())); process.exit(2);");
     fs.writeFileSync(path.join(scripts, 'notes.txt'), 'not a script');
     fs.writeFileSync(path.join(scripts, '.hidden.sh'), 'echo no');
+    const envFile = path.join(dir, 'helper.env');
+    fs.writeFileSync(envFile, `SITE=${site}\nBUTTONS_TOKEN=${token}\n`);
+
+    /** A request to the helper's local port, as a page on `origin` would make it. */
+    const local = (method: string, urlPath: string, o: { origin?: string; host?: string; body?: object } = {}) =>
+      new Promise<{ status: number; body: any }>((resolve, reject) => {
+        const data = o.body ? JSON.stringify(o.body) : undefined;
+        const req = http.request(
+          {
+            host: '127.0.0.1',
+            port: helperPort,
+            method,
+            path: urlPath,
+            headers: {
+              host: o.host ?? `127.0.0.1:${helperPort}`,
+              ...(o.origin !== undefined ? { origin: o.origin } : {}),
+              ...(data ? { 'content-type': 'application/json' } : {}),
+            },
+          },
+          (res) => {
+            let text = '';
+            res.on('data', (d) => (text += d));
+            res.on('end', () => resolve({ status: res.statusCode!, body: text ? JSON.parse(text) : null }));
+          },
+        );
+        req.on('error', reject);
+        req.end(data);
+      });
+
     const { spawn } = await import('node:child_process');
-    const helper = spawn(process.execPath, [path.resolve(__dirname, '../../laptop-buttons/agent.mjs')], {
-      env: { ...process.env, SITE: `http://127.0.0.1:${port}`, BUTTONS_TOKEN: token, BUTTONS_DIR: scripts },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const env = { ...process.env, BUTTONS_ENV: envFile, BUTTONS_PORT: String(helperPort), BUTTONS_DIR: scripts };
+    delete env.SITE;
+    delete env.BUTTONS_TOKEN;
+    const helper = spawn(process.execPath, [path.resolve(__dirname, '../../laptop-buttons/agent.mjs')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     try {
-      // It keeps trying until the server is there.
-      await new Promise((r) => setTimeout(r, 1500));
+      await expect.poll(() => local('GET', '/', { origin: site }).then((r) => r.body?.state).catch(() => null)).toBe('connecting');
       await listen(port);
       await expect.poll(async () => (await list(p)).machines[0].scripts, { timeout: 10_000 }).toEqual(['hello.js']);
+      expect((await local('GET', '/', { origin: site })).body).toMatchObject({
+        app: 'family-buttons',
+        site,
+        state: 'connected',
+        machine: { id: machine.id, name: 'Laptop' },
+        scripts: 1,
+      });
+
+      // Only the site's own pages, addressed to this computer, may talk to it.
+      expect((await local('GET', '/', { origin: 'https://evil.example' })).status).toBe(403);
+      expect((await local('GET', '/')).status).toBe(403);
+      expect((await local('GET', '/', { origin: site, host: `evil.example:${helperPort}` })).status).toBe(403);
+      expect((await local('POST', '/setup', { origin: 'https://evil.example', body: { token: 'pmb_' + 'x'.repeat(40) } })).status).toBe(403);
+      const pre = await local('OPTIONS', '/setup', { origin: site });
+      expect(pre.status).toBe(204);
+
+      // Revoked: the helper notices; the page then makes a new token and hands it over.
+      await app.inject({ method: 'POST', url: `/api/buttons/machines/${machine.id}/token`, headers: p });
+      await expect.poll(() => local('GET', '/', { origin: site }).then((r) => r.body.state)).toBe('rejected');
+      expect((await local('POST', '/setup', { origin: site, body: { token: 'nope' } })).status).toBe(400);
+      const fresh = (await app.inject({ method: 'POST', url: `/api/buttons/machines/${machine.id}/token`, headers: p })).json().token;
+      const set = await local('POST', '/setup', { origin: site, body: { token: fresh } });
+      expect(set.status).toBe(200);
+      expect(set.body).toMatchObject({ state: 'connected', machine: { id: machine.id, name: 'Laptop' } });
+      // Kept for the next start, in place of the old one.
+      expect(fs.readFileSync(envFile, 'utf8')).toBe(`SITE=${site}\nBUTTONS_TOKEN=${fresh}\n`);
+
       const b = (
         await app.inject({ method: 'POST', url: '/api/buttons', headers: p, payload: { machineId: machine.id, script: 'hello.js', label: 'Hi' } })
       ).json().button;

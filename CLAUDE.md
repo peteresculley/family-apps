@@ -64,7 +64,10 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   arguments (5 min limit). Keep it that way: never add arguments, paths or commands to the protocol. Buttons are private
   to the computer's owner unless `shared`; only the owner edits. Not for bots or OAuth (deliberately no MCP tools).
   Helper agents aren't in `hub.ts`; their sockets are a map in `buttons.ts`. Node's built-in WebSocket fires only
-  `error` (no `close`) when a connection fails, so the helper reconnects from either.
+  `error` (no `close`) when a connection fails, so the helper reconnects from either. Setup: the helper runs as a
+  service (`--install`, with only `SITE` configured) and listens on `127.0.0.1:47811`; the Computers page
+  (`web/buttons/src/helper.ts`, only after a tap, like the camera relay) makes a token and POSTs it to `/setup`. The
+  helper answers only `Origin` = its `SITE` (+ local dev) and `Host` = 127.0.0.1/localhost; keep both checks.
 - `sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
 - `store.ts`: shared helpers (`HttpError`, `now`, `personIds`, session pruning).
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.

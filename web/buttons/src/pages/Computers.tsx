@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { Dialog } from '../../../shared/Dialog';
 import { Menu } from '../../../shared/Menu';
 import { back } from '../../../shared/router';
-import { api, type Machine } from '../api';
+import { api } from '../api';
 import { ButtonEditor } from '../ButtonEditor';
-import { refresh, showError, useStore } from '../store';
+import { findHelper, helperRemembered, sendToken, type HelperStatus } from '../helper';
+import { refresh, showError, store, useStore } from '../store';
 import { ago } from '../time';
 import { useNow } from '../useNow';
 
@@ -12,25 +13,21 @@ import { useNow } from '../useNow';
 export function Computers() {
   const machines = useStore((s) => s.machines);
   const buttons = useStore((s) => s.buttons);
-  const [name, setName] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [token, setToken] = useState<{ machine: Machine; token: string } | null>(null);
+  const [setup, setSetup] = useState<HelperStatus | 'looking' | 'none' | null>(null);
+  /** The helper on this computer, when this browser found it before. */
+  const [here, setHere] = useState<HelperStatus | null>(null);
   const [preset, setPreset] = useState<{ machineId: number; script: string } | null>(null);
   const now = useNow();
 
-  async function add(e: FormEvent) {
-    e.preventDefault();
-    if (!name.trim()) return;
-    setBusy(true);
-    try {
-      setToken(await api.addMachine(name.trim()));
-      setName('');
-      await refresh();
-    } catch (err) {
-      showError(err);
-    } finally {
-      setBusy(false);
-    }
+  useEffect(() => {
+    if (helperRemembered()) void findHelper().then(setHere);
+  }, [machines]);
+
+  async function lookForHelper() {
+    setSetup('looking');
+    const found = await findHelper();
+    setHere(found);
+    setSetup(found ?? 'none');
   }
 
   const act = (f: () => Promise<unknown>) => () =>
@@ -54,7 +51,10 @@ export function Computers() {
             <div className="computer-head">
               <span className={`dot ${m.online ? 'on' : ''}`} />
               <span className="computer-name">
-                <strong>{m.name}</strong>
+                <strong>
+                  {m.name}
+                  {here?.machine?.id === m.id && <span className="this-computer">this computer</span>}
+                </strong>
                 <small className="muted">
                   {m.online ? 'connected' : m.lastSeenAt ? `offline · last seen ${ago(m.lastSeenAt, now)}` : 'the helper has not connected yet'}
                 </small>
@@ -69,10 +69,11 @@ export function Computers() {
                     },
                   },
                   {
-                    label: 'New token',
+                    label: 'Revoke token',
                     onClick: () =>
-                      confirm(`Make a new token for ${m.name}? The old one stops working, and the helper there needs the new one.`) &&
-                      void api.newToken(m.id).then(setToken, showError).then(refresh),
+                      confirm(
+                        `Disconnect ${m.name}? Its token stops working. To connect it again, open this page on it and tap “Set up this computer”.`,
+                      ) && act(() => api.newToken(m.id))(),
                   },
                   {
                     label: 'Remove',
@@ -101,22 +102,33 @@ export function Computers() {
               </ul>
             ) : (
               <p className="muted small">
-                {m.lastSeenAt ? 'No scripts in its buttons folder yet.' : 'Start the helper on it (see below), then put scripts in its buttons folder.'}
+                {m.lastSeenAt ? 'No scripts in its buttons folder yet.' : 'Its helper has not connected yet.'}
               </p>
             )}
           </section>
         ))}
 
-        <form className="add-computer" onSubmit={add}>
-          <input className="text-input" placeholder="Computer name, e.g. Laptop" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
-          <button className="primary" disabled={busy || !name.trim()}>
-            Add computer
-          </button>
-        </form>
+        <button
+          className={`${here?.state === 'connected' ? 'ghost' : 'primary'} set-up`}
+          onClick={() => void lookForHelper()}
+          disabled={setup === 'looking'}
+        >
+          {setup === 'looking' ? 'Looking for the helper…' : here?.state === 'connected' ? 'Set up this computer again' : 'Set up this computer'}
+        </button>
         <Setup />
       </div>
 
-      {token && <TokenDialog {...token} onClose={() => setToken(null)} />}
+      {setup === 'none' && <NoHelper onRetry={() => void lookForHelper()} onClose={() => setSetup(null)} />}
+      {setup && typeof setup === 'object' && (
+        <SetupDialog
+          helper={setup}
+          onClose={() => setSetup(null)}
+          onDone={(s) => {
+            setHere(s);
+            setSetup(null);
+          }}
+        />
+      )}
       {preset && <ButtonEditor button={null} preset={preset} onClose={() => setPreset(null)} />}
     </div>
   );
@@ -125,18 +137,18 @@ export function Computers() {
 function Setup() {
   return (
     <section className="setup">
-      <h3>How it works</h3>
+      <h3>Adding a computer</h3>
       <ol>
         <li>
-          On the computer, in its copy of the family-apps code, run <code>npm run buttons</code>. The first time it asks for this site’s address
-          and the computer’s token.
+          On the computer, in its copy of the family-apps code (Node 22), run <code>npm run buttons -- --install</code> once. It asks for this
+          site’s address, then runs in the background and starts at login.
+        </li>
+        <li>
+          Open this page on that computer and tap <strong>Set up this computer</strong>. The page gives the helper its token directly.
         </li>
         <li>
           Put scripts in the <code>buttons</code> folder in your home folder (<code>~/buttons</code>). They appear here by themselves:{' '}
           <code>.sh</code>, <code>.py</code>, <code>.js</code>, <code>.ps1</code>, <code>.bat</code>, or any executable file.
-        </li>
-        <li>
-          To have it start at login: <code>npm run buttons -- --install</code>.
         </li>
       </ol>
       <p className="muted small">
@@ -147,30 +159,98 @@ function Setup() {
   );
 }
 
-function TokenDialog({ machine, token, onClose }: { machine: Machine; token: string; onClose: () => void }) {
-  const [copied, setCopied] = useState(false);
+function NoHelper({ onRetry, onClose }: { onRetry: () => void; onClose: () => void }) {
   return (
-    <Dialog title={`Token for ${machine.name}`} onClose={onClose}>
+    <Dialog title="No helper on this computer" onClose={onClose}>
       <p className="small">
-        Paste this when <code>npm run buttons</code> asks for it on {machine.name}. It is shown only now; keep it private, since it lets a
-        computer connect as yours.
+        Install it first: in the family-apps folder on this computer, run <code>npm run buttons -- --install</code>, then try again.
       </p>
-      <code className="token">{token}</code>
+      <p className="muted small">
+        If it is running already, check that its <code>SITE</code> (in <code>laptop-buttons/.env</code>) is <code>{location.origin}</code>, and
+        allow this site to reach devices on this computer if the browser asked.
+      </p>
       <div className="dialog-actions">
         <span className="spacer" />
-        <button
-          className="ghost"
-          onClick={() =>
-            navigator.clipboard.writeText(token).then(
-              () => setCopied(true),
-              () => showError('Could not copy; select the text instead'),
-            )
-          }
-        >
-          {copied ? 'Copied' : 'Copy'}
+        <button className="ghost" onClick={onClose}>
+          Close
         </button>
-        <button className="primary" onClick={onClose}>
-          Done
+        <button className="primary" onClick={onRetry}>
+          Try again
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Connects the helper found on this computer: as a new computer, or in place of one of mine (a new token). */
+function SetupDialog({ helper, onClose, onDone }: { helper: HelperStatus; onClose: () => void; onDone: (s: HelperStatus) => void }) {
+  const machines = useStore((s) => s.machines);
+  const current = machines.find((m) => m.id === helper.machine?.id);
+  const [choice, setChoice] = useState<number | 'new'>(current?.id ?? 'new');
+  const [name, setName] = useState(helper.hostname.slice(0, 60));
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function connect() {
+    setBusy(true);
+    setProblem(null);
+    try {
+      const { token } = choice === 'new' ? await api.addMachine(name.trim()) : await api.newToken(choice);
+      const s = await sendToken(token);
+      await refresh();
+      if (s.state !== 'connected') {
+        setProblem(s.state === 'rejected' ? 'The site refused the token. Try again.' : 'The helper has the token but could not reach the site yet.');
+        return;
+      }
+      store.set({ error: `Connected as ${s.machine?.name}` });
+      onDone(s);
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const state = {
+    waiting: 'not set up yet',
+    connecting: 'not connected',
+    connected: `connected as ${helper.machine?.name}`,
+    rejected: 'its token is no longer valid',
+  }[helper.state];
+
+  return (
+    <Dialog title="Set up this computer" onClose={onClose}>
+      <p className="small">
+        Found the helper on <strong>{helper.hostname}</strong> ({state}, {helper.scripts} script{helper.scripts === 1 ? '' : 's'}).
+      </p>
+      {helper.state === 'connected' && current ? (
+        <p className="small">It is already connected. Reconnecting gives it a new token and stops the old one.</p>
+      ) : null}
+      <label className="check-row">
+        <input type="radio" name="as" checked={choice === 'new'} onChange={() => setChoice('new')} />
+        A new computer
+      </label>
+      {choice === 'new' && (
+        <input className="text-input" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} aria-label="Computer name" />
+      )}
+      {machines.map((m) => (
+        <label key={m.id} className="check-row">
+          <input type="radio" name="as" checked={choice === m.id} onChange={() => setChoice(m.id)} />
+          {m.name}
+          {m.id === current?.id ? ' (this one)' : ''}
+        </label>
+      ))}
+      {choice !== 'new' && choice !== current?.id && (
+        <p className="muted small">Its buttons move to this computer, and its old helper is disconnected.</p>
+      )}
+      {problem && <p className="error small">{problem}</p>}
+      <div className="dialog-actions">
+        <span className="spacer" />
+        <button className="ghost" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="primary" disabled={busy || (choice === 'new' && !name.trim())} onClick={() => void connect()}>
+          {busy ? 'Connecting…' : 'Connect'}
         </button>
       </div>
     </Dialog>

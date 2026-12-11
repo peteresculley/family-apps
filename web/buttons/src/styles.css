@@ -99,8 +99,10 @@ code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-si
 .scripts small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scripts .ghost { margin-left: auto; color: var(--accent); }
 .computer > p { margin: 8px 0 2px; }
-.add-computer { display: flex; gap: 8px; }
-.add-computer .text-input { flex: 1; }
+.set-up { align-self: flex-start; }
+.this-computer {
+  margin-left: 8px; font-size: 0.7rem; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+  background: var(--accent); color: var(--accent-text); vertical-align: middle;
+}
 .setup h3 { margin: 8px 0; font-size: 1rem; }
 .setup ol { margin: 0 0 10px; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
-.token { display: block; padding: 10px; border-radius: 8px; background: var(--panel-2); overflow-wrap: anywhere; user-select: all; }

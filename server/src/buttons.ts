@@ -446,7 +446,7 @@ export function registerButtonRoutes(app: FastifyInstance, db: DB, hub: Hub) {
   // ---------- the computer's helper ----------
   //
   //   helper → {type: 'hello', token, scripts: [...]}   first, within 10 s
-  //   server → {type: 'welcome', name}                  or a close with 4401
+  //   server → {type: 'welcome', id, name}                  or a close with 4401
   //   server → {type: 'run', runId, script}
   //   helper → {type: 'scripts', scripts: [...]}         when the folder changes
   //   helper → {type: 'done', runId, exitCode, output, timedOut?}
@@ -501,7 +501,7 @@ export function registerButtonRoutes(app: FastifyInstance, db: DB, hub: Hub) {
         if (old) loseRuns(m.id);
         const scripts = cleanScripts(msg.scripts) ?? [];
         db.prepare('UPDATE button_machines SET scripts = ?, last_seen_at = ? WHERE id = ?').run(JSON.stringify(scripts), now(), m.id);
-        socket.send(JSON.stringify({ type: 'welcome', name: m.name }));
+        socket.send(JSON.stringify({ type: 'welcome', id: m.id, name: m.name }));
         changed();
         return;
       }
