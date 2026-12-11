@@ -208,7 +208,7 @@ The SDK: unzip Google's [command-line tools](https://developer.android.com/studi
 2. On that computer, open the app: **⋮ → Computers → Set up this computer**. The page finds the helper on
    `http://127.0.0.1:47811`, makes the computer's token (as a new computer, or in place of one you had) and hands it
    over; the helper saves it in its `.env` and connects. The browser may ask to let the site reach this device: allow it.
-3. Put scripts in `~/buttons` (or set `BUTTONS_DIR=` in that `.env`): `.sh`, `.py`, `.js`/`.mjs`, `.ps1`, `.bat`/`.cmd`
+3. Put scripts in `~/family-app-buttons` (or set `BUTTONS_DIR=` in that `.env`): `.sh`, `.py`, `.js`/`.mjs`, `.ps1`, `.bat`/`.cmd`
    (Windows), or any executable file on Linux and macOS. They show up under the computer in the app; tap **Add button**.
    Scripts that open windows may need `DISPLAY`/`WAYLAND_DISPLAY`, which a user service gets from a normal desktop login.
 

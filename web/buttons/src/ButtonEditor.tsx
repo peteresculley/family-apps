@@ -119,7 +119,7 @@ export function ButtonEditor({
               ))}
             </select>
           ) : (
-            <span className="hint">No scripts on {machine?.name ?? 'this computer'} yet. Put one in its buttons folder.</span>
+            <span className="hint">No scripts on {machine?.name ?? 'this computer'} yet. Put one in its family-app-buttons folder.</span>
           )}
         </label>
         <div className="field">

@@ -5,7 +5,7 @@
 // "Set up this computer": the page makes this computer's token and hands it to the helper over
 // http://127.0.0.1:47811, which only answers the family site's own pages. No token to copy around.
 //
-// It connects out to the site with that token and tells it which scripts are in the folder (~/buttons unless
+// It connects out to the site with that token and tells it which scripts are in the folder (~/family-app-buttons unless
 // BUTTONS_DIR says otherwise). A press sends only a script's name. A script runs only if it is in that folder right
 // now, with no arguments, its working folder set to the folder, and is stopped after 5 minutes. The last lines it
 // printed go back to the app. So the site can never make this computer run anything you didn't put in the folder.
@@ -14,7 +14,7 @@
 //   SITE=https://your-family-site       asked for on the first run (else mobile/.env's SERVER_URL). Only this site's
 //                                        pages may set the token, so a web page can't point the helper elsewhere.
 //   BUTTONS_TOKEN=pmb_…                  this computer's token, written by "Set up this computer"
-//   BUTTONS_DIR=/home/you/buttons        optional
+//   BUTTONS_DIR=/some/other/folder       optional, instead of ~/family-app-buttons
 //
 // Scripts: .sh (bash), .py (python), .js/.mjs (node), .ps1 (PowerShell), .bat/.cmd (Windows), and on Linux and
 // macOS any other file marked executable. Names may use letters, digits, spaces and . , ( ) + - _ only.
@@ -63,7 +63,7 @@ if (process.argv.includes('--install')) {
   process.exit(0);
 }
 let token = TOKEN.test(process.env.BUTTONS_TOKEN || '') ? process.env.BUTTONS_TOKEN : '';
-const dir = path.resolve(process.env.BUTTONS_DIR || path.join(os.homedir(), 'buttons'));
+const dir = path.resolve(process.env.BUTTONS_DIR || path.join(os.homedir(), 'family-app-buttons'));
 fs.mkdirSync(dir, { recursive: true });
 /** The family site, plus `npm start` and the Buttons dev server. */
 const ORIGINS = new Set([site, 'http://localhost:3000', 'http://localhost:5177']);

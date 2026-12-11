@@ -102,7 +102,7 @@ export function Computers() {
               </ul>
             ) : (
               <p className="muted small">
-                {m.lastSeenAt ? 'No scripts in its buttons folder yet.' : 'Its helper has not connected yet.'}
+                {m.lastSeenAt ? 'No scripts in its family-app-buttons folder yet.' : 'Its helper has not connected yet.'}
               </p>
             )}
           </section>
@@ -147,7 +147,7 @@ function Setup() {
           Open this page on that computer and tap <strong>Set up this computer</strong>. The page gives the helper its token directly.
         </li>
         <li>
-          Put scripts in the <code>buttons</code> folder in your home folder (<code>~/buttons</code>). They appear here by themselves:{' '}
+          Put scripts in the <code>family-app-buttons</code> folder in your home folder (<code>~/family-app-buttons</code>). They appear here by themselves:{' '}
           <code>.sh</code>, <code>.py</code>, <code>.js</code>, <code>.ps1</code>, <code>.bat</code>, or any executable file.
         </li>
       </ol>
