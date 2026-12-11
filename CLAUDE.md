@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Four small private family apps (Messages, To-do, Sleep, EatWell recipes) on **one Node server, one SQLite file, one hostname,
+Five small private family apps (Messages, To-do, Sleep, EatWell recipes, Buttons) on **one Node server, one SQLite file, one hostname,
 one set of accounts**. User-facing docs, deploy steps and the bot API are in `README.md`.
 
 **Design rule: web first, native only when a browser can't do it.** Every app is a PWA. An app gets an Android APK
@@ -11,7 +11,7 @@ APKs once and were dropped for this reason.
 
 ## Structure
 
-npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo`, `web/sleep`, `web/recipes`. Node 22.
+npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo`, `web/sleep`, `web/recipes`, `web/buttons`. Node 22.
 
 | App | URL prefix | Frontend | Server routes | DB tables |
 |---|---|---|---|---|
@@ -21,6 +21,7 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 | To-do | `/t/` = Shopping, `/t/lists` = to-do lists (`/t/<id>`, repeating items `/t/<id>/repeating`) | `web/todo/` | `shopping.ts`, `todo.ts`, `todoRepeats.ts` | `shopping_items`, `todo_lists`, `todo_items`, `todo_repeats` |
 | Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts`, `cries.ts` | `children`, `sleeps`, `cameras`, `cries`, `cry_tokens` |
 | EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
+| Buttons | `/b/` (`/b/computers`) | `web/buttons/` | `buttons.ts` (+ helper `laptop-buttons/agent.mjs`) | `button_machines`, `buttons`, `button_runs` |
 | Gigatron cart (shop) | `/api/gigatron/*` only (no frontend; used by the MCP tools) | none | `gigatron.ts` | `gigatron_accounts` |
 
 ### Server (`server/src/`, Fastify + better-sqlite3)
@@ -56,6 +57,14 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   hand-off to gigatron.rs. The cart is the account's own cart on the site (`/api/cart/saved`). Delivery address and
   payment are left to the person's Gigatron profile. It never pays or places an order: every cart result has `link`
   (gigatron.rs/korpa), where the person checks out and pays. Tests use a fake shop (`fakeGigatron` in the test file).
+- `buttons.ts`: a press runs a script on the owner's computer. The computer runs `laptop-buttons/agent.mjs`
+  (`npm run buttons`), which connects out to the WebSocket `/api/buttons/agent` with that computer's token (`pmb_…`,
+  sent in a `hello` message, valid nowhere else) and reports the script file names in its folder. The server only
+  ever sends `{type:'run', runId, script}`; the helper re-checks the name against the folder and runs it with no
+  arguments (5 min limit). Keep it that way: never add arguments, paths or commands to the protocol. Buttons are private
+  to the computer's owner unless `shared`; only the owner edits. Not for bots or OAuth (deliberately no MCP tools).
+  Helper agents aren't in `hub.ts`; their sockets are a map in `buttons.ts`. Node's built-in WebSocket fires only
+  `error` (no `close`) when a connection fails, so the helper reconnects from either.
 - `sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
 - `store.ts`: shared helpers (`HttpError`, `now`, `personIds`, session pruning).
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.
@@ -64,7 +73,7 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 
 ### Frontends (`web/`, React + Vite PWAs)
 - Each app's `vite.config.ts` calls `appConfig()` from `web/shared/vite.ts` with its `base` (= prefix = PWA
-  scope, so each installs as its own PWA) and dev port: messages 5173, todo 5174, sleep 5175, recipes 5176.
+  scope, so each installs as its own PWA) and dev port: messages 5173, todo 5174, sleep 5175, recipes 5176, buttons 5177.
 - `web/shared/`: API client + login redirect (`api.ts`), WebSocket live updates (`live.ts`), tiny router and
   store, `Dialog`/`Menu` components, `base.css`.
 - Each app has `src/api.ts`, `src/store.ts`, `src/App.tsx` and `src/pages/`.

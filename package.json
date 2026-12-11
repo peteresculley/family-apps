@@ -7,14 +7,15 @@
     "web/messages",
     "web/todo",
     "web/sleep",
-    "web/recipes"
+    "web/recipes",
+    "web/buttons"
   ],
   "scripts": {
     "dev:server": "npm run dev -w server",
     "dev:messages": "npm run dev -w web/messages",
     "dev:todo": "npm run dev -w web/todo",
     "dev:sleep": "npm run dev -w web/sleep",
-    "build": "npm run build -w web/home -w web/messages -w web/todo -w web/sleep -w web/recipes && npm run build -w server",
+    "build": "npm run build -w web/home -w web/messages -w web/todo -w web/sleep -w web/recipes -w web/buttons && npm run build -w server",
     "start": "npm start -w server",
     "test": "npm test -w server",
     "user:add": "npm run user:add -w server --",
@@ -23,7 +24,9 @@
     "admin": "npm run admin -w server --",
     "dev:home": "npm run dev -w web/home",
     "dev:recipes": "npm run dev -w web/recipes",
-    "cameras": "node laptop-cameras/relay.mjs"
+    "dev:buttons": "npm run dev -w web/buttons",
+    "cameras": "node laptop-cameras/relay.mjs",
+    "buttons": "node laptop-buttons/agent.mjs"
   },
   "engines": {
     "node": ">=22"

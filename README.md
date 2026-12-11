@@ -1,6 +1,6 @@
 # Family apps
 
-Four small private apps for a few people, sharing one Node server, one SQLite file, one hostname and one set of accounts.
+Five small private apps for a few people, sharing one Node server, one SQLite file, one hostname and one set of accounts.
 Each installs on Android as its own PWA and works in any laptop browser.
 
 | Path | |
@@ -10,6 +10,7 @@ Each installs on Android as its own PWA and works in any laptop browser.
 | `/t/` | **To-do**, in two sections. **Shopping** (`/t/`): one family shopping list with labels (e.g. a shop or aisle), a priority (high, medium or low: a red or blue border, high first in every sort; set it by tapping an item), filter (by label and priority) and sort ("My order", which you change by dragging items by their dots handle, also within each label under "By label"); bought items are kept as history, so adding something bought before suggests it and brings back its labels. **To-do** (`/t/lists`): lists that are *personal* (only you) or *shared* (everyone), each at `/t/<id>`; drag an item by its dots handle to reorder the list. **Repeating items** (list menu → Repeating items, `/t/<id>/repeating`): e.g. "every week: call about ID card" adds that item, with its assignee, to the list on schedule, but not while the one added last time is still open; set "Counting from" to *When the last one is done* to have it come back that long after the last one was checked off or deleted instead. Deleting an item (or buying one) shows an Undo bar for 6 seconds; the delete is only sent when it closes. Changes show up live. |
 | `/s/` | **Sleep**: log when each child falls asleep and wakes up, with daily totals, night vs naps, average bedtime / wake-up, average wake window and charts over 7, 14 or 30 days (`/s/trends`). Every person sees every child |
 | `/r/` | **EatWell**: the family recipes, mostly saved by Claude or ChatGPT ("add this recipe to EatWell"). Search by title, ingredient or tag; each recipe records who added it. Steps reference ingredients as `{{key}}`, so they show their own amounts, scaled to the servings you pick. **Cook** shows one big step at a time and keeps the screen on. **Add to shopping list** puts the ingredients on the To-do shopping list at the chosen servings. Every edit keeps the previous version (**History** in the recipe menu, with Restore). Pictures are stored on the server (from a link an assistant passes, or a photo you add), and recipes and pictures stay readable offline. Recipes can only be deleted in the app, not by an assistant |
+| `/b/` | **Buttons**: big buttons on your phone that run scripts on your own computer (below). Each has a name, icon and colour, can ask before running, and shows how its last run went and what the script printed. Yours only, unless you share one: then everyone can see and press it, and only you can change it. Computers and their scripts at `/b/computers` |
 
 Signing in once at `/` signs you in to all of them. An app opened while signed out sends you to `/` and comes back
 afterwards. The apps don't link to each other or to `/`. Bots can only use the messages API.
@@ -197,6 +198,26 @@ and allow installs from Chrome when asked. To update, download and open it again
 The SDK: unzip Google's [command-line tools](https://developer.android.com/studio#command-line-tools-only) to
 `~/Android/Sdk/cmdline-tools/latest`, then `sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"`.
 
+## Buttons: run scripts on your computer
+
+1. In the app, **⋮ → Computers → Add computer**. It shows the computer's token once.
+2. On that computer, in its checkout of this repo (Node 22): `npm run buttons`. The first time it asks for the site's
+   address and the token, and saves them in `laptop-buttons/.env` (gitignored). It connects out to the site, so it works
+   on any network with nothing to open on the computer.
+3. Put scripts in `~/buttons` (or set `BUTTONS_DIR=` in that `.env`): `.sh`, `.py`, `.js`/`.mjs`, `.ps1`, `.bat`/`.cmd`
+   (Windows), or any executable file on Linux and macOS. They show up under the computer in the app; tap **Add button**.
+4. `npm run buttons -- --install` starts it at login (a systemd user service on Linux, a hidden Startup item on Windows).
+   On Linux: `journalctl --user -u family-buttons -f` for its log, `systemctl --user disable --now family-buttons` to stop.
+   Scripts that open windows may need `DISPLAY`/`WAYLAND_DISPLAY`, which a user service gets from a normal desktop login.
+
+How it stays safe: a press sends the computer only a script's name. The helper runs it only if that file is in the
+folder at that moment, with no arguments, and stops it after 5 minutes; the last 4000 characters it printed go back to
+the app. So neither the site nor anyone who got into it can make the computer run something you didn't put in the folder.
+Each computer has its own token (`pmb_…`, stored hashed, valid only for that connection); **New token** in the computer's
+menu replaces a leaked one and cuts the old connection. Buttons are for signed-in people only: not bots, and not AI
+assistants (no MCP tools). Each press is kept with who pressed it, the exit code and the output; on a shared button,
+others see only their own presses' output.
+
 ## Use from Claude or ChatGPT
 
 The server is a remote MCP server at `https://<your domain>/mcp`. An AI assistant connected to it can use
@@ -258,9 +279,11 @@ web/messages/  React + Vite PWA: chat
 web/todo/      React + Vite PWA: shopping list + to-do lists
 web/sleep/     React + Vite PWA: sleep tracking
 web/recipes/   React + Vite PWA: EatWell recipes
+web/buttons/   React + Vite PWA: buttons that run scripts on a computer
 web/shared/    API client, live updates, dialogs, base styles and Vite config used by the apps
 mobile/        Android apps: Capacitor shells around the web apps, plus the RTSP camera player
 laptop-cameras/  camera relay (go2rtc) so a computer's browser can watch the cameras: npm run cameras
+laptop-buttons/  the helper that runs a computer's scripts for the Buttons app: npm run buttons
 deploy/   docker-compose + Caddy (HTTPS) + backup script
 examples/ echo bot
 ```

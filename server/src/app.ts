@@ -5,6 +5,7 @@ import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import websocket from '@fastify/websocket';
 import { registerApkRoutes } from './apks.js';
+import { registerButtonRoutes } from './buttons.js';
 import { registerCryRoutes } from './cries.js';
 import { registerGigatronRoutes, type Fetch } from './gigatron.js';
 import { credentialValid, originAllowed, resolveUser } from './auth.js';
@@ -64,6 +65,7 @@ export async function buildApp(db: DB, config: Config, opts: { logger?: boolean;
   registerCryRoutes(app, db, hub);
   registerRecipeRoutes(app, db, hub, path.join(config.dataDir, 'recipes'), opts.recipes);
   registerGigatronRoutes(app, db, { fetch: opts.gigatronFetch });
+  registerButtonRoutes(app, db, hub);
   registerUploadRoutes(app, db, path.join(config.dataDir, 'uploads'), config.maxUploadBytes);
   registerApkRoutes(app, db, path.join(config.dataDir, 'apks'));
   // AI assistants (Claude, ChatGPT): OAuth sign-in, then tools at /mcp.

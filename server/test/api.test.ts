@@ -509,7 +509,7 @@ describe('unknown routes', () => {
 describe('web app routes', () => {
   it('serves each app under its own path, with index.html for client routes and 404 for the rest', async () => {
     const web = path.join(dir, 'web');
-    for (const site of ['home', 'messages', 'todo', 'sleep', 'recipes']) {
+    for (const site of ['home', 'messages', 'todo', 'sleep', 'recipes', 'buttons']) {
       fs.mkdirSync(path.join(web, site, 'dist', 'assets'), { recursive: true });
       fs.writeFileSync(path.join(web, site, 'dist', 'index.html'), `<!doctype html><title>${site}</title>`);
       fs.writeFileSync(path.join(web, site, 'dist', 'assets', 'app-123.js'), `// ${site}`);
@@ -541,6 +541,8 @@ describe('web app routes', () => {
         ['/r/7', 'recipes'],
         ['/r/7/cook', 'recipes'],
         ['/r/7/edit', 'recipes'],
+        ['/b/', 'buttons'],
+        ['/b/computers', 'buttons'],
       ];
       for (const [url, site] of cases) {
         const res = await get(url);
@@ -558,12 +560,12 @@ describe('web app routes', () => {
         expect(asset.body, url).toBe(`// ${site}`);
         expect(asset.headers['cache-control']).toContain('immutable');
       }
-      for (const p of ['/c', '/t', '/s', '/r']) {
+      for (const p of ['/c', '/t', '/s', '/r', '/b']) {
         const r = await get(p);
         expect(r.statusCode).toBe(302);
         expect(r.headers.location).toBe(`${p}/`);
       }
-      for (const url of ['/key.json', '/c/abc', '/c/12/x', '/t/x', '/s/foo', '/r/7/x', '/r/abc', '/x/', '/c/assets/missing.js', '/c/../todo/dist/index.html'])
+      for (const url of ['/key.json', '/c/abc', '/c/12/x', '/t/x', '/s/foo', '/r/7/x', '/r/abc', '/b/x', '/b/1', '/x/', '/c/assets/missing.js', '/c/../todo/dist/index.html'])
         expect((await get(url)).statusCode, url).toBe(404);
     } finally {
       await webApp.close();
@@ -1680,5 +1682,177 @@ describe('recipes (EatWell)', () => {
       ['onion', '1½'],
       ['red lentils', '380 g'],
     ]);
+  });
+});
+
+describe('buttons', () => {
+  /** A stand-in for laptop-buttons/agent.mjs: connects with the token, reports scripts, records run requests. */
+  async function fakeAgent(port: number, token: string, scripts: string[]) {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/buttons/agent`);
+    const got: any[] = [];
+    const closed = new Promise<number>((r) => ws.on('close', (c) => r(c)));
+    ws.on('message', (d) => got.push(JSON.parse(String(d))));
+    await new Promise((r) => ws.on('open', r));
+    ws.send(JSON.stringify({ type: 'hello', token, scripts }));
+    return { ws, got, closed, send: (m: object) => ws.send(JSON.stringify(m)) };
+  }
+
+  async function setup() {
+    const p = await login('peter', 'password-1');
+    const w = await login('wife', 'password-2');
+    const made = await app.inject({ method: 'POST', url: '/api/buttons/machines', headers: p, payload: { name: 'Laptop' } });
+    expect(made.statusCode).toBe(201);
+    const { machine, token } = made.json();
+    expect(token).toMatch(/^pmb_/);
+    expect(machine).toMatchObject({ name: 'Laptop', online: false, lastSeenAt: null, scripts: [] });
+    const list = (h: object) => app.inject({ url: '/api/buttons', headers: h }).then((r) => r.json());
+    const listen = async (port = 0) => {
+      await app.listen({ port, host: '127.0.0.1' });
+      return (app.server.address() as any).port as number;
+    };
+    return { p, w, machine, token, list, listen };
+  }
+
+  it('runs a script on the computer when its button is pressed, and only the owner sees it until shared', async () => {
+    const { p, w, machine, token, list, listen } = await setup();
+    const port = await listen();
+    const agent = await fakeAgent(port, token, ['backup.sh', 'lights off.py', '../evil']);
+    await expect.poll(() => agent.got.find((m) => m.type === 'welcome')?.name).toBe('Laptop');
+    // A list with a bad name is refused whole; the computer counts as having none.
+    expect((await list(p)).machines[0]).toMatchObject({ online: true, scripts: [] });
+    agent.send({ type: 'scripts', scripts: ['lights off.py', 'backup.sh'] });
+    await expect.poll(async () => (await list(p)).machines[0].scripts).toEqual(['backup.sh', 'lights off.py']);
+
+    const add = (payload: object, h: object = p) => app.inject({ method: 'POST', url: '/api/buttons', headers: h, payload });
+    expect((await add({ machineId: machine.id, script: 'backup.sh', label: '' })).statusCode).toBe(400);
+    expect((await add({ machineId: machine.id, script: '../x', label: 'X' })).statusCode).toBe(400);
+    expect((await add({ machineId: machine.id, script: 'backup.sh', label: 'X', color: 'red' })).statusCode).toBe(400);
+    // Only on one's own computers.
+    expect((await add({ machineId: machine.id, script: 'backup.sh', label: 'Mine now' }, w)).statusCode).toBe(400);
+    const res = await add({ machineId: machine.id, script: 'backup.sh', label: 'Backup', icon: '💾', color: '#22aa66' });
+    expect(res.statusCode).toBe(201);
+    const button = res.json().button;
+    expect(button).toMatchObject({ label: 'Backup', icon: '💾', color: '#22aa66', shared: false, mine: true, online: true, scriptFound: true, lastRun: null });
+
+    // Private: the others neither see nor press it.
+    expect((await list(w)).buttons).toEqual([]);
+    const press = (h: object) => app.inject({ method: 'POST', url: `/api/buttons/${button.id}/run`, headers: h });
+    expect((await press(w)).statusCode).toBe(404);
+
+    const run = await press(p);
+    expect(run.statusCode).toBe(202);
+    const runId = run.json().run.id;
+    await expect.poll(() => agent.got.find((m) => m.type === 'run')).toEqual({ type: 'run', runId, script: 'backup.sh' });
+    expect((await press(p)).json().error).toBe('Already running');
+    agent.send({ type: 'done', runId, exitCode: 0, output: 'all saved' });
+    await expect.poll(async () => (await list(p)).buttons[0].lastRun?.status).toBe('ok');
+    expect((await list(p)).buttons[0].lastRun).toMatchObject({ exitCode: 0, output: 'all saved', pressedBy: ids.peter });
+
+    // Shared: everyone sees and presses it, but only the owner changes it or sees others' output.
+    const patch = (payload: object, h: object = p) => app.inject({ method: 'PATCH', url: `/api/buttons/${button.id}`, headers: h, payload });
+    expect((await patch({ shared: true })).json().button.shared).toBe(true);
+    const seen = (await list(w)).buttons;
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ mine: false, ownerName: 'Peter', machineName: 'Laptop', lastRun: { status: 'ok', output: null } });
+    expect((await patch({ label: 'Mine' }, w)).statusCode).toBe(403);
+    expect((await app.inject({ method: 'DELETE', url: `/api/buttons/${button.id}`, headers: w })).statusCode).toBe(403);
+    const wifeRun = (await press(w)).json().run.id;
+    await expect.poll(() => agent.got.filter((m) => m.type === 'run').length).toBe(2);
+    agent.send({ type: 'done', runId: wifeRun, exitCode: 3, output: 'disk full' });
+    await expect.poll(async () => (await list(w)).buttons[0].lastRun?.status).toBe('failed');
+    expect((await list(w)).buttons[0].lastRun).toMatchObject({ exitCode: 3, output: 'disk full' });
+    expect((await list(p)).buttons[0].lastRun.output).toBe('disk full');
+    const runs = (h: object) => app.inject({ url: `/api/buttons/${button.id}/runs`, headers: h }).then((r) => r.json().runs);
+    expect(await runs(p)).toHaveLength(2);
+    expect(await runs(w)).toHaveLength(1); // only her own
+
+    // A script gone from the folder can't be pressed.
+    agent.send({ type: 'scripts', scripts: ['lights off.py'] });
+    await expect.poll(async () => (await list(p)).buttons[0].scriptFound).toBe(false);
+    expect((await press(p)).statusCode).toBe(409);
+
+    // The stranger, bots and AI assistants: no.
+    const s = await login('stranger', 'password-3');
+    expect((await list(s)).buttons).toHaveLength(1); // shared with every person
+    const bot = { authorization: `Bearer ${createApiToken(db, ids.bot, 'test')}` };
+    expect((await app.inject({ url: '/api/buttons', headers: bot })).statusCode).toBe(403);
+    db.prepare(`INSERT INTO oauth_clients (id, name, redirect_uris, created_at) VALUES ('c1', 'Claude', '[]', 0)`).run();
+    const grant = Number(db.prepare(`INSERT INTO oauth_grants (client_id, user_id, created_at, last_used_at) VALUES ('c1', ?, 0, 0)`).run(ids.peter).lastInsertRowid);
+    const { issueOAuthTokens } = await import('../src/store.js');
+    const ai = { authorization: `Bearer ${issueOAuthTokens(db, grant).access}` };
+    expect((await app.inject({ url: '/api/buttons', headers: ai })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: `/api/buttons/${button.id}/run`, headers: ai })).statusCode).toBe(403);
+
+    // The computer going away: pending runs are lost, presses are refused.
+    agent.send({ type: 'scripts', scripts: ['backup.sh'] });
+    await expect.poll(async () => (await list(p)).buttons[0].scriptFound).toBe(true);
+    await press(p);
+    agent.ws.close();
+    await expect.poll(async () => (await list(p)).buttons[0].lastRun.status).toBe('lost');
+    expect((await list(p)).buttons[0].online).toBe(false);
+    expect((await press(p)).json().error).toBe('Laptop is offline');
+  });
+
+  it('refuses unknown tokens, and a new token or removing the computer cuts the old connection', async () => {
+    const { p, machine, token, list, listen } = await setup();
+    const port = await listen();
+    const bad = await fakeAgent(port, 'pmb_nope', []);
+    expect(await bad.closed).toBe(4401);
+
+    const agent = await fakeAgent(port, token, ['a.sh']);
+    await expect.poll(() => agent.got.some((m) => m.type === 'welcome')).toBe(true);
+    // A run for another computer's run id is ignored.
+    agent.send({ type: 'done', runId: 999, exitCode: 0, output: '' });
+
+    const fresh = await app.inject({ method: 'POST', url: `/api/buttons/machines/${machine.id}/token`, headers: p });
+    expect(fresh.statusCode).toBe(201);
+    expect(await agent.closed).toBe(4401);
+    expect((await fakeAgent(port, token, []).then((a) => a.closed))).toBe(4401);
+
+    const again = await fakeAgent(port, fresh.json().token, ['a.sh']);
+    await expect.poll(() => again.got.some((m) => m.type === 'welcome')).toBe(true);
+    // Someone else can't remove it.
+    const w = await login('wife', 'password-2');
+    expect((await app.inject({ method: 'DELETE', url: `/api/buttons/machines/${machine.id}`, headers: w })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'DELETE', url: `/api/buttons/machines/${machine.id}`, headers: p })).statusCode).toBe(200);
+    expect(await again.closed).toBe(4401);
+    expect((await list(p)).machines).toEqual([]);
+  });
+
+  it('works with the real helper (laptop-buttons/agent.mjs) running a script from its folder', async () => {
+    const { p, machine, token, list, listen } = await setup();
+    // A free port, for a server that isn't up yet when the helper starts.
+    const free = http.createServer();
+    await new Promise<void>((r) => free.listen(0, '127.0.0.1', r));
+    const port = (free.address() as any).port as number;
+    await new Promise((r) => free.close(r));
+    const scripts = path.join(dir, 'scripts');
+    fs.mkdirSync(scripts);
+    fs.writeFileSync(path.join(scripts, 'hello.js'), "console.log('hi from', require('path').basename(process.cwd())); process.exit(2);");
+    fs.writeFileSync(path.join(scripts, 'notes.txt'), 'not a script');
+    fs.writeFileSync(path.join(scripts, '.hidden.sh'), 'echo no');
+    const { spawn } = await import('node:child_process');
+    const helper = spawn(process.execPath, [path.resolve(__dirname, '../../laptop-buttons/agent.mjs')], {
+      env: { ...process.env, SITE: `http://127.0.0.1:${port}`, BUTTONS_TOKEN: token, BUTTONS_DIR: scripts },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    try {
+      // It keeps trying until the server is there.
+      await new Promise((r) => setTimeout(r, 1500));
+      await listen(port);
+      await expect.poll(async () => (await list(p)).machines[0].scripts, { timeout: 10_000 }).toEqual(['hello.js']);
+      const b = (
+        await app.inject({ method: 'POST', url: '/api/buttons', headers: p, payload: { machineId: machine.id, script: 'hello.js', label: 'Hi' } })
+      ).json().button;
+      expect((await app.inject({ method: 'POST', url: `/api/buttons/${b.id}/run`, headers: p })).statusCode).toBe(202);
+      await expect.poll(async () => (await list(p)).buttons[0].lastRun.status, { timeout: 10_000 }).toBe('failed');
+      expect((await list(p)).buttons[0].lastRun).toMatchObject({ exitCode: 2, output: 'hi from scripts' });
+
+      // A new script shows up by itself.
+      fs.writeFileSync(path.join(scripts, 'two.mjs'), 'console.log(2)');
+      await expect.poll(async () => (await list(p)).machines[0].scripts, { timeout: 10_000 }).toEqual(['hello.js', 'two.mjs']);
+    } finally {
+      helper.kill();
+    }
   });
 });

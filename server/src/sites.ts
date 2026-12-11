@@ -10,6 +10,7 @@ import type { Config } from './config.js';
 //   /t/   to-do, with lists at /t/<id> (and their repeating items at /t/<id>/repeating)
 //   /s/   sleep, with /s/trends
 //   /r/   recipes (EatWell), with /r/<id>, /r/<id>/cook, /r/<id>/edit and /r/new
+//   /b/   buttons that run scripts on a person's computer, with /b/computers
 // Each app is built with its prefix as Vite's base, so its assets, manifest and service worker
 // live under that prefix too; that's what lets each one install as its own PWA.
 
@@ -19,6 +20,7 @@ const APPS = [
   { dir: 'todo', prefix: '/t/', clientRoutes: /^\/t\/(\d+(\/repeating)?|lists)?$/ },
   { dir: 'sleep', prefix: '/s/', clientRoutes: /^\/s\/(trends)?$/ },
   { dir: 'recipes', prefix: '/r/', clientRoutes: /^\/r\/(new|\d+(\/(cook|edit))?)?$/ },
+  { dir: 'buttons', prefix: '/b/', clientRoutes: /^\/b\/(computers)?$/ },
 ];
 
 interface File {
@@ -59,7 +61,7 @@ export async function registerSites(app: FastifyInstance, config: Config) {
   );
 
   // An app's own address without the trailing slash.
-  for (const p of ['/c', '/t', '/s', '/r']) app.get(p, (_req, reply) => reply.redirect(`${p}/`));
+  for (const p of ['/c', '/t', '/s', '/r', '/b']) app.get(p, (_req, reply) => reply.redirect(`${p}/`));
 
   app.get('/*', (req, reply) => {
     const urlPath = req.url.split('?')[0];

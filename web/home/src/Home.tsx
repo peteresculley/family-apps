@@ -8,6 +8,7 @@ const APPS = [
   { href: '/t/', name: 'To-do', blurb: 'Shopping and tasks', icon: '/t/favicon.svg' },
   { href: '/s/', name: 'Sleep', blurb: "The children's sleep", icon: '/s/favicon.svg' },
   { href: '/r/', name: 'EatWell', blurb: 'Our recipes', icon: '/r/favicon.svg' },
+  { href: '/b/', name: 'Buttons', blurb: 'Run scripts on your computer', icon: '/b/favicon.svg' },
 ];
 
 /**
@@ -17,7 +18,7 @@ const APPS = [
 function nextPath(): string | null {
   const next = new URLSearchParams(location.search).get('next');
   if (!next) return null;
-  if (/^\/[ctsr]\/[\w/-]*$/.test(next)) return next;
+  if (/^\/[ctsrb]\/[\w/-]*$/.test(next)) return next;
   if (/^\/oauth\/authorize\?[^#\\]*$/.test(next)) return next;
   return null;
 }

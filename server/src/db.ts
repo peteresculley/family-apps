@@ -296,6 +296,48 @@ const MIGRATIONS: string[] = [
   UPDATE todo_repeats SET done_date =
     (SELECT date(MAX(done_at) / 1000, 'unixepoch', 'localtime') FROM todo_items WHERE repeat_id = todo_repeats.id);
   `,
+  `
+  -- Buttons (server/src/buttons.ts): a person's computers, each running the helper in laptop-buttons/, which connects
+  -- with its own token and reports the scripts in its folder (scripts: JSON array of file names).
+  CREATE TABLE button_machines (
+    id INTEGER PRIMARY KEY,
+    owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    scripts TEXT NOT NULL DEFAULT '[]',
+    last_seen_at INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  -- A button runs one script on one of its owner's computers. Only the owner sees it, unless shared.
+  CREATE TABLE buttons (
+    id INTEGER PRIMARY KEY,
+    machine_id INTEGER NOT NULL REFERENCES button_machines(id) ON DELETE CASCADE,
+    script TEXT NOT NULL,
+    label TEXT NOT NULL,
+    icon TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT '',
+    shared INTEGER NOT NULL DEFAULT 0,
+    confirm INTEGER NOT NULL DEFAULT 0,
+    position REAL NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX buttons_machine ON buttons(machine_id);
+  -- Every press. status: running, ok (exit 0), failed (other exit), timeout, lost (the computer went away).
+  CREATE TABLE button_runs (
+    id INTEGER PRIMARY KEY,
+    button_id INTEGER REFERENCES buttons(id) ON DELETE SET NULL,
+    machine_id INTEGER NOT NULL REFERENCES button_machines(id) ON DELETE CASCADE,
+    script TEXT NOT NULL,
+    pressed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    status TEXT NOT NULL,
+    exit_code INTEGER,
+    output TEXT NOT NULL DEFAULT '',
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER
+  );
+  CREATE INDEX button_runs_button ON button_runs(button_id, id);
+  `,
 ];
 
 export function openDb(file: string): DB {
