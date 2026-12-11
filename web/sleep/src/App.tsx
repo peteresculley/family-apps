@@ -8,7 +8,7 @@ import { viewer } from './laptopPlayer';
 import { CameraDialog } from './pages/CameraDialog';
 import { CameraView } from './pages/CameraView';
 import { LaptopCamerasDialog } from './pages/LaptopCamerasDialog';
-import { CryAlertsDialog } from './pages/CryAlertsDialog';
+import { CryAlertsDialog, keepCryAlertsAddress } from './pages/CryAlertsDialog';
 import { ChildDialog } from './pages/ChildDialog';
 import { Today } from './pages/Today';
 import { Trends } from './pages/Trends';
@@ -48,6 +48,8 @@ function Main() {
   const watching = viewer.use((v) => v.open);
   // A camera without an address opens the settings instead.
   const watch = (cams: typeof cameras) => playCameras(cams, childId).catch(() => setDialog('camera'));
+  // Signed in: make sure crying alerts send to this site's address (e.g. after a move to a new domain).
+  useEffect(() => void keepCryAlertsAddress(), []);
 
   return (
     <div className="app">

@@ -22,6 +22,30 @@ interface Status {
 
 const when = (t: number) => `${formatDate(t)}, ${formatTime(t)}`;
 
+/** Where the phone sends cries: this site. The phone stores the full address when alerts are turned on. */
+const criesUrl = () => new URL('/api/sleep/cries', location.origin).href;
+/** The address this phone was last given, kept per site in localStorage (so a new domain starts empty). */
+const SENT_TO_KEY = 'cryAlertsUrl';
+
+/**
+ * Run when the Sleep app opens. If crying alerts are on but were set up from another address (the site moved to a
+ * new domain), the phone would keep sending to the old one and fail with "no connection". The token can't be read
+ * back, so make a new one and give the phone the current address. Once per site.
+ */
+export async function keepCryAlertsAddress() {
+  if (!listener || localStorage.getItem(SENT_TO_KEY) === criesUrl()) return;
+  try {
+    const status = (await listener.status()) as Status;
+    if (status.available && status.on) {
+      const { secret } = await api.newCryToken();
+      await listener.enable({ url: criesUrl(), token: secret });
+    }
+    if (status.available) localStorage.setItem(SENT_TO_KEY, criesUrl());
+  } catch {
+    // Try again next time the app opens.
+  }
+}
+
 export function CryAlertsDialog({ onClose }: { onClose: () => void }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [lastUsedAt, setLastUsedAt] = useState<number | null>(null);
@@ -66,7 +90,8 @@ export function CryAlertsDialog({ onClose }: { onClose: () => void }) {
   const turnOn = () =>
     run(async () => {
       const { secret } = await api.newCryToken();
-      await listener!.enable({ url: new URL('/api/sleep/cries', location.origin).href, token: secret });
+      await listener!.enable({ url: criesUrl(), token: secret });
+      localStorage.setItem(SENT_TO_KEY, criesUrl());
       if (!status?.access) await listener!.openAccessSettings();
     });
   const turnOff = () =>
