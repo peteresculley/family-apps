@@ -20,7 +20,7 @@ afterwards. The apps don't link to each other or to `/`. Bots can only use the m
 - Notes to self, 1:1 chats, group chats
 - Live updates over WebSocket, with catch-up after reconnects
 - Photos (auto thumbnails), videos and any file up to 25 MB
-- Bot API with a bearer token and signed webhooks, for OpenClaw or any agent
+- Bot API with a bearer token and signed webhooks, for any agent
 - No sign-up page. Accounts are created and managed from the command line.
 
 ## Run locally
@@ -254,11 +254,11 @@ refresh tokens rotate; a connection unused for 90 days expires. The tools (`serv
 REST API as that person, so permissions and live updates work as in the apps. To try it locally, point
 `npx @modelcontextprotocol/inspector` at `http://localhost:3000/mcp`.
 
-## Bots / OpenClaw
+## Bots
 
 ```bash
-docker compose exec app node dist/scripts/token-add.js openclaw --display OpenClaw --webhook https://<bot-host>/hook
-docker compose exec app node dist/scripts/convo-add.js peter openclaw
+docker compose exec app node dist/scripts/token-add.js mybot --display "My Bot" --webhook https://<bot-host>/hook
+docker compose exec app node dist/scripts/convo-add.js peter mybot
 ```
 
 This prints an **API token** and a **webhook secret**.
@@ -272,7 +272,7 @@ This prints an **API token** and a **webhook secret**.
   Fetch attachments with `GET /api/uploads/:id`.
 - **Live (alternative to webhooks):** connect a WebSocket to `/ws` with the `Authorization: Bearer` header.
 
-`examples/echo-bot.mjs` is a complete working bot, about 40 lines. Use it as the template for an OpenClaw bridge.
+`examples/echo-bot.mjs` is a complete working bot, about 40 lines. Use it as the template for your own bot.
 
 ## Layout
 
