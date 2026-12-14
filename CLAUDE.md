@@ -83,6 +83,9 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 - Sleep app: day-based analysis happens in local time (`web/sleep/src/analysis.ts`, rules in
   `server/src/sleepDays.ts`). A "day" runs from `DAY_START_HOUR` (19:00, 7 pm) to 19:00 the next day; sleeps
   starting 19:00–06:00 count as night. The server stores epoch-ms start/end times; the MCP tools use its `TZ`.
+- Sleep app: `ChildPager.tsx` swipes between children on Today and Trends. Sleeps are loaded for every child, and
+  how pages are shown (`useView` in `store.ts`) is shared by all. Keep transforms off its pages at rest: they hold
+  `position: fixed` dialogs.
 
 ### Android apps (`mobile/`, Capacitor 8, not an npm workspace)
 - One Gradle project with a product flavor per app that needs native features (see the design rule above); today only

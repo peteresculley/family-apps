@@ -40,6 +40,11 @@ export const store = createStore<State>({
 export const useStore = store.use;
 const set = store.set;
 
+/** How the pages are shown. Shared by all children, so a swipe to another child keeps it. Not remembered. */
+const view = createStore({ range: 7, asTable: false, showCries: false });
+export const useView = view.use;
+export const setView = view.set;
+
 let stopLive: (() => void) | null = null;
 
 export async function boot() {
@@ -63,6 +68,8 @@ async function enter(me: User) {
   set({ me, children });
   selectChild(pickChild(children, Number(localStorage.getItem('childId'))));
   set({ phase: 'ready' });
+  // The others too, so their pages are there to swipe to.
+  for (const c of children) if (c.id !== store.get().childId) void loadSleeps(c.id).catch(() => {});
   void loadCameras().catch(() => {});
   void loadCries().catch(() => {});
   if (!nativeCameras && relayRemembered()) void connectRelay().catch(() => {});
@@ -103,14 +110,14 @@ async function loadSleeps(childId: number) {
   }
 }
 
-/** Refetch children, and the sleeps of one child (or of the selected one). */
+/** Refetch children, and the sleeps of one child (or of all of them). */
 export async function refresh(childId?: number) {
   const { children } = await api.children();
   const cur = store.get().childId;
   set({ children });
   const next = pickChild(children, cur);
   if (next !== cur) selectChild(next);
-  else if (next !== null && (childId === undefined || childId === next)) await loadSleeps(next);
+  await Promise.all(children.filter((c) => childId === undefined || c.id === childId).map((c) => loadSleeps(c.id)));
 }
 
 async function attempt<T>(f: () => Promise<T>): Promise<T> {

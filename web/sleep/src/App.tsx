@@ -4,6 +4,7 @@ import { navigate, usePath } from '../../shared/router';
 import { formatAge } from './analysis';
 import { isNativeApp } from '../../shared/native';
 import { playCameras } from './camera';
+import { ChildPager } from './ChildPager';
 import { viewer } from './laptopPlayer';
 import { CameraDialog } from './pages/CameraDialog';
 import { CameraView } from './pages/CameraView';
@@ -106,20 +107,22 @@ function Main() {
           </button>
         </nav>
       )}
-      <main className="content">
-        {!child ? (
+      {child ? (
+        <ChildPager
+          children={children}
+          child={child}
+          render={(c) => (path === '/s/trends' ? <Trends child={c} /> : <Today child={c} />)}
+        />
+      ) : (
+        <main className="content">
           <div className="welcome">
             <p>Add a child to start tracking their sleep.</p>
             <button className="primary" onClick={() => setDialog('add')}>
               Add a child
             </button>
           </div>
-        ) : path === '/s/trends' ? (
-          <Trends key={child.id} child={child} />
-        ) : (
-          <Today key={child.id} child={child} />
-        )}
-      </main>
+        </main>
+      )}
       {dialog === 'add' && <ChildDialog onClose={() => setDialog(null)} />}
       {dialog === 'camera' && <CameraDialog onClose={() => setDialog(null)} />}
       {dialog === 'cries' && <CryAlertsDialog onClose={() => setDialog(null)} />}

@@ -40,6 +40,12 @@
 .camera-fields { border: 1px solid var(--border, rgba(127,127,127,0.3)); border-radius: 12px; padding: 8px 12px 12px; margin: 0; display: flex; flex-direction: column; gap: 10px; }
 .camera-fields legend { padding: 0 6px; font-weight: 600; font-size: 0.85rem; }
 
+/* ---------- swiping between children (ChildPager.tsx) ---------- */
+/* Up and down scrolls as usual; sideways movement is left to the pager. */
+.pager { overflow-x: clip; touch-action: pan-y pinch-zoom; }
+.pager-track { position: relative; }
+.pager-side { position: absolute; top: 0; width: 100%; pointer-events: none; }
+
 /* ---------- today ---------- */
 .status-card {
   border-radius: 18px; padding: 20px; text-align: center; color: #fff;

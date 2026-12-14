@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import {
   formatDate,
   formatDuration,
@@ -11,7 +10,7 @@ import {
   type DayStats,
 } from '../analysis';
 import type { Child, Cry, Sleep } from '../api';
-import { useStore } from '../store';
+import { setView, useStore, useView } from '../store';
 import { useNow } from '../useNow';
 
 const RANGES = [7, 14, 30];
@@ -22,8 +21,8 @@ export function Trends({ child }: { child: Child }) {
   const sleeps = useStore((s) => s.sleeps[child.id]);
   const cries = useStore((s) => s.cries);
   const now = useNow(60_000);
-  const [range, setRange] = useState(7);
-  const [asTable, setAsTable] = useState(false);
+  const range = useView((v) => v.range);
+  const asTable = useView((v) => v.asTable);
   if (!sleeps) return null;
 
   const days = lastDays(sleeps, range, now);
@@ -34,7 +33,7 @@ export function Trends({ child }: { child: Child }) {
     <div className="trends">
       <div className="range">
         {RANGES.map((r) => (
-          <button key={r} className={r === range ? 'active' : ''} onClick={() => setRange(r)}>
+          <button key={r} className={r === range ? 'active' : ''} onClick={() => setView({ range: r })}>
             {r} days
           </button>
         ))}
@@ -65,7 +64,7 @@ export function Trends({ child }: { child: Child }) {
         <Timeline days={days} sleeps={sleeps} cries={cries} now={now} />
       </section>
 
-      <button className="ghost" onClick={() => setAsTable((v) => !v)}>
+      <button className="ghost" onClick={() => setView({ asTable: !asTable })}>
         {asTable ? 'Hide table' : 'Show as table'}
       </button>
       {asTable && <DayTable days={days} cries={cries} />}

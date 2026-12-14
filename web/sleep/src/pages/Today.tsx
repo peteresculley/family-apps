@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { dayStats, type DayStats, formatDate, formatDuration, formatTime, isNight, lastDays, summarize, windowStart } from '../analysis';
 import type { Child, Cry, Sleep } from '../api';
-import { addSleep, deleteCry, updateSleep, useStore } from '../store';
+import { addSleep, deleteCry, setView, updateSleep, useStore, useView } from '../store';
 import { useNow } from '../useNow';
 import { SleepDialog } from './SleepDialog';
 
@@ -15,7 +15,7 @@ export function Today({ child }: { child: Child }) {
   const now = useNow();
   const [editing, setEditing] = useState<Sleep | 'new' | null>(null);
   // Crying alerts are hidden in the log unless ticked (not remembered).
-  const [showCries, setShowCries] = useState(false);
+  const showCries = useView((v) => v.showCries);
   const cries = showCries ? allCries : [];
   if (!sleeps) return null;
 
@@ -59,7 +59,7 @@ export function Today({ child }: { child: Child }) {
         <div className="log-head">
           <h3>Log</h3>
           <label className="log-cries">
-            <input type="checkbox" checked={showCries} onChange={(e) => setShowCries(e.target.checked)} /> Crying
+            <input type="checkbox" checked={showCries} onChange={(e) => setView({ showCries: e.target.checked })} /> Crying
           </label>
           <button className="ghost" onClick={() => setEditing('new')}>
             + Add a past sleep
