@@ -222,6 +222,20 @@ so other websites can't read it or give it a token; the site is fixed at install
 assistants (no MCP tools). Each press is kept with who pressed it, the exit code and the output; on a shared button,
 others see only their own presses' output.
 
+### Wake light (Sleep + Buttons)
+
+A light in the child's room that changes colour when a nap has lasted long enough, to show they can get up. In Sleep,
+**Edit child → Wake light**: pick a button and the minutes (default 75). When the child has been asleep that long
+(counted from **Fell asleep**), the server presses the button, once per nap. Nothing happens if the wake-up was logged
+first, for sleeps that start at night (19:00–06:00), or if the computer was offline for more than 15 minutes past the
+time. The button is pressed as the person who chose it, so it must be theirs or shared.
+
+For a Tapo colour bulb: copy `laptop-buttons/tapo-light.mjs` into the computer's Buttons folder as e.g.
+`Wake light.mjs`, and next to it a `tapo.json` (`chmod 600`) with the bulb's address and the Tapo account:
+`{"host": "192.168.0.50", "email": "…", "password": "…"}`. It turns the bulb on (if off) in light blue, over the home
+network, with nothing to install; `hue`/`saturation`/`brightness` in `tapo.json` change the colour. Test it by hand:
+`node "Wake light.mjs" status` (or `on`, `off`, `red`, `blue`). Then add the button in Buttons and pick it in Sleep.
+
 ## Use from Claude or ChatGPT
 
 The server is a remote MCP server at `https://<your domain>/mcp`. An AI assistant connected to it can use

@@ -17,6 +17,7 @@ import { registerOAuthRoutes } from './oauth.js';
 import { registerRecipeRoutes } from './recipes.js';
 import { registerRoutes } from './routes.js';
 import { registerSleepRoutes } from './sleep.js';
+import { registerWakeLightRoutes } from './wakeLight.js';
 import { registerSites } from './sites.js';
 import { registerShoppingRoutes } from './shopping.js';
 import { registerTodoRoutes } from './todo.js';
@@ -65,7 +66,8 @@ export async function buildApp(db: DB, config: Config, opts: { logger?: boolean;
   registerCryRoutes(app, db, hub);
   registerRecipeRoutes(app, db, hub, path.join(config.dataDir, 'recipes'), opts.recipes);
   registerGigatronRoutes(app, db, { fetch: opts.gigatronFetch });
-  registerButtonRoutes(app, db, hub);
+  const buttons = registerButtonRoutes(app, db, hub);
+  registerWakeLightRoutes(app, db, hub, buttons);
   registerUploadRoutes(app, db, path.join(config.dataDir, 'uploads'), config.maxUploadBytes);
   registerApkRoutes(app, db, path.join(config.dataDir, 'apks'));
   // AI assistants (Claude, ChatGPT): OAuth sign-in, then tools at /mcp.

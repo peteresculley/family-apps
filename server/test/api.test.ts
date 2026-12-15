@@ -26,6 +26,7 @@ import {
 } from '../src/store.js';
 import { addDueRepeats, localToday, occurrence } from '../src/todoRepeats.js';
 import { matchCamera } from '../src/cries.js';
+import { pressDueWakeLights } from '../src/wakeLight.js';
 
 /** Stands in for downloading recipe pictures: links ending in missing.png fail, others give an 800×600 picture. */
 async function fakeDownload(url: string) {
@@ -1915,5 +1916,65 @@ describe('buttons', () => {
     } finally {
       helper.kill();
     }
+  });
+
+  it("presses a child's wake light button once a nap has lasted long enough, unless they woke up first", async () => {
+    const { p, w, machine, token, listen } = await setup();
+    const port = await listen();
+    const agent = await fakeAgent(port, token, ['Wake light.mjs']);
+    await expect.poll(() => agent.got.find((m) => m.type === 'welcome')).toBeTruthy();
+    const button = (
+      await app.inject({ method: 'POST', url: '/api/buttons', headers: p, payload: { machineId: machine.id, script: 'Wake light.mjs', label: 'Wake light' } })
+    ).json().button;
+    const child = (await app.inject({ method: 'POST', url: '/api/sleep/children', headers: p, payload: { name: 'Christina' } })).json().child;
+
+    // Only a button the person can see; the wife sees none (it isn't shared).
+    const lights = (h: object) => app.inject({ url: '/api/sleep/wake-lights', headers: h }).then((r) => r.json());
+    expect((await lights(w)).buttons).toEqual([]);
+    expect((await lights(p)).buttons).toEqual([{ id: button.id, label: 'Wake light', machineName: 'Laptop' }]);
+    const set = (payload: object, h: object = p) =>
+      app.inject({ method: 'PUT', url: `/api/sleep/children/${child.id}/wake-light`, headers: h, payload });
+    expect((await set({ buttonId: button.id, afterMin: 75 }, w)).statusCode).toBe(400);
+    expect((await set({ buttonId: button.id, afterMin: 2 })).statusCode).toBe(400);
+    expect((await set({ buttonId: button.id, afterMin: 75 })).json().lights).toEqual([
+      { childId: child.id, buttonId: button.id, buttonLabel: 'Wake light', afterMin: 75, setBy: ids.peter },
+    ]);
+
+    const runs = () => agent.got.filter((m) => m.type === 'run');
+    const at = (day: Date, h: number, m = 0) => new Date(day).setHours(h, m, 0, 0);
+    const yesterday = new Date(Date.now() - 86_400_000);
+    const MIN = 60_000;
+    const sleep = async (startAt: number, endAt: number | null = null) =>
+      (await app.inject({ method: 'POST', url: `/api/sleep/children/${child.id}/sleeps`, headers: p, payload: { startAt, endAt } })).json().sleep;
+    const wake = (s: any, endAt: number) => app.inject({ method: 'PATCH', url: `/api/sleep/sleeps/${s.id}`, headers: p, payload: { endAt } });
+    const sleeps = async () =>
+      (await app.inject({ url: `/api/sleep/children/${child.id}/sleeps?from=${at(yesterday, 0)}&to=${Date.now() + MIN}`, headers: p })).json().sleeps;
+
+    // A nap: nothing while turned off, nor at 74 minutes; pressed at 75, and only once.
+    const nap = await sleep(at(yesterday, 13));
+    expect((await set({ buttonId: null })).json().lights).toEqual([]);
+    pressDueWakeLights(app, nap.startAt + 75 * MIN);
+    await set({ buttonId: button.id, afterMin: 75 });
+    pressDueWakeLights(app, nap.startAt + 74 * MIN);
+    pressDueWakeLights(app, nap.startAt + 75 * MIN);
+    await expect.poll(() => runs().length).toBe(1);
+    expect(runs()[0].script).toBe('Wake light.mjs');
+    expect((await sleeps())[0].wakeLightAt).toBe(nap.startAt + 75 * MIN);
+    agent.send({ type: 'done', runId: runs()[0].runId, exitCode: 0, output: '' });
+    pressDueWakeLights(app, nap.startAt + 76 * MIN);
+    await wake(nap, at(yesterday, 14, 30));
+
+    // Woke up early: nothing.
+    const early = await sleep(at(yesterday, 15), at(yesterday, 15, 40));
+    pressDueWakeLights(app, early.startAt + 75 * MIN);
+    // Long past the due time (the computer was offline, say): nothing.
+    const late = await sleep(at(yesterday, 16));
+    pressDueWakeLights(app, late.startAt + 91 * MIN);
+    await wake(late, at(yesterday, 18));
+    // Night sleep: nothing.
+    const night = await sleep(at(yesterday, 20));
+    pressDueWakeLights(app, night.startAt + 75 * MIN);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(runs()).toHaveLength(1);
   });
 });

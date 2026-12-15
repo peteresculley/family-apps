@@ -3,7 +3,7 @@ import type { WebSocket } from 'ws';
 import { requirePerson } from './auth.js';
 import type { DB } from './db.js';
 import type { Hub } from './hub.js';
-import { now, personIds, randomToken, sha256 } from './store.js';
+import { HttpError, now, personIds, randomToken, sha256 } from './store.js';
 
 // Buttons: a person presses a button on their phone and a script runs on their own computer.
 //
@@ -351,32 +351,43 @@ export function registerButtonRoutes(app: FastifyInstance, db: DB, hub: Hub) {
     return { button: toButton(visibleButton(b.id, me), me) };
   });
 
+  /** Presses a button as person `by` (who must be able to see it); throws HttpError if it can't run now. */
+  function press(id: number, by: number): ButtonRunDTO {
+    const b = visibleButton(id, by);
+    if (!b) throw new HttpError(404, 'Not found');
+    const ws = agents.get(b.machine_id);
+    if (!ws) throw new HttpError(409, `${b.machine_name} is offline`);
+    if (!parseScripts(b.scripts).includes(b.script))
+      throw new HttpError(409, `${b.script} is no longer in ${b.machine_name}'s folder`);
+    if (db.prepare(`SELECT 1 FROM button_runs WHERE button_id = ? AND status = 'running'`).get(b.id))
+      throw new HttpError(409, 'Already running');
+    const runId = Number(
+      db
+        .prepare(
+          `INSERT INTO button_runs (button_id, machine_id, script, pressed_by, status, started_at) VALUES (?, ?, ?, ?, 'running', ?)`,
+        )
+        .run(b.id, b.machine_id, b.script, by, now()).lastInsertRowid,
+    );
+    const timer = setTimeout(() => finishRun(runId, 'timeout', null, 'No answer from the computer.'), RUN_TIMEOUT_MS);
+    timer.unref();
+    timers.set(runId, timer);
+    ws.send(JSON.stringify({ type: 'run', runId, script: b.script }));
+    changed();
+    return toRun(db.prepare('SELECT * FROM button_runs WHERE id = ?').get(runId), by, b.owner_id);
+  }
+
   app.post<{ Params: { id: string } }>(
     '/api/buttons/:id/run',
     { ...auth, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (req, reply) => {
       const me = req.user!.id;
-      const b = visibleButton(Number(req.params.id), me);
-      if (!b) return reply.code(404).send({ error: 'Not found' });
-      const ws = agents.get(b.machine_id);
-      if (!ws) return reply.code(409).send({ error: `${b.machine_name} is offline` });
-      if (!parseScripts(b.scripts).includes(b.script))
-        return reply.code(409).send({ error: `${b.script} is no longer in ${b.machine_name}'s folder` });
-      if (db.prepare(`SELECT 1 FROM button_runs WHERE button_id = ? AND status = 'running'`).get(b.id))
-        return reply.code(409).send({ error: 'Already running' });
-      const runId = Number(
-        db
-          .prepare(
-            `INSERT INTO button_runs (button_id, machine_id, script, pressed_by, status, started_at) VALUES (?, ?, ?, ?, 'running', ?)`,
-          )
-          .run(b.id, b.machine_id, b.script, me, now()).lastInsertRowid,
-      );
-      const timer = setTimeout(() => finishRun(runId, 'timeout', null, 'No answer from the computer.'), RUN_TIMEOUT_MS);
-      timer.unref();
-      timers.set(runId, timer);
-      ws.send(JSON.stringify({ type: 'run', runId, script: b.script }));
-      changed();
-      return reply.code(202).send({ run: toRun(db.prepare('SELECT * FROM button_runs WHERE id = ?').get(runId), me, b.owner_id) });
+      try {
+        const run = press(Number(req.params.id), me);
+        return reply.code(202).send({ run });
+      } catch (err) {
+        if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+        throw err;
+      }
     },
   );
 
@@ -529,4 +540,9 @@ export function registerButtonRoutes(app: FastifyInstance, db: DB, hub: Hub) {
     for (const t of timers.values()) clearTimeout(t);
     for (const ws of agents.values()) ws.close(1001, 'shutdown');
   });
+
+  return { press, visibleButtons };
 }
+
+/** What other apps (Sleep's wake light) may do with buttons: list the ones a person can see, press one as them. */
+export type ButtonsApi = ReturnType<typeof registerButtonRoutes>;

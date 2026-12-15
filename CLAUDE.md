@@ -19,7 +19,7 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 | AI assistants (MCP) | `/mcp`, `/oauth/*`, `/.well-known/*` | consent page in `oauth.ts`; list on `web/home/` | `oauth.ts`, `mcp.ts` | `oauth_clients`, `oauth_codes`, `oauth_grants`, `oauth_tokens` |
 | Messages | `/c/` (chats `/c/<id>`) | `web/messages/` | `routes.ts`, `uploads.ts`, `webhook.ts` | `conversations`, `members`, `messages`, `attachments`, `api_tokens` |
 | To-do | `/t/` = Shopping, `/t/lists` = to-do lists (`/t/<id>`, repeating items `/t/<id>/repeating`) | `web/todo/` | `shopping.ts`, `todo.ts`, `todoRepeats.ts` | `shopping_items`, `todo_lists`, `todo_items`, `todo_repeats` |
-| Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts`, `cries.ts` | `children`, `sleeps`, `cameras`, `cries`, `cry_tokens` |
+| Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts`, `cries.ts`, `wakeLight.ts` | `children` (+ wake light), `sleeps`, `cameras`, `cries`, `cry_tokens` |
 | EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
 | Buttons | `/b/` (`/b/computers`) | `web/buttons/` | `buttons.ts` (+ helper `laptop-buttons/agent.mjs`) | `button_machines`, `buttons`, `button_runs` |
 | Gigatron cart (shop) | `/api/gigatron/*` only (no frontend; used by the MCP tools) | none | `gigatron.ts` | `gigatron_accounts` |
@@ -68,6 +68,10 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   service (`--install`, with only `SITE` configured) and listens on `127.0.0.1:47811`; the Computers page
   (`web/buttons/src/helper.ts`, only after a tap, like the camera relay) makes a token and POSTs it to `/setup`. The
   helper answers only `Origin` = its `SITE` (+ local dev) and `Host` = 127.0.0.1/localhost; keep both checks.
+- `wakeLight.ts`: a child's wake light. A timer (every 20 s) presses a Buttons button (`press` returned by
+  `registerButtonRoutes`) once a nap has lasted `wake_after_min`, as the person who chose it (`wake_set_by`); once per
+  sleep (`sleeps.wake_pressed_at`), not for night sleeps, not more than 15 min late. The bulb side is a Buttons script,
+  `laptop-buttons/tapo-light.mjs` (Tapo local KLAP protocol, no dependencies, settings in `tapo.json` beside it).
 - `sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
 - `store.ts`: shared helpers (`HttpError`, `now`, `personIds`, session pruning).
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.

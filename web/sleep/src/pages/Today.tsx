@@ -11,6 +11,7 @@ const WAKE_WINDOW_DAYS = 14;
 
 export function Today({ child }: { child: Child }) {
   const sleeps = useStore((s) => s.sleeps[child.id]);
+  const wakeLight = useStore((s) => s.wakeLights.find((l) => l.childId === child.id));
   const allCries = useStore((s) => s.cries);
   const now = useNow();
   const [editing, setEditing] = useState<Sleep | 'new' | null>(null);
@@ -32,6 +33,16 @@ export function Today({ child }: { child: Child }) {
           <>
             <div className="status-label">Asleep</div>
             <div className="status-big">{formatDuration(now - current.startAt)}</div>
+            {current.wakeLightAt ? (
+              <div className="status-sub">{wakeLight?.buttonLabel ?? 'Wake light'} at {formatTime(current.wakeLightAt)}</div>
+            ) : (
+              wakeLight &&
+              !isNight(current) && (
+                <div className="status-sub">
+                  {wakeLight.buttonLabel} at {formatTime(current.startAt + wakeLight.afterMin * 60_000)}
+                </div>
+              )
+            )}
           </>
         ) : (
           <>

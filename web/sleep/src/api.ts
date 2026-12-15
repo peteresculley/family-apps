@@ -15,6 +15,23 @@ export interface Sleep {
   endAt: number | null;
   note: string;
   createdBy: number | null;
+  /** When the wake light was switched on for this sleep, else null. */
+  wakeLightAt: number | null;
+}
+
+/** A child's wake light: a Buttons button pressed once a nap has lasted afterMin minutes. */
+export interface WakeLight {
+  childId: number;
+  buttonId: number;
+  buttonLabel: string;
+  afterMin: number;
+  setBy: number;
+}
+
+export interface WakeLightButton {
+  id: number;
+  label: string;
+  machineName: string;
 }
 
 export interface Camera {
@@ -59,6 +76,9 @@ export const api = {
   cryToken: () => request<{ token: CryTokenInfo | null }>('GET', '/api/sleep/cry-token'),
   newCryToken: () => request<{ secret: string; token: CryTokenInfo }>('POST', '/api/sleep/cry-token'),
   deleteCryToken: () => request('DELETE', '/api/sleep/cry-token'),
+  wakeLights: () => request<{ lights: WakeLight[]; buttons: WakeLightButton[] }>('GET', '/api/sleep/wake-lights'),
+  setWakeLight: (childId: number, body: { buttonId: number; afterMin: number } | { buttonId: null }) =>
+    request<{ lights: WakeLight[] }>('PUT', `/api/sleep/children/${childId}/wake-light`, body),
   cameras: () => request<{ cameras: Camera[] }>('GET', '/api/sleep/cameras'),
   setCamera: (slot: 1 | 2, body: { name: string; url: string }) =>
     request<{ cameras: Camera[] }>('PUT', `/api/sleep/cameras/${slot}`, body),

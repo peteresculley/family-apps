@@ -338,6 +338,14 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX button_runs_button ON button_runs(button_id, id);
   `,
+  `
+  -- Wake light (server/src/wakeLight.ts): once a child's nap has lasted wake_after_min minutes, press a Buttons button
+  -- as wake_set_by (the person who chose it). wake_pressed_at marks the sleep it was pressed for, so it happens once.
+  ALTER TABLE children ADD COLUMN wake_button_id INTEGER REFERENCES buttons(id) ON DELETE SET NULL;
+  ALTER TABLE children ADD COLUMN wake_after_min INTEGER NOT NULL DEFAULT 75;
+  ALTER TABLE children ADD COLUMN wake_set_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+  ALTER TABLE sleeps ADD COLUMN wake_pressed_at INTEGER;
+  `,
 ];
 
 export function openDb(file: string): DB {

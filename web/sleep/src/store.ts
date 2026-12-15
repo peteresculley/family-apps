@@ -1,7 +1,7 @@
 import { ApiError, goToLogin, signOut, type User } from '../../shared/api';
 import { startLive } from '../../shared/live';
 import { createStore } from '../../shared/store';
-import { api, type Camera, type Child, type Cry, type Sleep, type SleepInput } from './api';
+import { api, type Camera, type Child, type Cry, type Sleep, type SleepInput, type WakeLight } from './api';
 import { cacheCameras, cachedCameras, nativeCameras, OLD_URL_KEY } from './camera';
 import { findRelay, relayRemembered } from './laptopPlayer';
 
@@ -17,6 +17,8 @@ interface State {
   sleeps: Record<number, Sleep[]>;
   /** Crying heard by the cameras over the loaded history, oldest first (not per child). */
   cries: Cry[];
+  /** Every child's wake light (at most one each). */
+  wakeLights: WakeLight[];
   connected: boolean;
   /** Both cameras, from this phone's copy until the server's arrives. */
   cameras: Camera[];
@@ -32,6 +34,7 @@ export const store = createStore<State>({
   childId: null,
   sleeps: {},
   cries: [],
+  wakeLights: [],
   connected: false,
   cameras: cachedCameras(),
   cameraAvailable: nativeCameras,
@@ -72,6 +75,7 @@ async function enter(me: User) {
   for (const c of children) if (c.id !== store.get().childId) void loadSleeps(c.id).catch(() => {});
   void loadCameras().catch(() => {});
   void loadCries().catch(() => {});
+  void loadWakeLights().catch(() => {});
   if (!nativeCameras && relayRemembered()) void connectRelay().catch(() => {});
   stopLive?.();
   stopLive = startLive({
@@ -115,6 +119,7 @@ export async function refresh(childId?: number) {
   const { children } = await api.children();
   const cur = store.get().childId;
   set({ children });
+  void loadWakeLights().catch(() => {});
   const next = pickChild(children, cur);
   if (next !== cur) selectChild(next);
   await Promise.all(children.filter((c) => childId === undefined || c.id === childId).map((c) => loadSleeps(c.id)));
@@ -161,6 +166,17 @@ export async function createChild(name: string, birthDate: string | null) {
 export async function updateChild(id: number, patch: { name?: string; birthDate?: string | null }) {
   const { child } = await api.updateChild(id, patch);
   set((s) => ({ children: s.children.map((c) => (c.id === id ? child : c)) }));
+}
+
+export async function loadWakeLights() {
+  const { lights, buttons } = await api.wakeLights();
+  set({ wakeLights: lights });
+  return buttons;
+}
+
+export async function setWakeLight(childId: number, light: { buttonId: number; afterMin: number } | null) {
+  const { lights } = await api.setWakeLight(childId, light ?? { buttonId: null });
+  set({ wakeLights: lights });
 }
 
 export async function deleteChild(id: number) {

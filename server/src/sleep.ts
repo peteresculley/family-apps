@@ -28,6 +28,8 @@ export interface SleepDTO {
   endAt: number | null;
   note: string;
   createdBy: number | null;
+  /** When the wake light was switched on for this sleep (wakeLight.ts), else null. */
+  wakeLightAt: number | null;
 }
 
 const rowToSleep = (r: any): SleepDTO => ({
@@ -37,6 +39,7 @@ const rowToSleep = (r: any): SleepDTO => ({
   endAt: r.end_at,
   note: r.note,
   createdBy: r.created_by,
+  wakeLightAt: r.wake_pressed_at ?? null,
 });
 
 /** Oldest child first. */
