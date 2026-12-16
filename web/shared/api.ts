@@ -14,11 +14,14 @@ export class ApiError extends Error {
   }
 }
 
+/** With this, Cloudflare Access answers 401 once the sign-in has run out, instead of a redirect that fetch can't follow. */
+export const ACCESS_401 = { 'X-Requested-With': 'XMLHttpRequest' };
+
 export async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method,
     credentials: 'same-origin',
-    headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
+    headers: body !== undefined ? { ...ACCESS_401, 'content-type': 'application/json' } : ACCESS_401,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));

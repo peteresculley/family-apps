@@ -1,3 +1,5 @@
+import { ApiError, authApi } from './api';
+
 // Live updates over /ws with automatic reconnects. On every reconnect after the first,
 // onReconnect runs so the app can refetch whatever it missed.
 
@@ -10,7 +12,7 @@ interface Options {
   onEvent: (evt: any) => void;
   onReconnect: () => void;
   onStatus: (connected: boolean) => void;
-  /** The server closed with 4401: the session is gone. */
+  /** The session is gone: the server closed with 4401, or Cloudflare Access didn't let us connect. */
   onUnauthorized: () => void;
 }
 
@@ -27,7 +29,9 @@ export function startLive(opts: Options) {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${proto}://${location.host}/ws`);
     socket = ws;
+    let opened = false;
     ws.onopen = () => {
+      opened = true;
       retry = 0;
       opts.onStatus(true);
       if (everConnected) opts.onReconnect();
@@ -55,6 +59,8 @@ export function startLive(opts: Options) {
       opts.onStatus(false);
       if (code === 4401) return opts.onUnauthorized();
       if (stopped) return;
+      // A refused connection doesn't say why, so ask.
+      if (!opened) authApi.me().catch((e) => !stopped && e instanceof ApiError && e.status === 401 && opts.onUnauthorized());
       timer = setTimeout(connect, Math.min(30_000, 500 * 2 ** retry++));
     };
     ws.onclose = (e) => closed(e.code);

@@ -38,8 +38,11 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 - `db.ts`: the Durable Object's SQLite behind a small better-sqlite3-like interface (`prepare().get/all/run`, `transaction`).
   `schema.ts`: the schema as an ordered `MIGRATIONS` array. Add schema changes as a new entry at the end; don't edit entries that
   have shipped. A new table also goes in `TABLES` (backup and restore). Limits: 100 bound values, LIKE patterns of 50 bytes.
-- Sign-in: Cloudflare Access guards **only** `/login` and `/oauth/authorize`; its cookie (`CF_Authorization`, a signed token with
-  the email) covers the whole hostname and is checked on every request (`access.ts`, `auth.ts`). `users.email` says who it is.
+- Sign-in: Cloudflare Access guards the whole hostname, except the **public path overrides** listed in `README.md` (`/mcp`, crying
+  alerts, the Buttons helper, …). **A new route used without a browser sign-in must be added there** (Access application → Destinations),
+  and must check its own key. Never count on Access alone: its cookie (`CF_Authorization`, a signed token with the email) is
+  checked on every request (`access.ts`, `auth.ts`). `users.email` says who it is. Requests from the web apps send
+  `ACCESS_401` (`web/shared/api.ts`), so that Access answers 401 instead of a redirect once the sign-in has run out.
   On localhost `DEV_AUTH_EMAIL` (`worker/.dev.vars`) stands in for it.
 - `auth.ts`: Access cookie (browsers), bearer token (bots), or OAuth bearer token (a person's AI assistant).
   `requireAuth` allows all; `requirePerson` excludes bots; `requireHuman` also excludes AI assistants. Bots may only use the

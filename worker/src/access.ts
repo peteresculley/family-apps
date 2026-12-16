@@ -1,9 +1,9 @@
 import { createRemoteJWKSet, errors, jwtVerify } from 'jose';
 import { HttpError } from './store.js';
 
-// Cloudflare Access (Zero Trust) signs people in. It guards only /login and /oauth/authorize; signing in there sets the
-// CF_Authorization cookie for the whole hostname: a token, signed by our team, that says which email it is. Every
-// request is checked here against the team's public keys, so nothing depends on Access sitting in front of a path.
+// Cloudflare Access (Zero Trust) signs people in. It guards the hostname, except a few paths with keys of their own
+// (README, Deploy). Signing in sets the CF_Authorization cookie: a token, signed by our team, that says which email it is.
+// Every request is checked here against the team's public keys, so nothing depends on Access sitting in front of a path.
 
 export interface AccessIdentity {
   email: string;

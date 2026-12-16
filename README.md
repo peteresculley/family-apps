@@ -48,12 +48,22 @@ It is meant to fit the free plan. `server/` is the old Node server, kept only un
 1. Log in: `npx wrangler login`. Turn on R2 (in the dashboard) and make the bucket: `npx wrangler r2 bucket create family-apps`.
 2. `npm install && npm run build && npm run deploy -w worker`.
 3. Attach your hostname: dashboard → Workers → *family-apps* → Settings → Domains & Routes → Custom domain.
-4. In Zero Trust → Access → Applications, add one self-hosted application with **two** destinations:
-   `<hostname>/login` and `<hostname>/oauth/authorize` (only these: the server checks everyone's sign-in itself on
-   every request, and bots, AI assistants and phones must reach the rest). Session duration: 1 month. If you add a second hostname, turn off
-   **Eager redirect cookie**: it sends people through every hostname after signing in, which throws the Sleep Android app out to the browser. Policy: allow the family's
-   emails. The Sleep Android app can't use Google's sign-in (Google refuses in-app browsers), so also have the **One-time PIN**
-   login method.
+4. In Zero Trust → Access → Applications, add one self-hosted application for the whole `<hostname>` (no path). Policy: allow
+   the family's emails. Session duration: 1 month. Under Destinations → **Public path overrides**, make these public: they are used
+   by things that can't sign in in a browser, and the server checks their own keys (the icons and manifests hold nothing private).
+
+   ```
+   /mcp   /oauth/token   /oauth/register                       AI assistants (/oauth/authorize, the approval, stays guarded)
+   /.well-known/oauth-protected-resource   /.well-known/oauth-protected-resource/mcp   /.well-known/oauth-authorization-server
+   /api/sleep/cries                                            crying alerts
+   /api/buttons/agent                                          the Buttons helper
+   /api/admin/*                                                npm run admin
+   /api/health   /favicon.svg   /*/favicon.svg   /*/manifest.webmanifest   /*/icon-*.png   /*/apple-touch-icon.png
+   ```
+
+   The Sleep Android app can't use Google's sign-in (Google refuses in-app browsers), so also have the **One-time PIN** login
+   method. If you add a second hostname, turn off **Eager redirect cookie**: it sends people through every hostname after signing
+   in, which throws the Sleep Android app out to the browser.
 5. Give the Worker its secrets, each with `npx wrangler secret put <name>` in `worker/`: `ACCESS_TEAM` (the Zero Trust team name),
    `ACCESS_AUD` (the application's audience tag), `ADMIN_TOKEN` (a long random text).
 6. Put `SITE=https://<hostname>` and the same `ADMIN_TOKEN=` in `worker/.admin.env` (not in git), and make the accounts with
@@ -265,6 +275,9 @@ npm run admin -- --live convo-add ann mybot
 ```
 
 This prints an **API token** and a **webhook secret**.
+
+Cloudflare Access guards the addresses below, so a bot also needs a way past it: an Access **service token** (a *Service Auth* policy
+on the application; send its `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers with every request).
 
 - **Receive:** every message in a chat the bot belongs to is POSTed to the webhook as JSON:
   `{ type: "message.created", message, conversation, sender, bot }`. It's signed with

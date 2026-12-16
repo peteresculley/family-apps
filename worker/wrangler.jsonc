@@ -14,6 +14,9 @@
   "durable_objects": { "bindings": [{ "name": "FAMILY", "class_name": "FamilyServer" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FamilyServer"] }],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "family-apps" }],
+  // Only the family's own hostname, which Cloudflare Access guards: these addresses would be a way around it.
+  "workers_dev": false,
+  "preview_urls": false,
   "observability": { "enabled": true },
   // Set with `wrangler secret put`, as this repo is public: ACCESS_TEAM, ACCESS_AUD, ADMIN_TOKEN (src/server.ts).
   // The site's own hostname is attached to the Worker in the Cloudflare dashboard, not here.
