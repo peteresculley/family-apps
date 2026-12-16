@@ -50,7 +50,8 @@ It is meant to fit the free plan. `server/` is the old Node server, kept only un
 3. Attach your hostname: dashboard → Workers → *family-apps* → Settings → Domains & Routes → Custom domain.
 4. In Zero Trust → Access → Applications, add one self-hosted application with **two** destinations:
    `<hostname>/login` and `<hostname>/oauth/authorize` (only these: the server checks everyone's sign-in itself on
-   every request, and bots, AI assistants and phones must reach the rest). Session duration: 1 month. Policy: allow the family's
+   every request, and bots, AI assistants and phones must reach the rest). Session duration: 1 month. If you add a second hostname, turn off
+   **Eager redirect cookie**: it sends people through every hostname after signing in, which throws the Sleep Android app out to the browser. Policy: allow the family's
    emails. The Sleep Android app can't use Google's sign-in (Google refuses in-app browsers), so also have the **One-time PIN**
    login method.
 5. Give the Worker its secrets, each with `npx wrangler secret put <name>` in `worker/`: `ACCESS_TEAM` (the Zero Trust team name),
