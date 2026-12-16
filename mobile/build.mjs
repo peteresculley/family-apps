@@ -5,11 +5,10 @@
 // what the apps show. A new APK is only needed when the Android side changes (this folder).
 //
 //   npm run build            build, signed with mobile/release.jks (made on the first run; back it up)
-//   npm run upload           copy dist/*.apk to $UPLOAD_TO, e.g. me@server:messages/data/apks/
+//   npm run upload           put dist/*.apk in the family's R2 bucket (needs Wrangler logged in)
 //
 // Settings come from the environment or mobile/.env:
 //   SERVER_URL=https://chat.example.com     required: where the apps load from
-//   UPLOAD_TO=me@server:messages/data/apks/  for npm run upload
 //   ANDROID_HOME=~/Android/Sdk               default
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -66,7 +65,7 @@ async function build() {
   }
   console.log(`\nBuilt ${versionName} (${versionCode}) for ${serverUrl}:`);
   for (const { flavor } of APPS) console.log(`  mobile/dist/${flavor}.apk`);
-  console.log('Copy them to the server\'s data/apks/ folder (npm run upload), then download them from the home page.');
+  console.log('Put them in the bucket (npm run upload), then download them from the home page.');
 }
 
 /** android/app/src/<flavor>/: where the app loads from, its icon and its colour. */
@@ -115,11 +114,9 @@ function ensureKeystore() {
 }
 
 function upload() {
-  const target = process.env.UPLOAD_TO;
-  if (!target) fail('Set UPLOAD_TO (in mobile/.env or the environment), e.g. UPLOAD_TO=me@server:messages/data/apks/');
-  const apks = APPS.map(({ flavor }) => path.join(distDir, `${flavor}.apk`)).filter((f) => fs.existsSync(f));
+  const apks = APPS.map(({ flavor }) => flavor).filter((f) => fs.existsSync(path.join(distDir, `${f}.apk`)));
   if (!apks.length) fail('Nothing in mobile/dist/; run npm run build first.');
-  run('scp', [...apks, target]);
+  for (const f of apks) run('npx', ['wrangler', 'r2', 'object', 'put', `family-apps/apks/${f}.apk`, '--file', path.join(distDir, `${f}.apk`), '--remote'], { cwd: repo });
 }
 
 function fail(msg) {

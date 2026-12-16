@@ -1,21 +1,21 @@
 # CLAUDE.md
 
-Five small private family apps (Messages, To-do, Sleep, EatWell recipes, Buttons) on **one Node server, one SQLite file, one hostname,
-one set of accounts**. User-facing docs, deploy steps and the bot API are in `README.md`.
+Five small private family apps (Messages, To-do, Sleep, EatWell recipes, Buttons) on **one Cloudflare Worker, one
+Durable Object with one SQLite database, one hostname, one set of accounts**. User-facing docs, deploy steps and the bot API are in `README.md`.
 
 **Design rule: web first, native only when a browser can't do it.** Every app is a PWA. An app gets an Android APK
 only when it needs a feature from outside the browser (today only Sleep: RTSP cameras, reading the Tapo app's
-crying notifications). Don't add an APK (a `mobile/` flavor, `mobile/build.mjs` `APPS`, `server/src/apks.ts` `APPS`)
+crying notifications). Don't add an APK (a `mobile/` flavor, `mobile/build.mjs` `APPS`, `worker/src/apks.ts` `APPS`)
 for convenience, looks or "feels more like an app"; if the web can do it, do it in the web app. Messages and To-do had
 APKs once and were dropped for this reason.
 
 ## Structure
 
-npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo`, `web/sleep`, `web/recipes`, `web/buttons`. Node 22.
+npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused; see *Old server*), `web/home`, `web/messages`, `web/todo`, `web/sleep`, `web/recipes`, `web/buttons`. Node 22.
 
 | App | URL prefix | Frontend | Server routes | DB tables |
 |---|---|---|---|---|
-| Sign-in + app list | `/` | `web/home/` | `auth.ts`, login routes in `routes.ts` | `users`, `sessions` |
+| Sign-in + app list | `/login`, `/` | `web/home/` | `signIn.ts`, `auth.ts`, `access.ts` | `users`, `unlinked_logins` |
 | AI assistants (MCP) | `/mcp`, `/oauth/*`, `/.well-known/*` | consent page in `oauth.ts`; list on `web/home/` | `oauth.ts`, `mcp.ts` | `oauth_clients`, `oauth_codes`, `oauth_grants`, `oauth_tokens` |
 | Messages | `/c/` (chats `/c/<id>`) | `web/messages/` | `routes.ts`, `uploads.ts`, `webhook.ts` | `conversations`, `members`, `messages`, `attachments`, `api_tokens` |
 | To-do | `/t/` = Shopping, `/t/lists` = to-do lists (`/t/<id>`, repeating items `/t/<id>/repeating`) | `web/todo/` | `shopping.ts`, `todo.ts`, `todoRepeats.ts` | `shopping_items`, `todo_lists`, `todo_items`, `todo_repeats` |
@@ -24,32 +24,48 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 | Buttons | `/b/` (`/b/computers`) | `web/buttons/` | `buttons.ts` (+ helper `laptop-buttons/agent.mjs`) | `button_machines`, `buttons`, `button_runs` |
 | Gigatron cart (shop) | `/api/gigatron/*` only (no frontend; used by the MCP tools) | none | `gigatron.ts` | `gigatron_accounts` |
 
-### Server (`server/src/`, Fastify + better-sqlite3)
-- `app.ts` builds the app and registers every app's routes, `/ws`, and `sites.ts`.
-- `sites.ts` serves each built frontend (`web/<app>/dist`) under its prefix. The `APPS` list there holds each
-  app's prefix and its client-side route regex; **a new client route must be added there** or it 404s.
-- `db.ts`: schema as an ordered `MIGRATIONS` array tracked by `PRAGMA user_version`. Add schema changes as a new
-  entry at the end; don't edit entries that have shipped.
-- `auth.ts`: session cookie (browsers), bearer token (bots), or OAuth bearer token (a person's AI assistant).
-  `requireAuth` allows all; `requirePerson` excludes bots. Bots may only use the messages API; to-do and sleep use `requirePerson`.
-- `hub.ts`: WebSocket fan-out for live updates in all three apps.
+### Server (`worker/src/`, Cloudflare Worker + Durable Object, Hono)
+- `index.ts` is the Worker: pages of the web apps (`sites.ts`), everything else goes to the one Durable Object (`server.ts`,
+  always the instance named `family`). Files that exist in `worker/public/` are served without running the Worker;
+  `scripts/assets.mjs` gathers them from `web/*/dist`.
+- `server.ts`: the Durable Object. It **sleeps when idle and loses everything in memory** (timers and maps too); the database and
+  open WebSockets survive. So keep no state in memory that matters: put it in the database or in a socket's attachment.
+  There is one alarm for all timed jobs: each job has `tick()` and `next()` (when it is due), and `schedule()` sets the alarm to
+  the earliest after every write. No `setInterval`.
+- `app.ts` builds the Hono app and registers every app's routes and `/ws`. Register functions take `(app, s: Services)`
+  (`http.ts`: database, hub, R2 bucket, time zone, …). Errors are thrown as `HttpError`.
+- `sites.ts`: each app's prefix and its client-side route regex; **a new client route must be added there** or it 404s.
+- `db.ts`: the Durable Object's SQLite behind a small better-sqlite3-like interface (`prepare().get/all/run`, `transaction`).
+  `schema.ts`: the schema as an ordered `MIGRATIONS` array. Add schema changes as a new entry at the end; don't edit entries that
+  have shipped. A new table also goes in `TABLES` (backup and restore). Limits: 100 bound values, LIKE patterns of 50 bytes.
+- Sign-in: Cloudflare Access guards **only** `/login` and `/oauth/authorize`; its cookie (`CF_Authorization`, a signed token with
+  the email) covers the whole hostname and is checked on every request (`access.ts`, `auth.ts`). `users.email` says who it is.
+  On localhost `DEV_AUTH_EMAIL` (`worker/.dev.vars`) stands in for it.
+- `auth.ts`: Access cookie (browsers), bearer token (bots), or OAuth bearer token (a person's AI assistant).
+  `requireAuth` allows all; `requirePerson` excludes bots; `requireHuman` also excludes AI assistants. Bots may only use the
+  messages API.
+- `hub.ts`: live updates over hibernating WebSockets. The ping text is fixed (`PING`): the runtime answers it without waking us.
+- Files are in the R2 bucket `family-apps`: `uploads/`, `recipes/`, `apks/`. Pictures are made smaller in the browser
+  (`web/shared/pictures.ts`); the server can't.
+- Local time: Workers run in UTC. Use `localTime.ts` with the time zone `s.tz` (var `TZ`), never `getHours()` and the like.
 - `oauth.ts` + `mcp.ts`: AI assistants (Claude, ChatGPT) connect at `/mcp` (remote MCP, Streamable HTTP, stateless)
   after an OAuth sign-in + consent page. Tokens (`pmo_…`, auth method `'oauth'`) act as that person. Each tool calls
-  the REST API through `app.inject` with the caller's token, so new REST rules apply to the tools automatically.
+  the REST API through `app.request` with the caller's token, so new REST rules apply to the tools automatically.
   When adding app features, consider adding a matching tool in `mcp.ts`.
 - `shopping.ts`: the one shared shopping list. Bought items are cleared, not deleted (`cleared_at`): they are the
   buying history. A new item without labels copies them from the latest row with the same `name_key`.
-- `todoRepeats.ts`: repeating to-do items. A timer (every 5 min, plus on each change) adds an item for each rule's
-  latest due date (local dates, server `TZ`), once per date, and not while the rule's previous item (`repeat_id`) is open.
+- `todoRepeats.ts`: repeating to-do items. The daily job (local midnight), and each change, adds an item for each rule's
+  latest due date (local dates), once per date, and not while the rule's previous item (`repeat_id`) is open.
   With `after_done` the next date is one step after `done_date` (set by `noteItemDone` when its open item is checked
   off or deleted, called from `todo.ts`) instead of the fixed schedule.
 - `cries.ts`: crying detected by a camera. The Sleep APK's `CryListenerService` (notification listener) forwards the Tapo app's notification to
   `POST /api/sleep/cries` with a per-person cry token (`pmc_…`, valid only there). The camera is matched by name,
-  one cry per camera per 2 min. The Android camera player polls `GET /api/sleep/cries?since=` to flash a sign.
-- `recipes.ts`: shared recipes. Every change saves the old recipe in `recipe_versions` first. Pictures are files in
-  `<data>/recipes/` (an `imageUrl` is downloaded at once, public addresses only). DELETE is refused for anything but a
-  session cookie, so assistants can never delete. `recipeText.ts` (scaling, `{{key}}` step rendering) is imported by
-  both the server and `web/recipes`. The `add_recipe` tool description in `mcp.ts` is where the AI is told how to
+  one cry per camera per 2 min. `cries.changed` carries the new `cry` for the
+  camera view's sign; the Android player asks `GET /api/sleep/cries?since=` when `/ws` says something changed.
+- `recipes.ts`: shared recipes. Every change saves the old recipe in `recipe_versions` first. Pictures are
+  files in R2 (an `imageUrl` is downloaded at once, public addresses only). DELETE is refused for anything but a
+  person's own sign-in, so assistants can never delete. `server/src/recipeText.ts` (scaling, `{{key}}` step rendering) is imported
+  by both the server and `web/recipes`. The `add_recipe` tool description in `mcp.ts` is where the AI is told how to
   write recipes (tokens, metric, step order); change it with care.
 - `gigatron.ts`: a person's cart at gigatron.rs (an electronics shop on VTEX), for the `gigatron_*` MCP tools. It
   calls the shop's own web APIs (`secure.gigatron.rs` and the site's `/api/*`; not official, so they can change).
@@ -63,25 +79,31 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
   ever sends `{type:'run', runId, script}`; the helper re-checks the name against the folder and runs it with no
   arguments (5 min limit). Keep it that way: never add arguments, paths or commands to the protocol. Buttons are private
   to the computer's owner unless `shared`; only the owner edits. Not for bots or OAuth (deliberately no MCP tools).
-  Helper agents aren't in `hub.ts`; their sockets are a map in `buttons.ts`. Node's built-in WebSocket fires only
+  Helper agents aren't in `hub.ts`; their sockets have the tag `agent`. Node's built-in WebSocket fires only
   `error` (no `close`) when a connection fails, so the helper reconnects from either. Setup: the helper runs as a
   service (`--install`, with only `SITE` configured) and listens on `127.0.0.1:47811`; the Computers page
   (`web/buttons/src/helper.ts`, only after a tap, like the camera relay) makes a token and POSTs it to `/setup`. The
   helper answers only `Origin` = its `SITE` (+ local dev) and `Host` = 127.0.0.1/localhost; keep both checks.
-- `wakeLight.ts`: a child's wake light. A timer (every 20 s) presses a Buttons button (`press` returned by
+- `wakeLight.ts`: a child's wake light. The alarm presses a Buttons button (`press` returned by
   `registerButtonRoutes`) once a nap has lasted `wake_after_min`, as the person who chose it (`wake_set_by`); once per
   sleep (`sleeps.wake_pressed_at`), not for night sleeps, not more than 15 min late. The bulb side is a Buttons script,
   `laptop-buttons/tapo-light.mjs` (Tapo local KLAP protocol, no dependencies, settings in `tapo.json` beside it).
-- `sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
-- `store.ts`: shared helpers (`HttpError`, `now`, `personIds`, session pruning).
+- `server/src/sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
+- `store.ts`: shared helpers (`HttpError`, `now`, `personIds`), accounts and tokens.
+- `admin.ts`: account administration and backups over `POST /api/admin/<command>` with the `ADMIN_TOKEN` secret, for
+  `scripts/admin.mjs` (`npm run admin`; `--live` for the real site, settings in `worker/.admin.env`).
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.
-- Admin CLI in `server/scripts/` (`admin.ts`, `user-add.ts`, `convo-add.ts`, `token-add.ts`).
-- Tests: `server/test/api.test.ts` (vitest). Run with `npm test` from the root.
+- Tests: `worker/test/` (vitest in the Workers runtime; `harness.ts` has the fakes for everything on the internet), and
+  `helper.node.test.ts`, which runs the real Buttons helper against a local copy. Run with `npm test` from the root.
+
+### Old server (`server/`)
+Not used any more; it goes away once the move to Cloudflare has settled. Until then `recipeText.ts`, `sleepDays.ts` and
+`localTime.ts` in `server/src/` are shared with `worker/` and `web/`.
 
 ### Frontends (`web/`, React + Vite PWAs)
 - Each app's `vite.config.ts` calls `appConfig()` from `web/shared/vite.ts` with its `base` (= prefix = PWA
   scope, so each installs as its own PWA) and dev port: messages 5173, todo 5174, sleep 5175, recipes 5176, buttons 5177.
-- `web/shared/`: API client + login redirect (`api.ts`), WebSocket live updates (`live.ts`), tiny router and
+- `web/shared/`: API client + sign-in redirect (`api.ts`), shrinking pictures (`pictures.ts`), WebSocket live updates (`live.ts`), tiny router and
   store, `Dialog`/`Menu` components, `base.css`.
 - Each app has `src/api.ts`, `src/store.ts`, `src/App.tsx` and `src/pages/`.
 - Sleep app: day-based analysis happens in local time (`web/sleep/src/analysis.ts`, rules in
@@ -98,7 +120,7 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 - `mobile/build.mjs` (`npm run build` in `mobile/`) writes the gitignored `android/app/src/<flavor>/` (capacitor
   config with `SERVER_URL` from `mobile/.env`, icon from `web/<app>/public/icon-maskable-512.png`, colour), creates
   the signing key on first run, and outputs `mobile/dist/<flavor>.apk`. Phones download them from the home page;
-  the server serves `<data>/apks/<app>.apk` (`server/src/apks.ts`).
+  the server serves `apks/<app>.apk` from R2 (`worker/src/apks.ts`).
 - Native code in `android/app/src/main/java/family/apps/`: `MainActivity` (downloads), `RtspPlayerPlugin` +
   `RtspPlayerActivity` (Media3 RTSP player, one or two streams stacked). `CryListenerService` + `CryListenerPlugin` (Sleep flavor only, via `@bool/cry_listener`):
   reads the Tapo app's crying notifications and POSTs them to `/api/sleep/cries` with the person's cry token. The two camera addresses are stored on the
@@ -123,10 +145,10 @@ npm workspaces (`package.json`): `server`, `web/home`, `web/messages`, `web/todo
 - Developers use Linux and Windows (Claude Code runs its commands in Git Bash there; the nvm hook does nothing
   without `~/.nvm`, so Node 22 must be installed normally). Keep scripts working in both: plain `bash`, `git`, `ssh`
   and npm scripts, no Linux-only tools like `rsync`. `.gitattributes` keeps every checkout LF; don't remove it.
-- `npm run build` builds all frontends, then the server. `npm start` runs it at http://localhost:3000.
-- Dev: `npm run dev:server` plus `dev:messages` / `dev:todo` / `dev:sleep`. Build `web/home` once first
-  (`npm run build -w web/home`) since the dev servers proxy `/` to the server.
-- Type-check a frontend: `npx tsc --noEmit -p web/<app>`.
+- `npm run build` builds all frontends and gathers them for the Worker. `npm run dev:server` then runs it all at
+  http://localhost:8787 (wrangler dev), with data in `worker/.wrangler/`.
+- Dev: `npm run dev:server` plus `dev:messages` / `dev:todo` / `dev:sleep`.
+- Type-check the server: `npm run check -w worker`. A frontend: `npx tsc --noEmit -p web/<app>`.
 
 ## Working together
 Two people (each with their own Claude) work on this repo and deploy it, straight on `main`.
@@ -134,18 +156,16 @@ Two people (each with their own Claude) work on this repo and deploy it, straigh
 - Commit, push, then deploy. Only deploy what is pushed.
 
 ## Deploy
-`Dockerfile` + `deploy/docker-compose.yml` (Caddy for HTTPS, `deploy/backup.sh`). `mobile/` is not part of the image. Adding a new app means
-updating the root `package.json` workspaces and `build` script, the `Dockerfile` COPY lines, and `sites.ts`.
+`mobile/` is not part of a deploy. Adding a new app means updating the root `package.json` workspaces and `build`
+script, `APPS` in `worker/scripts/assets.mjs`, and `sites.ts`.
 
 - **Deploy with `deploy/deploy.sh`** (after `npm test` passes and the commit is pushed). It refuses unless the
   checkout is clean `main` and equal to `origin/main`, so a stale checkout can't roll the live site back. If it
   refuses, fix the cause it names (pull/rebase, push); don't work around it.
-- It needs the SSH alias `netcup` in `~/.ssh/config` (logs in as root). The app lives in `/opt/apps/messages` on
-  the server: a copied file tree, not a git checkout. Containers `deploy-app-1`, `deploy-caddy-1`.
-- **Never touch the server's `data/` (database, uploads, APKs) or `deploy/.env`.** Don't copy the local folder
-  to the server by hand: that would copy the local dev DB from `server/data/`. The script sends the pushed commit
-  (`git archive`) only.
-- Logs: `ssh netcup 'cd /opt/apps/messages/deploy && docker compose logs --tail 100 app'`.
+- It needs Wrangler logged in to the family's Cloudflare account. Secrets (`ACCESS_TEAM`, `ACCESS_AUD`, `ADMIN_TOKEN`) are set on the
+  Worker, not in the repo.
+- **Never delete the Worker, its Durable Object or the R2 bucket, and never add a `deleted_classes` migration**: they are the data.
+- Logs: `npx wrangler tail family-apps`, or Workers → family-apps → Observability.
 - The repo is public: don't commit secrets, server addresses or passwords.
 
 ## Android APKs

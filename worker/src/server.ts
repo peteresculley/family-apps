@@ -69,6 +69,11 @@ export class FamilyServer extends DurableObject<Env> {
   }
 
   async webSocketClose(ws: WebSocket) {
+    try {
+      ws.close(); // answers the other side's close, or it waits for that
+    } catch {
+      // closed already
+    }
     if (!this.ctx.getTags(ws).includes('agent')) return;
     this.parts.buttons.onClose(ws);
     await this.schedule();

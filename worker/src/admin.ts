@@ -116,11 +116,13 @@ export function registerAdminRoutes(app: App, s: Services, buttons: ButtonsApi) 
     'unknown-routes': (a) => ({ routes: listUnknownRoutes(db, Number(a.days) || 7, s.tz) }),
     /** Rows per table, to compare with where an import came from. */
     counts: () => Object.fromEntries(TABLES.map((t) => [t, (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n])),
+    /** Everything, in the form `import` takes: a backup. Holds secrets (token hashes, camera passwords). */
+    export: () => ({ tables: Object.fromEntries(TABLES.map((t) => [t, db.prepare(`SELECT * FROM ${t}`).all()])) }),
     import: (a) => importData(a.tables, a.replace === true),
   };
 
   /**
-   * Moving in from the old server: fills every table from {table: [row, …]}. Refuses when there are users already, unless
+   * Moving in from the old server, or putting back a backup: fills every table from {table: [row, …]}. Refuses when there are users already, unless
    * `replace` (then everything is wiped first). All or nothing.
    */
   function importData(tables: Record<string, Args[]>, replace: boolean) {

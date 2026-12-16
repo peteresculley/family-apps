@@ -1,25 +1,25 @@
 # Family apps
 
-Five small private apps for a few people, sharing one Node server, one SQLite file, one hostname and one set of accounts.
+Five small private apps for a few people, running on Cloudflare: one Worker, one database, one hostname and one set of accounts.
 Each installs on Android as its own PWA and works in any laptop browser.
 
 | Path | |
 |---|---|
-| `/` | Sign-in page; once signed in, it links to the apps |
+| `/` | Links to the apps, once signed in |
 | `/c/` | **Messages**: WhatsApp-style chat (below). Chats at `/c/<id>` |
 | `/t/` | **To-do**, in two sections. **Shopping** (`/t/`): one family shopping list with labels (e.g. a shop or aisle), a priority (high, medium or low: a red or blue border, high first in every sort; set it by tapping an item), filter (by label and priority) and sort ("My order", which you change by dragging items by their dots handle, also within each label under "By label"); bought items are kept as history, so adding something bought before suggests it and brings back its labels. **To-do** (`/t/lists`): lists that are *personal* (only you) or *shared* (everyone), each at `/t/<id>`; drag an item by its dots handle to reorder the list. **Repeating items** (list menu → Repeating items, `/t/<id>/repeating`): e.g. "every week: call about ID card" adds that item, with its assignee, to the list on schedule, but not while the one added last time is still open; set "Counting from" to *When the last one is done* to have it come back that long after the last one was checked off or deleted instead. Deleting an item (or buying one) shows an Undo bar for 6 seconds; the delete is only sent when it closes. Changes show up live. |
 | `/s/` | **Sleep**: log when each child falls asleep and wakes up, with daily totals, night vs naps, average bedtime / wake-up, average wake window and charts over 7, 14 or 30 days (`/s/trends`). Every person sees every child |
 | `/r/` | **EatWell**: the family recipes, mostly saved by Claude or ChatGPT ("add this recipe to EatWell"). Search by title, ingredient or tag; each recipe records who added it. Steps reference ingredients as `{{key}}`, so they show their own amounts, scaled to the servings you pick. **Cook** shows one big step at a time and keeps the screen on. **Add to shopping list** puts the ingredients on the To-do shopping list at the chosen servings. Every edit keeps the previous version (**History** in the recipe menu, with Restore). Pictures are stored on the server (from a link an assistant passes, or a photo you add), and recipes and pictures stay readable offline. Recipes can only be deleted in the app, not by an assistant |
 | `/b/` | **Buttons**: big buttons on your phone that run scripts on your own computer (below). Each has a name, icon and colour, can ask before running, and shows how its last run went and what the script printed. Yours only, unless you share one: then everyone can see and press it, and only you can change it. Computers and their scripts at `/b/computers` |
 
-Signing in once at `/` signs you in to all of them. An app opened while signed out sends you to `/` and comes back
-afterwards. The apps don't link to each other or to `/`. Bots can only use the messages API.
+Cloudflare Access signs people in (e.g. with Google), once for all the apps; who you are here goes by your email. An app
+opened while signed out sends you there and comes back afterwards. The apps don't link to each other or to `/`. Bots can only use the messages API.
 
 ## Messages
 
 - Notes to self, 1:1 chats, group chats
 - Live updates over WebSocket, with catch-up after reconnects
-- Photos (auto thumbnails), videos and any file up to 25 MB
+- Photos (with thumbnails), videos and any file up to 25 MB
 - Bot API with a bearer token and signed webhooks, for any agent
 - No sign-up page. Accounts are created and managed from the command line.
 
@@ -29,55 +29,43 @@ Requires Node 22 (`nvm use`).
 
 ```bash
 npm install
-npm run user:add -- peter "Peter"          # prompts for a password; also creates "Notes to self"
-npm run user:add -- wife "Wife"
-npm run convo:add -- peter wife            # a 1:1 chat
-npm run build && npm start
+printf 'DEV_AUTH_EMAIL=ann@example.com\nADMIN_TOKEN=dev\n' > worker/.dev.vars   # who you are on localhost
+npm run build && npm run dev:server
+npm run admin -- user-add ann "Ann" ann@example.com                             # in another terminal
+npm run admin -- user-add bob "Bob" bob@example.com
+npm run admin -- convo-add ann bob                                              # a 1:1 chat
 ```
 
-Then open http://localhost:3000.
+Then open http://localhost:8787. The data is in `worker/.wrangler/`.
 
-For development, run `npm run dev:server` plus one or more of `npm run dev:messages` (http://localhost:5173/c/),
-`dev:todo` (:5174/t/) and `dev:sleep` (:5175/s/). Vite proxies the API, and the sign-in page at `/`, to the server,
-so build the sign-in page once first: `npm run build -w web/home`.
-Tests: `npm test`.
+For development, add one or more of `npm run dev:messages` (http://localhost:5173/c/), `dev:todo` (:5174/t/) and
+`dev:sleep` (:5175/s/); Vite proxies the API to the server. Tests: `npm test`.
 
-## Deploy to a VPS
+## Deploy to Cloudflare
 
-1. Get a small VPS (Hetzner/DigitalOcean, about $5/mo) with Docker installed. Point a DNS name at it (your own domain, or a free one from DuckDNS).
-2. On the server:
-   ```bash
-   git clone <this repo> messages && cd messages
-   mkdir -p data && sudo chown 1000:1000 data       # the container runs as uid 1000
-   printf 'DOMAIN=chat.example.com\nTZ=Europe/Berlin\n' > deploy/.env   # read by every docker compose command; TZ is for admin output
-   cd deploy && docker compose up -d --build
-   ```
-   Caddy gets an HTTPS certificate automatically. Ports 80 and 443 must be open.
-   On a 1 GB server, add swap first or the build may run out of memory.
-3. Create accounts inside the container:
-   ```bash
-   docker compose exec app node dist/scripts/user-add.js peter "Peter"
-   docker compose exec app node dist/scripts/user-add.js wife "Wife"
-   docker compose exec app node dist/scripts/convo-add.js peter wife
-   docker compose exec app node dist/scripts/convo-add.js peter wife --title Family   # optional group
-   ```
-   To reset a password, add `--reset`. That also signs out all of that user's devices.
+It is meant to fit the free plan. `server/` is the old Node server, kept only until the move is finished.
 
-   Managing accounts afterwards (`docker compose exec app node dist/scripts/admin.js <command>`):
-   ```
-   users | convos                     list accounts / conversations
-   disable <user> | enable <user>     block sign-in and sign out everywhere (reversible)
-   delete <user>                      permanent; removes their 1:1 chats, their group messages
-                                      and their personal to-do lists
-   sessions <user>                    signed-in devices, with ids
-   session-revoke <user> <id>|--all   sign out a device
-   tokens <bot> | token-revoke <bot> <id>|--all
-   ```
-   A device stays signed in until it goes unused for a whole year; every launch resets that clock.
-   Revoked or disabled devices are cut off within a minute, including open connections.
-4. On each phone, open `https://chat.example.com` in Chrome and sign in. Then open each app you want from the list
+1. Log in: `npx wrangler login`. Turn on R2 (in the dashboard) and make the bucket: `npx wrangler r2 bucket create family-apps`.
+2. `npm install && npm run build && npm run deploy -w worker`.
+3. Attach your hostname: dashboard → Workers → *family-apps* → Settings → Domains & Routes → Custom domain.
+4. In Zero Trust → Access → Applications, add one self-hosted application with **two** destinations:
+   `<hostname>/login` and `<hostname>/oauth/authorize` (only these: the server checks everyone's sign-in itself on
+   every request, and bots, AI assistants and phones must reach the rest). Session duration: 1 month. Policy: allow the family's
+   emails. The Sleep Android app can't use Google's sign-in (Google refuses in-app browsers), so also have the **One-time PIN**
+   login method.
+5. Give the Worker its secrets, each with `npx wrangler secret put <name>` in `worker/`: `ACCESS_TEAM` (the Zero Trust team name),
+   `ACCESS_AUD` (the application's audience tag), `ADMIN_TOKEN` (a long random text).
+6. Put `SITE=https://<hostname>` and the same `ADMIN_TOKEN=` in `worker/.admin.env` (not in git), and make the accounts with
+   `npm run admin -- --live user-add …` as above. `npm run admin` lists all its commands (`users`, `link`, `disable`, `delete`,
+   `convos`, tokens, …). Someone who signs in with an email nobody has sees "Not linked yet" and shows up in `users`;
+   `link <user> <email>` connects them.
+7. On each phone, open the site in Chrome and sign in. Then open each app you want from the list
    and choose ⋮ → **Install app** (or "Add to Home screen"). Each one installs separately.
-5. Backups: put `deploy/backup.sh` in cron (see the comments in the file) and copy the archives off the server.
+
+Afterwards, `deploy/deploy.sh` deploys the pushed `main`. A sign-in lasts a month. To cut someone off at once, use `disable`.
+
+**Backups:** Cloudflare can take the database back to any moment of the last 30 days (Durable Objects point-in-time recovery; that takes a few lines of code in `server.ts`).
+For a copy of your own: `npm run admin -- --live backup family.json` (the database, not the files in R2).
 
 ## Android apps (and the baby camera)
 
@@ -106,7 +94,7 @@ What they add over the PWAs:
   picture for a few seconds whenever that camera reports crying (see *Crying alerts* below), in case the phone's
   sound is off. If the crying camera isn't the one open, or isn't known, the sign shows on every picture. Needs the
   APK from this version or later.
-- The app has its own sign-in, separate from the browser.
+- The app has its own sign-in, separate from the browser: use the emailed code there, not Google.
 
 ### Cameras on a computer (Sleep)
 
@@ -126,7 +114,7 @@ then works as on the phone: one camera or both stacked, in the window or full sc
 reconnecting by itself, and the crying sign. Double-click or scroll to zoom, drag to move. The browser remembers the
 relay and looks for it on each visit; the camera button appears whenever it's running.
 
-The relay answers only the family site (and `localhost:3000`/`:5175` for development) and only plays `rtsp://`
+The relay answers only the family site (and `localhost:8787`/`:5175` for development) and only plays `rtsp://`
 addresses; go2rtc's own API stays private to it.
 
 **Starting it automatically** (instead of `npm run cameras`; don't run both, they use the same port):
@@ -184,12 +172,12 @@ every 2 minutes). To test, play a crying sound near a camera.
 **Build** (on a laptop; needs Node 22, JDK 21 and the Android SDK, by default at `~/Android/Sdk`):
 ```bash
 cd mobile && npm install
-printf 'SERVER_URL=https://chat.example.com\nUPLOAD_TO=me@server:messages/data/apks/\n' > .env
+echo 'SERVER_URL=https://chat.example.com' > .env
 npm run build      # → mobile/dist/sleep.apk
-npm run upload     # scp it to the server (first time: mkdir -p data/apks on the server)
+npm run upload     # put it in the R2 bucket, as apks/sleep.apk
 ```
 The first build creates the signing key, `mobile/release.jks` + `mobile/keystore.properties`. **Back both up.**
-(A copy is kept on the server in `/root/backups/android-signing/`, root-only.) Android only installs an update signed with the same key. Without it, you'd have to uninstall the apps and sign in
+Android only installs an update signed with the same key. Without it, you'd have to uninstall the apps and sign in
 again.
 
 **Install:** on the phone, open the home page in Chrome. Under **Android apps**, tap **Download**, open the file
@@ -252,27 +240,27 @@ log in again when it says so.
 **Claude** (any plan; Free allows one custom connector):
 1. On claude.ai go to **Customize → Connectors → + Add → Add custom connector**. Give it a name (e.g. "Family") and
    the URL `https://<your domain>/mcp`.
-2. Click **Connect**. Your own sign-in page opens. Sign in, then tap **Allow**.
+2. Click **Connect**. Sign in if asked, then tap **Allow**.
 3. It's then available in the Claude phone app on the same account. Turn it on per chat under **+ → Connectors**.
    Try "add milk to the shopping list", "she fell asleep 10 minutes ago" or "add this recipe to EatWell".
 
 **ChatGPT:** on chatgpt.com, add a custom MCP server/connector with the same URL and OAuth (OpenAI's docs:
 **Plugins → + → Add custom MCP server**; availability depends on the plan). Sign in and Allow the same way.
 
-Connected assistants are listed on the home page, each with a **Disconnect** button. The admin CLI can do the same
-(`admin assistants <user>`, `admin assistant-revoke <user> <id>|--all`). Disabling a user disconnects them too.
+Connected assistants are listed on the home page, each with a **Disconnect** button. `npm run admin` can do the same
+(`assistants <user>`, `assistant-revoke <user> [id]`). Disabling a user disconnects them too.
 
-Under the hood: OAuth 2.1 with PKCE and dynamic client registration (`server/src/oauth.ts`). Only redirect URIs on
+Under the hood: OAuth 2.1 with PKCE and dynamic client registration (`worker/src/oauth.ts`). Only redirect URIs on
 claude.ai, claude.com, chatgpt.com or this computer (`localhost`) can register. Access tokens last an hour and
-refresh tokens rotate; a connection unused for 90 days expires. The tools (`server/src/mcp.ts`) call the normal
+refresh tokens rotate; a connection unused for 90 days expires. The tools (`worker/src/mcp.ts`) call the normal
 REST API as that person, so permissions and live updates work as in the apps. To try it locally, point
-`npx @modelcontextprotocol/inspector` at `http://localhost:3000/mcp`.
+`npx @modelcontextprotocol/inspector` at `http://localhost:8787/mcp`.
 
 ## Bots
 
 ```bash
-docker compose exec app node dist/scripts/token-add.js mybot --display "My Bot" --webhook https://<bot-host>/hook
-docker compose exec app node dist/scripts/convo-add.js peter mybot
+npm run admin -- --live token-add mybot https://<bot-host>/hook
+npm run admin -- --live convo-add ann mybot
 ```
 
 This prints an **API token** and a **webhook secret**.
@@ -282,7 +270,7 @@ This prints an **API token** and a **webhook secret**.
   `X-Signature-256: sha256=<HMAC-SHA256(body, secret)>`. The bot's own messages are not sent back to it.
 - **Send:** `POST /api/conversations/:id/messages` with `Authorization: Bearer <token>` and body `{ "body": "..." }`.
 - **Read:** `GET /api/conversations` and `GET /api/conversations/:id/messages?limit=50&before=<id>|after=<id>`.
-- **Files:** `POST /api/uploads` (multipart, field `file`) returns `{ id }`. Then send `{ "attachmentId": id }`.
+- **Files:** `POST /api/uploads` (multipart, field `file`; for a picture optionally `thumb`, a small WebP or JPEG, with `width` and `height`) returns `{ id }`. Then send `{ "attachmentId": id }`.
   Fetch attachments with `GET /api/uploads/:id`.
 - **Live (alternative to webhooks):** connect a WebSocket to `/ws` with the `Authorization: Bearer` header.
 
@@ -291,8 +279,9 @@ This prints an **API token** and a **webhook secret**.
 ## Layout
 
 ```
-server/        Fastify API for all the apps, WebSocket hub, uploads, SQLite (src/), admin CLI (scripts/), tests (test/)
-web/home/      sign-in page and app list at /
+worker/        the server: API for all the apps, live updates, database, timed jobs (src/), admin tool (scripts/), tests (test/)
+server/        the old Node server, until the move to Cloudflare is finished; a few of its files are shared with worker/ and web/
+web/home/      app list at /
 web/messages/  React + Vite PWA: chat
 web/todo/      React + Vite PWA: shopping list + to-do lists
 web/sleep/     React + Vite PWA: sleep tracking
@@ -302,7 +291,7 @@ web/shared/    API client, live updates, dialogs, base styles and Vite config us
 mobile/        Android apps: Capacitor shells around the web apps, plus the RTSP camera player
 laptop-cameras/  camera relay (go2rtc) so a computer's browser can watch the cameras: npm run cameras
 laptop-buttons/  the helper that runs a computer's scripts for the Buttons app: npm run buttons
-deploy/   docker-compose + Caddy (HTTPS) + backup script
+deploy/   deploy script (the rest belongs to the old server)
 examples/ echo bot
 ```
 

@@ -1,13 +1,13 @@
 // Minimal bot: receives webhook events and replies through the REST API.
 // A template for wiring up OpenClaw or any other agent.
 //
-//   SERVER=http://localhost:3000 BOT_TOKEN=pm_... WEBHOOK_SECRET=... PORT=3999 node examples/echo-bot.mjs
+//   SERVER=http://localhost:8787 BOT_TOKEN=pm_... WEBHOOK_SECRET=... PORT=3999 node examples/echo-bot.mjs
 //
 // Register it with: npm run token:add -- openclaw --webhook http://<this-host>:3999/hook
 import crypto from 'node:crypto';
 import http from 'node:http';
 
-const { SERVER = 'http://localhost:3000', BOT_TOKEN, WEBHOOK_SECRET, PORT = 3999 } = process.env;
+const { SERVER = 'http://localhost:8787', BOT_TOKEN, WEBHOOK_SECRET, PORT = 3999 } = process.env;
 if (!BOT_TOKEN) throw new Error('BOT_TOKEN is required');
 
 http

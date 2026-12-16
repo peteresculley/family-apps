@@ -26,7 +26,9 @@ const USAGE = `npm run admin -- [--live] <command>
   assistant-revoke <user> [id]
 
   unknown-routes [days]              requests that matched nothing
-  counts                             rows per table`;
+  counts                             rows per table
+  backup <file.json>                 save the whole database (not the files in R2); holds secrets, keep it safe
+  restore <file.json>                replace the whole database with a backup`;
 
 const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -139,6 +141,25 @@ switch (command) {
   case 'unknown-routes':
     console.table((await call('unknown-routes', { days: rest[0] })).routes);
     break;
+  case 'backup': {
+    need(1);
+    const data = await call('export');
+    fs.writeFileSync(rest[0], JSON.stringify(data), { mode: 0o600, flag: 'wx' });
+    console.log(`Saved ${Object.values(data.tables).reduce((n, t) => n + t.length, 0)} rows in ${rest[0]}`);
+    break;
+  }
+  case 'restore': {
+    need(1);
+    const { tables } = JSON.parse(fs.readFileSync(rest[0], 'utf8'));
+    if (!yes) {
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      const answer = await rl.question(`This replaces everything at ${site}. Type "replace" to go on: `);
+      rl.close();
+      if (answer !== 'replace') fail('Nothing changed.');
+    }
+    console.table(await call('import', { tables, replace: true }));
+    break;
+  }
   case 'counts':
     console.table(await call('counts'));
     break;

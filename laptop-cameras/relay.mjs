@@ -48,7 +48,7 @@ if (!/^https?:\/\/[^/]+$/.test(site)) {
   fail('Say which site may use the cameras: put SITE=https://your-family-site in laptop-cameras/.env.');
 }
 /** The family site, plus `npm start` and the Sleep dev server. */
-const ORIGINS = new Set([site, 'http://localhost:3000', 'http://localhost:5175']);
+const ORIGINS = new Set([site, 'http://localhost:8787', 'http://localhost:5175']);
 
 /** The running go2rtc, once started. */
 let go2rtc;

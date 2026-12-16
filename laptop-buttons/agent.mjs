@@ -66,7 +66,7 @@ let token = TOKEN.test(process.env.BUTTONS_TOKEN || '') ? process.env.BUTTONS_TO
 const dir = path.resolve(process.env.BUTTONS_DIR || path.join(os.homedir(), 'family-app-buttons'));
 fs.mkdirSync(dir, { recursive: true });
 /** The family site, plus `npm start` and the Buttons dev server. */
-const ORIGINS = new Set([site, 'http://localhost:3000', 'http://localhost:5177']);
+const ORIGINS = new Set([site, 'http://localhost:8787', 'http://localhost:5177']);
 const setupHint = `Open ${site}/b/computers on this computer and tap “Set up this computer”.`;
 
 /** Scripts running now, by run id. */

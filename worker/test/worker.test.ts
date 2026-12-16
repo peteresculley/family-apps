@@ -333,5 +333,8 @@ describe('moving in (admin import)', () => {
     const ok = await admin({ replace: true, tables });
     expect(ok.json()).toMatchObject({ users: 1, todo_lists: 1, messages: 0 });
     expect(await sql.all('SELECT id, title FROM todo_lists')).toEqual([{ id: 3, title: 'Old list' }]);
+    // A backup can be put back as it is.
+    const backup = (await app.inject({ method: 'POST', url: '/api/admin/export', headers: { authorization: 'Bearer test-admin' } })).json();
+    expect((await admin({ replace: true, ...backup })).json()).toEqual(ok.json());
   });
 });
