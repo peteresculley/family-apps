@@ -3,6 +3,7 @@
   "private": true,
   "workspaces": [
     "server",
+    "worker",
     "web/home",
     "web/messages",
     "web/todo",
@@ -11,24 +12,26 @@
     "web/buttons"
   ],
   "scripts": {
-    "dev:server": "npm run dev -w server",
+    "dev:server": "npm run dev -w worker",
+    "dev:home": "npm run dev -w web/home",
     "dev:messages": "npm run dev -w web/messages",
     "dev:todo": "npm run dev -w web/todo",
     "dev:sleep": "npm run dev -w web/sleep",
-    "build": "npm run build -w web/home -w web/messages -w web/todo -w web/sleep -w web/recipes -w web/buttons && npm run build -w server",
-    "start": "npm start -w server",
-    "test": "npm test -w server",
-    "user:add": "npm run user:add -w server --",
-    "token:add": "npm run token:add -w server --",
-    "convo:add": "npm run convo:add -w server --",
-    "admin": "npm run admin -w server --",
-    "dev:home": "npm run dev -w web/home",
     "dev:recipes": "npm run dev -w web/recipes",
     "dev:buttons": "npm run dev -w web/buttons",
+    "build": "npm run build -w web/home -w web/messages -w web/todo -w web/sleep -w web/recipes -w web/buttons && npm run assets -w worker",
+    "test": "npm test -w worker",
+    "admin": "npm run admin -w worker --",
     "cameras": "node laptop-cameras/relay.mjs",
-    "buttons": "node laptop-buttons/agent.mjs"
+    "buttons": "node laptop-buttons/agent.mjs",
+    "old:build": "npm run build -w server",
+    "old:test": "npm test -w server",
+    "old:start": "npm start -w server"
   },
   "engines": {
     "node": ">=22"
+  },
+  "devDependencies": {
+    "wrangler": "^4.174.0"
   }
 }

@@ -1,4 +1,5 @@
 import { ApiError, authApi, request } from '../../shared/api';
+import { decode, shrink } from '../../shared/pictures';
 import type { Ingredient, Step } from '../../../server/src/recipeText';
 
 export type { Ingredient, Step };
@@ -38,7 +39,11 @@ export const imageUrl = (name: string, thumb = false) =>
 
 async function upload(id: number, file: File) {
   const form = new FormData();
-  form.append('file', file);
+  const picture = await decode(file);
+  form.append('file', (picture && (await shrink(picture, 1600, 'inside'))) ?? file);
+  const thumb = picture && (await shrink(picture, 480, 'cover'));
+  if (thumb) form.append('thumb', thumb);
+  picture?.close();
   const res = await fetch(`/api/recipes/${id}/image`, { method: 'POST', body: form, credentials: 'same-origin' });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(res.status, data.error ?? res.statusText);

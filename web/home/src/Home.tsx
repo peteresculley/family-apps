@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ApiError, authApi, request, signOut, type User } from '../../shared/api';
+import { ApiError, authApi, goToLogin, request, signOut, type User } from '../../shared/api';
 import { isNativeApp } from '../../shared/native';
-import { Login } from './Login';
 
 const APPS = [
   { href: '/c/', name: 'Messages', blurb: 'Chats and notes', icon: '/c/favicon.svg' },
@@ -11,18 +10,6 @@ const APPS = [
   { href: '/b/', name: 'Buttons', blurb: 'Run scripts on your computer', icon: '/b/favicon.svg' },
 ];
 
-/**
- * Where to go after signing in: ?next=, if it's one of the apps or the page where an AI assistant asks to
- * connect (never another site).
- */
-function nextPath(): string | null {
-  const next = new URLSearchParams(location.search).get('next');
-  if (!next) return null;
-  if (/^\/[ctsrb]\/[\w/-]*$/.test(next)) return next;
-  if (/^\/oauth\/authorize\?[^#\\]*$/.test(next)) return next;
-  return null;
-}
-
 export function Home() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
 
@@ -31,7 +18,7 @@ export function Home() {
     const check = () =>
       authApi
         .me()
-        .then(({ user }) => !cancelled && signedIn(user))
+        .then(({ user }) => !cancelled && setUser(user))
         .catch((e) => {
           if (cancelled) return;
           if (e instanceof ApiError && e.status === 401) setUser(null);
@@ -43,14 +30,16 @@ export function Home() {
     };
   }, []);
 
-  function signedIn(u: User) {
-    const next = nextPath();
-    if (next) location.replace(next);
-    else setUser(u);
-  }
-
   if (user === undefined) return <div className="splash" />;
-  if (user === null) return <Login appName="Sign in" onLogin={async (n, p) => signedIn((await authApi.login(n, p)).user)} />;
+  // Not sent to the sign-in page at once: after signing out that would sign people straight back in.
+  if (user === null)
+    return (
+      <div className="login">
+        <img src="/favicon.svg" alt="" width={72} height={72} />
+        <h1>Family apps</h1>
+        <button onClick={() => goToLogin('/')}>Sign in</button>
+      </div>
+    );
 
   return (
     <main className="home">

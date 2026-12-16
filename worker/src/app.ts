@@ -1,0 +1,71 @@
+import { Hono } from 'hono';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import { registerAdminRoutes } from './admin.js';
+import { registerApkRoutes } from './apks.js';
+import { originAllowed, resolveUser } from './auth.js';
+import { registerButtonRoutes } from './buttons.js';
+import { registerCryRoutes } from './cries.js';
+import { registerGigatronRoutes } from './gigatron.js';
+import type { AppEnv, Services } from './http.js';
+import { Hub } from './hub.js';
+import { registerMcp } from './mcp.js';
+import { registerOAuthRoutes } from './oauth.js';
+import { registerRecipeRoutes } from './recipes.js';
+import { registerRoutes } from './routes.js';
+import { registerShoppingRoutes } from './shopping.js';
+import { registerSignInRoutes } from './signIn.js';
+import { registerSleepRoutes } from './sleep.js';
+import { HttpError } from './store.js';
+import { registerTodoRoutes } from './todo.js';
+import { registerTodoRepeatRoutes } from './todoRepeats.js';
+import { recordUnknownRoute } from './unknownRoutes.js';
+import { registerUploadRoutes } from './uploads.js';
+import { registerWakeLightRoutes } from './wakeLight.js';
+
+/** Every route that isn't a static file, plus what server.ts drives: timed jobs and the Buttons helpers' sockets. */
+export function buildApp(s: Services) {
+  const app = new Hono<AppEnv>();
+
+  app.onError((err, c) => {
+    if (err instanceof HttpError) return c.json({ error: err.message }, err.statusCode as ContentfulStatusCode);
+    console.error(`${c.req.method} ${c.req.path}`, err);
+    return c.json({ error: 'Something went wrong' }, 500);
+  });
+  app.notFound((c) => {
+    try {
+      recordUnknownRoute(s.db, c.req.method, c.req.path, s.tz);
+    } catch (err) {
+      console.error('failed to record unknown route', err);
+    }
+    return c.json({ error: 'Not found' }, 404);
+  });
+
+  app.get('/api/health', (c) => c.json({ ok: true }));
+  registerSignInRoutes(app, s);
+  registerRoutes(app, s);
+  registerTodoRoutes(app, s);
+  const repeats = registerTodoRepeatRoutes(app, s);
+  registerShoppingRoutes(app, s);
+  registerSleepRoutes(app, s);
+  registerCryRoutes(app, s);
+  registerRecipeRoutes(app, s);
+  registerGigatronRoutes(app, s);
+  const buttons = registerButtonRoutes(app, s);
+  const wakeLight = registerWakeLightRoutes(app, s, buttons);
+  registerUploadRoutes(app, s);
+  registerApkRoutes(app, s);
+  registerAdminRoutes(app, s, buttons);
+  // AI assistants (Claude, ChatGPT): OAuth sign-in, then tools at /mcp.
+  registerOAuthRoutes(app, s);
+  registerMcp(app, s);
+
+  // Live events. Browsers authenticate with the Access cookie; bots with Authorization: Bearer.
+  app.get('/ws', async (c) => {
+    if (c.req.header('upgrade')?.toLowerCase() !== 'websocket') return c.json({ error: 'Expected a WebSocket' }, 426);
+    const r = await resolveUser(s, c);
+    if (!r || (r.method === 'cookie' && !originAllowed(s, c))) return Hub.refuse(4401, 'unauthorized');
+    return s.hub.accept({ userId: r.user.id, method: r.method, expiresAt: r.expiresAt });
+  });
+
+  return { app, buttons, repeats, wakeLight };
+}

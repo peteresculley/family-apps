@@ -50,11 +50,12 @@ export function appConfig(o: {
       port: o.devPort,
       strictPort: true,
       proxy: {
-        '/api': 'http://localhost:3000',
-        // The sign-in page at / comes from the server (build it once: npm run build -w web/home).
-        '^/(\\?.*)?$': 'http://localhost:3000',
-        '^/assets/': 'http://localhost:3000',
-        '/ws': { target: 'ws://localhost:3000', ws: true },
+        // The server (npm run dev:server), which also has the list of apps at /.
+        '/api': 'http://localhost:8787',
+        '/login': 'http://localhost:8787',
+        '^/(\\?.*)?$': 'http://localhost:8787',
+        '^/assets/': 'http://localhost:8787',
+        '/ws': { target: 'ws://localhost:8787', ws: true },
       },
     },
   });

@@ -83,7 +83,12 @@ async function writeFlavor({ flavor, name, prefix, web }, serverUrl) {
     appName: name,
     webDir: 'www',
     appendUserAgent: `FamilyApp/${flavor}`,
-    server: { url: serverUrl + prefix, cleartext: serverUrl.startsWith('http:') },
+    server: {
+      url: serverUrl + prefix,
+      cleartext: serverUrl.startsWith('http:'),
+      // Signing in (Cloudflare Access) happens on the team's own address; other sites open in the browser.
+      allowNavigation: ['*.cloudflareaccess.com'],
+    },
   };
   write('assets/capacitor.config.json', JSON.stringify(config, null, 2) + '\n');
 

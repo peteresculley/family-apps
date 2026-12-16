@@ -71,7 +71,7 @@ export const api = {
   addSleep: (childId: number, body: SleepInput) => request<{ sleep: Sleep }>('POST', `/api/sleep/children/${childId}/sleeps`, body),
   updateSleep: (id: number, patch: Partial<SleepInput>) => request<{ sleep: Sleep }>('PATCH', `/api/sleep/sleeps/${id}`, patch),
   deleteSleep: (id: number) => request('DELETE', `/api/sleep/sleeps/${id}`),
-  cries: (from: number, to: number) => request<{ cries: Cry[] }>('GET', `/api/sleep/cries?from=${from}&to=${to}`),
+  cries: (from: number, to: number) => request<{ cries: Cry[]; now: number }>('GET', `/api/sleep/cries?from=${from}&to=${to}`),
   deleteCry: (id: number) => request('DELETE', `/api/sleep/cries/${id}`),
   cryToken: () => request<{ token: CryTokenInfo | null }>('GET', '/api/sleep/cry-token'),
   newCryToken: () => request<{ secret: string; token: CryTokenInfo }>('POST', '/api/sleep/cry-token'),

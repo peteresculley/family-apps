@@ -15,7 +15,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  * From JavaScript: Capacitor.Plugins.RtspPlayer.play({ url: "rtsp://user:pass@192.168.1.20:554/stream1" }), or for
  * several: play({ url: first, cameras: [{ url, name }, { url, name }] }). Older APKs only read `url`.
  * Optional, for the crying sign: each camera's `slot` (1 or 2) and `criesUrl`, the server's /api/sleep/cries, which
- * the player polls with the page's session cookie while it's open. Older APKs ignore them. Optional `childId`: the
+ * the player asks, with the page's sign-in cookie, when the site's live updates say something changed. Older APKs ignore them. Optional `childId`: the
  * player also gets that child's sleep in progress from the same poll, and shows how long over the pictures.
  */
 @CapacitorPlugin(name = "RtspPlayer")

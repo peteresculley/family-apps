@@ -1,0 +1,1272 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { z } from 'zod';
+import { resolveUser } from './auth.js';
+import { type App, type Ctx, type Services } from './http.js';
+import { resourceMetadataUrl } from './oauth.js';
+import { ingredientLine, renderStep, type Ingredient, type Step } from '../../server/src/recipeText.js';
+import { fromLocal, localDateTime, localParts } from '../../server/src/localTime.js';
+import { dayStats, isNight, lastDays, windowStart } from '../../server/src/sleepDays.js';
+import type { UserRow } from './store.js';
+
+// A remote MCP server (Streamable HTTP, stateless) at /mcp, so AI assistants like Claude and ChatGPT can
+// use the apps for a person who connected them through OAuth (oauth.ts).
+//
+// Every tool goes through the app's own REST API (via app.request) with the caller's token, so permissions,
+// validation, live updates to open apps and bot webhooks all work exactly as when using the apps.
+
+const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
+const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
+const DELETE = { readOnlyHint: false, destructiveHint: true, openWorldHint: false } as const;
+
+class ToolError extends Error {}
+
+// ---------- the REST API, as the caller ----------
+
+interface Api {
+  <T = any>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, payload?: object): Promise<T>;
+}
+
+function apiFor(app: App, authorization: string): Api {
+  return async (method, url, payload) => {
+    const res = await app.request(url, {
+      method,
+      headers: { authorization, ...(payload && { 'content-type': 'application/json' }) },
+      ...(payload && { body: JSON.stringify(payload) }),
+    });
+    const body: any = await res.json().catch(() => ({}));
+    if (!res.ok) throw new ToolError(body.error ?? `Request failed (${res.status})`);
+    return body;
+  };
+}
+
+// ---------- local time ----------
+
+function duration(ms: number) {
+  const m = Math.round(ms / 60_000);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+const WITH_OFFSET = /(z|[+-]\d{2}:?\d{2})$/i;
+
+/** Reading and writing times in the family's time zone. */
+function clockIn(tz: string) {
+  /** "2026-11-25 13:43" */
+  const fmt = (t: number | null) => (t === null ? null : localDateTime(t, tz));
+  const day = (t: number, options: Intl.DateTimeFormatOptions) => new Date(t).toLocaleDateString('en-US', { ...options, timeZone: tz });
+  const nowLine = () => `${day(Date.now(), { weekday: 'long' })} ${fmt(Date.now())} (${tz})`;
+
+  /**
+   * A time from the assistant: "HH:MM" (the most recent time it was that o'clock), or a date-time like
+   * "2026-11-25 13:40" / ISO 8601 (local time unless it has an offset).
+   */
+  function parseWhen(s: string): number {
+    const v = s.trim();
+    const clock = /^(\d{1,2}):(\d{2})$/.exec(v);
+    if (clock) {
+      const p = localParts(Date.now(), tz);
+      const on = (d: number) => fromLocal(p.year, p.month, d, Number(clock[1]), Number(clock[2]), 0, tz);
+      return on(p.day) > Date.now() + 60_000 ? on(p.day - 1) : on(p.day);
+    }
+    const iso = v.replace(' ', 'T');
+    const timed = iso.includes('T') && WITH_OFFSET.test(iso);
+    const t = Date.parse(timed ? iso : iso.includes('T') ? `${iso}Z` : iso);
+    if (Number.isNaN(t)) throw new ToolError(`Can't read the time "${s}". Use HH:MM or YYYY-MM-DD HH:MM.`);
+    if (timed) return t;
+    const d = new Date(t);
+    return fromLocal(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), tz);
+  }
+
+  function when(minutesAgo: number | undefined, time: string | undefined): number {
+    if (time !== undefined) return parseWhen(time);
+    return Date.now() - (minutesAgo ?? 0) * 60_000;
+  }
+
+  return { fmt, day, nowLine, parseWhen, when };
+}
+
+// ---------- finding things by name ----------
+
+/** Match by id, exact name, then a unique partial match (all case-insensitive). */
+function pick<T>(things: T[], query: string, id: (t: T) => number, names: (t: T) => string[], what: string): T {
+  const q = query.trim().toLowerCase();
+  const byId = /^\d+$/.test(q) ? things.find((t) => id(t) === Number(q)) : undefined;
+  if (byId) return byId;
+  const exact = things.filter((t) => names(t).some((n) => n.toLowerCase() === q));
+  if (exact.length === 1) return exact[0];
+  const partial = things.filter((t) => names(t).some((n) => n.toLowerCase().includes(q)));
+  if (partial.length === 1) return partial[0];
+  const options = things.map((t) => `${names(t)[0]} (id ${id(t)})`).join(', ') || 'none';
+  throw new ToolError(
+    `${partial.length > 1 || exact.length > 1 ? 'More than one' : 'No'} ${what} matches "${query}". Options: ${options}`,
+  );
+}
+
+// ---------- results ----------
+
+const ok = (data: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(data, null, 1) }] });
+
+/** Wraps a tool body so expected problems come back as a readable tool error, not a protocol error. */
+function tool<A>(fn: (args: A) => Promise<unknown>) {
+  return async (args: A) => {
+    try {
+      return ok(await fn(args));
+    } catch (err) {
+      if (err instanceof ToolError) return { content: [{ type: 'text' as const, text: err.message }], isError: true };
+      throw err;
+    }
+  };
+}
+
+// ---------- the tools ----------
+
+/** Only used to check answers when a server asks the person something, which ours doesn't. (The default needs eval.) */
+const noElicitation = {
+  getValidator(): never {
+    throw new Error('Not supported');
+  },
+};
+
+function buildServer(api: Api, me: UserRow, tz: string) {
+  const { fmt, day, nowLine, parseWhen, when } = clockIn(tz);
+  const server = new McpServer(
+    { name: 'family-apps', title: 'Family apps', version: '1.0.0' },
+    {
+      jsonSchemaValidator: noElicitation,
+      instructions:
+        `Family apps for ${me.display_name}: Messages (family chat), To-do (the family shopping list, plus shared and ` +
+        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes) and Gigatron (the person's cart at the gigatron.rs electronics shop). You act as ${me.display_name}. Times are local (${tz}); every result ` +
+        `includes "now". Lists, items, children and chats can be named instead of using ids.`,
+    },
+  );
+
+  const people = async () => ((await api('GET', '/api/users')).users as any[]).filter((u) => !u.isBot);
+  const nameOf = (users: any[], id: number | null) =>
+    id === null ? null : id === me.id ? `${me.display_name} (me)` : (users.find((u) => u.id === id)?.displayName ?? 'someone');
+  async function person(query: string) {
+    if (/^(me|myself|i)$/i.test(query.trim())) return me.id;
+    return pick(await people(), query, (u) => u.id, (u) => [u.displayName, u.username], 'person').id as number;
+  }
+
+  // ----- To-do -----
+
+  const lists = async () => (await api('GET', '/api/todo/lists')).lists as any[];
+  const findList = async (q: string) => pick(await lists(), q, (l) => l.id, (l) => [l.title], 'list');
+  const items = async (listId: number) => (await api('GET', `/api/todo/lists/${listId}/items`)).items as any[];
+  const findItem = async (listId: number, q: string) => pick(await items(listId), q, (i) => i.id, (i) => [i.text], 'item');
+  const listOut = (l: any) => ({ id: l.id, title: l.title, shared: l.shared, open: l.openCount, done: l.doneCount, ...(l.repeatCount > 0 && { repeating: l.repeatCount }) });
+  const itemOut = (users: any[]) => (i: any) => ({
+    id: i.id,
+    text: i.text,
+    done: i.done,
+    ...(i.assignedTo !== null && { assignedTo: nameOf(users, i.assignedTo) }),
+    ...(i.repeatId !== null && { addedByRepeat: true }),
+  });
+  const assignee = async (v: string | undefined) => (v === undefined ? undefined : /^(nobody|none|no one)$/i.test(v.trim()) ? null : await person(v));
+
+  server.registerTool(
+    'list_todo_lists',
+    {
+      title: 'List to-do lists',
+      description: 'All to-do lists you can see: shared ones (everyone in the family) and your personal ones, with open/done counts.',
+      annotations: READ,
+    },
+    tool(async () => ({ now: nowLine(), lists: (await lists()).map(listOut) })),
+  );
+
+  server.registerTool(
+    'get_todo_items',
+    {
+      title: 'Show a to-do list',
+      description: 'Items on a to-do list: open items in their order on the list, then done items.',
+      inputSchema: { list: z.string().describe('List name or id'), include_done: z.boolean().default(false).describe('Also show done items') },
+      annotations: READ,
+    },
+    tool(async ({ list, include_done }: { list: string; include_done: boolean }) => {
+      const l = await findList(list);
+      const [all, users] = await Promise.all([items(l.id), people()]);
+      return { list: listOut(l), items: all.filter((i) => include_done || !i.done).map(itemOut(users)) };
+    }),
+  );
+
+  server.registerTool(
+    'add_todo_items',
+    {
+      title: 'Add to-do items',
+      description: 'Add one or more items to a to-do list, optionally assigned to a person.',
+      inputSchema: {
+        list: z.string().describe('List name or id'),
+        items: z.array(z.string().min(1).max(500)).min(1).max(50).describe('Item texts, one per item'),
+        assign_to: z.string().optional().describe('Person to assign the new items to (name, or "me")'),
+      },
+      annotations: WRITE,
+    },
+    tool(async ({ list, items: texts, assign_to }: { list: string; items: string[]; assign_to?: string }) => {
+      const l = await findList(list);
+      const who = await assignee(assign_to);
+      const added = [];
+      for (const text of texts) {
+        const { item } = await api('POST', `/api/todo/lists/${l.id}/items`, { text });
+        added.push(who != null ? (await api('PATCH', `/api/todo/items/${item.id}`, { assignedTo: who })).item : item);
+      }
+      return { list: l.title, added: added.map(itemOut(await people())) };
+    }),
+  );
+
+  server.registerTool(
+    'update_todo_item',
+    {
+      title: 'Change a to-do item',
+      description: 'Check off or un-check an item, change its text, or (un)assign it.',
+      inputSchema: {
+        list: z.string().describe('List name or id'),
+        item: z.string().describe('Item text (or part of it) or id'),
+        done: z.boolean().optional(),
+        text: z.string().min(1).max(500).optional().describe('New text'),
+        assign_to: z.string().optional().describe('Person name, "me", or "nobody" to unassign'),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { list: string; item: string; done?: boolean; text?: string; assign_to?: string }) => {
+      const l = await findList(a.list);
+      const i = await findItem(l.id, a.item);
+      const patch = { done: a.done, text: a.text, assignedTo: await assignee(a.assign_to) };
+      const { item } = await api('PATCH', `/api/todo/items/${i.id}`, patch);
+      return { list: l.title, item: itemOut(await people())(item) };
+    }),
+  );
+
+  server.registerTool(
+    'move_todo_item',
+    {
+      title: 'Move a to-do item',
+      description: 'Change where an open item sits in its list: first, last, or right after another open item.',
+      inputSchema: {
+        list: z.string().describe('List name or id'),
+        item: z.string().describe('Item text (or part of it) or id'),
+        to: z.enum(['first', 'last', 'after']).describe('"after" needs after_item'),
+        after_item: z.string().optional().describe('The open item it should come right after (text or id)'),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { list: string; item: string; to: 'first' | 'last' | 'after'; after_item?: string }) => {
+      const l = await findList(a.list);
+      const all = await items(l.id);
+      const i = await findItem(l.id, a.item);
+      const open = all.filter((x) => !x.done && x.id !== i.id);
+      let afterId: number | null = null;
+      if (a.to === 'last') afterId = open.length ? open[open.length - 1].id : null;
+      if (a.to === 'after') {
+        if (!a.after_item) throw new Error('after_item is needed with to: "after"');
+        afterId = pick(open, a.after_item, (x) => x.id, (x) => [x.text], 'open item').id;
+      }
+      await api('POST', `/api/todo/items/${i.id}/move`, { afterId });
+      const users = await people();
+      return { list: l.title, items: (await items(l.id)).filter((x) => !x.done).map(itemOut(users)) };
+    }),
+  );
+
+  server.registerTool(
+    'delete_todo_item',
+    {
+      title: 'Delete a to-do item',
+      description: 'Remove an item from a list (to just mark it done, use update_todo_item).',
+      inputSchema: { list: z.string(), item: z.string().describe('Item text (or part of it) or id') },
+      annotations: DELETE,
+    },
+    tool(async ({ list, item }: { list: string; item: string }) => {
+      const l = await findList(list);
+      const i = await findItem(l.id, item);
+      await api('DELETE', `/api/todo/items/${i.id}`);
+      return { list: l.title, deleted: i.text };
+    }),
+  );
+
+  server.registerTool(
+    'clear_done_items',
+    {
+      title: 'Clear done items',
+      description: 'Remove all done (checked-off) items from a list.',
+      inputSchema: { list: z.string() },
+      annotations: DELETE,
+    },
+    tool(async ({ list }: { list: string }) => {
+      const l = await findList(list);
+      const { removed } = await api('POST', `/api/todo/lists/${l.id}/clear-done`);
+      return { list: l.title, removed };
+    }),
+  );
+
+  server.registerTool(
+    'create_todo_list',
+    {
+      title: 'Create a to-do list',
+      description: 'Create a new list. Shared lists are visible to the whole family; personal lists only to you.',
+      inputSchema: { title: z.string().min(1).max(100), shared: z.boolean().describe('true = whole family, false = only me') },
+      annotations: WRITE,
+    },
+    tool(async ({ title, shared }: { title: string; shared: boolean }) => listOut((await api('POST', '/api/todo/lists', { title, shared })).list)),
+  );
+
+  server.registerTool(
+    'update_todo_list',
+    {
+      title: 'Rename or share a to-do list',
+      description: 'Rename a list, or make it shared/personal. Making a shared list personal hides it from everyone else.',
+      inputSchema: { list: z.string(), title: z.string().min(1).max(100).optional(), shared: z.boolean().optional() },
+      annotations: WRITE,
+    },
+    tool(async ({ list, title, shared }: { list: string; title?: string; shared?: boolean }) => {
+      const l = await findList(list);
+      return listOut((await api('PATCH', `/api/todo/lists/${l.id}`, { title, shared })).list);
+    }),
+  );
+
+  server.registerTool(
+    'delete_todo_list',
+    {
+      title: 'Delete a to-do list',
+      description: 'Delete a list and all its items (for everyone, if it is shared).',
+      inputSchema: { list: z.string() },
+      annotations: DELETE,
+    },
+    tool(async ({ list }: { list: string }) => {
+      const l = await findList(list);
+      await api('DELETE', `/api/todo/lists/${l.id}`);
+      return { deleted: l.title, items: l.openCount + l.doneCount };
+    }),
+  );
+
+  // Repeating items: rules that add an item to a list on a schedule.
+  const repeats = async (listId: number) => (await api('GET', `/api/todo/lists/${listId}/repeats`)).repeats as any[];
+  const findRepeat = async (listId: number, q: string) => pick(await repeats(listId), q, (r) => r.id, (r) => [r.text], 'repeating item');
+  const repeatOut = (users: any[]) => (r: any) => ({
+    id: r.id,
+    text: r.text,
+    every: `${r.every} ${r.unit}${r.every === 1 ? '' : 's'}`,
+    ...(r.afterDone && { countsFrom: 'when the last item it added was done or deleted' }),
+    startDate: r.startDate,
+    nextDate: r.nextDate ?? 'one step after the open item is done',
+    ...(r.assignedTo !== null && { assignedTo: nameOf(users, r.assignedTo) }),
+  });
+  const schedule = {
+    every: z.number().int().min(1).max(999).optional().describe('Repeat every N units (default 1)'),
+    unit: z.enum(['day', 'week', 'month', 'year']).optional().describe('Default week'),
+    start_date: z.string().optional().describe('First day it adds the item, YYYY-MM-DD (default today). Weekly repeats fall on this weekday.'),
+    after_done: z
+      .boolean()
+      .optional()
+      .describe(
+        'Count each repeat from when the last item was checked off or deleted (e.g. "a week after I last did it"), ' +
+          'instead of a fixed schedule from start_date (default false)',
+      ),
+    assign_to: z.string().optional().describe('Person name, "me", or "nobody"'),
+  };
+
+  server.registerTool(
+    'list_repeating_todo_items',
+    {
+      title: 'Show repeating to-do items',
+      description: 'The repeating items set up on a to-do list, with their schedule and the next date each adds its item.',
+      inputSchema: { list: z.string().describe('List name or id') },
+      annotations: READ,
+    },
+    tool(async ({ list }: { list: string }) => {
+      const l = await findList(list);
+      return { now: nowLine(), list: l.title, repeating: (await repeats(l.id)).map(repeatOut(await people())) };
+    }),
+  );
+
+  server.registerTool(
+    'add_repeating_todo_item',
+    {
+      title: 'Add a repeating to-do item',
+      description:
+        'Set up an item that is added to a to-do list on a schedule (e.g. every week). On each date it adds the item, ' +
+        'unless the one it added last time is still open. If the start date is today or earlier, the first item is added now. ' +
+        'With after_done, it is added again one interval after the last one was checked off or deleted.',
+      inputSchema: { list: z.string().describe('List name or id'), text: z.string().min(1).max(500), ...schedule },
+      annotations: WRITE,
+    },
+    tool(async (a: { list: string; text: string; every?: number; unit?: string; start_date?: string; after_done?: boolean; assign_to?: string }) => {
+      const l = await findList(a.list);
+      const body = { text: a.text, every: a.every, unit: a.unit, startDate: a.start_date, afterDone: a.after_done, assignedTo: await assignee(a.assign_to) };
+      const { repeat } = await api('POST', `/api/todo/lists/${l.id}/repeats`, body);
+      return { list: l.title, repeating: repeatOut(await people())(repeat) };
+    }),
+  );
+
+  server.registerTool(
+    'update_repeating_todo_item',
+    {
+      title: 'Change a repeating to-do item',
+      description: 'Change the text, schedule or assignee of a repeating item. Its open item, if any, follows text and assignee changes.',
+      inputSchema: {
+        list: z.string().describe('List name or id'),
+        repeating_item: z.string().describe('Its text (or part of it) or id'),
+        text: z.string().min(1).max(500).optional(),
+        ...schedule,
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { list: string; repeating_item: string; text?: string; every?: number; unit?: string; start_date?: string; after_done?: boolean; assign_to?: string }) => {
+      const l = await findList(a.list);
+      const r = await findRepeat(l.id, a.repeating_item);
+      const body = { text: a.text, every: a.every, unit: a.unit, startDate: a.start_date, afterDone: a.after_done, assignedTo: await assignee(a.assign_to) };
+      const { repeat } = await api('PATCH', `/api/todo/repeats/${r.id}`, body);
+      return { list: l.title, repeating: repeatOut(await people())(repeat) };
+    }),
+  );
+
+  server.registerTool(
+    'delete_repeating_todo_item',
+    {
+      title: 'Stop a repeating to-do item',
+      description: 'Stop an item repeating. Items it already added stay on the list.',
+      inputSchema: { list: z.string(), repeating_item: z.string().describe('Its text (or part of it) or id') },
+      annotations: DELETE,
+    },
+    tool(async ({ list, repeating_item }: { list: string; repeating_item: string }) => {
+      const l = await findList(list);
+      const r = await findRepeat(l.id, repeating_item);
+      await api('DELETE', `/api/todo/repeats/${r.id}`);
+      return { list: l.title, stopped: r.text };
+    }),
+  );
+
+  // ----- Shopping (the To-do app's Shopping section) -----
+
+  const shopping = async () => (await api('GET', '/api/shopping/items')).items as any[];
+  const findShopping = async (q: string) => pick(await shopping(), q, (i) => i.id, (i) => [i.text], 'shopping item');
+  const shopOut = (i: any) => ({
+    id: i.id,
+    text: i.text,
+    ...(i.quantity && { quantity: i.quantity }),
+    labels: i.labels,
+    priority: i.priority,
+    bought: i.bought,
+  });
+  const priority = z.enum(['low', 'medium', 'high']);
+
+  server.registerTool(
+    'get_shopping_list',
+    {
+      title: 'Show the shopping list',
+      description:
+        'The family shopping list (one list, shared by everyone; separate from the to-do lists). Items have labels, ' +
+        'e.g. a shop or aisle, and a priority (high, medium or low); items to buy are listed high priority first. ' +
+        'Optionally the buying history: everything bought before, most often first.',
+      inputSchema: {
+        priority: priority.optional().describe('Only items with this priority'),
+        include_bought: z.boolean().default(false).describe('Also show items bought but not yet cleared'),
+        include_history: z.boolean().default(false).describe('Also show past purchases with their labels'),
+      },
+      annotations: READ,
+    },
+    tool(async (a: { priority?: string; include_bought: boolean; include_history: boolean }) => ({
+      now: nowLine(),
+      items: (await shopping()).filter((i) => (a.include_bought || !i.bought) && (!a.priority || i.priority === a.priority)).map(shopOut),
+      ...(a.include_history && {
+        history: ((await api('GET', '/api/shopping/history')).items as any[]).map((h) => ({ text: h.text, labels: h.labels, times: h.count })),
+      }),
+    })),
+  );
+
+  server.registerTool(
+    'add_shopping_items',
+    {
+      title: 'Add to the shopping list',
+      description:
+        'Add things to buy. Leave out labels to reuse the labels the same item had the last time it was bought. ' +
+        'Priority is medium unless given. Something already on the list (not yet bought) is not added twice ' +
+        '(a quantity or priority given then updates it).',
+      inputSchema: {
+        items: z
+          .array(
+            z.object({
+              text: z.string().min(1).max(200),
+              quantity: z.string().max(30).optional().describe('Optional, free text, e.g. "2" or "500 g"'),
+              labels: z.array(z.string().max(30)).max(10).optional(),
+              priority: priority.optional(),
+            }),
+          )
+          .min(1)
+          .max(50)
+          .describe('Things to buy; labels optional'),
+      },
+      annotations: WRITE,
+    },
+    tool(async ({ items: things }: { items: { text: string; quantity?: string; labels?: string[]; priority?: string }[] }) => {
+      const out = [];
+      for (const t of things) {
+        const res = await api('POST', '/api/shopping/items', t);
+        out.push({ ...shopOut(res.item), ...(res.existing && { alreadyOnList: true }), ...(res.matched && { labelsFromHistory: true }) });
+      }
+      return { added: out };
+    }),
+  );
+
+  server.registerTool(
+    'update_shopping_item',
+    {
+      title: 'Change a shopping item',
+      description:
+        'Mark an item bought (or not), rename it, set its quantity ("" to remove), its priority, or its labels (replaces them all).',
+      inputSchema: {
+        item: z.string().describe('Item text (or part of it) or id'),
+        bought: z.boolean().optional(),
+        text: z.string().min(1).max(200).optional(),
+        quantity: z.string().max(30).optional(),
+        priority: priority.optional(),
+        labels: z.array(z.string().max(30)).max(10).optional(),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { item: string; bought?: boolean; text?: string; quantity?: string; priority?: string; labels?: string[] }) => {
+      const i = await findShopping(a.item);
+      const { item } = await api('PATCH', `/api/shopping/items/${i.id}`, {
+        bought: a.bought,
+        text: a.text,
+        quantity: a.quantity,
+        priority: a.priority,
+        labels: a.labels,
+      });
+      return shopOut(item);
+    }),
+  );
+
+  server.registerTool(
+    'move_shopping_item',
+    {
+      title: 'Move a shopping item',
+      description:
+        'Change where an item still to buy sits on the shopping list (the "My order" view, also the order within each ' +
+        'label): first, last, or right after another item. The list always shows high priority first, so this orders ' +
+        'it among items of its own priority (change the priority with update_shopping_item).',
+      inputSchema: {
+        item: z.string().describe('Item text (or part of it) or id'),
+        to: z.enum(['first', 'last', 'after']).describe('"after" needs after_item'),
+        after_item: z.string().optional().describe('The item still to buy it should come right after (text or id)'),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { item: string; to: 'first' | 'last' | 'after'; after_item?: string }) => {
+      const i = await findShopping(a.item);
+      // In the manual order (the list shows it grouped by priority).
+      const open = (await shopping()).filter((x) => !x.bought && x.id !== i.id).sort((x, y) => x.position - y.position || x.id - y.id);
+      let afterId: number | null = null;
+      if (a.to === 'last') afterId = open.length ? open[open.length - 1].id : null;
+      if (a.to === 'after') {
+        if (!a.after_item) throw new Error('after_item is needed with to: "after"');
+        afterId = pick(open, a.after_item, (x) => x.id, (x) => [x.text], 'item still to buy').id;
+      }
+      await api('POST', `/api/shopping/items/${i.id}/move`, { afterId });
+      return { items: (await shopping()).filter((x) => !x.bought).map(shopOut) };
+    }),
+  );
+
+  server.registerTool(
+    'delete_shopping_item',
+    {
+      title: 'Delete a shopping item',
+      description: 'Remove a mistaken item from the shopping list and its history (to tick it off, use update_shopping_item).',
+      inputSchema: { item: z.string().describe('Item text (or part of it) or id') },
+      annotations: DELETE,
+    },
+    tool(async ({ item }: { item: string }) => {
+      const i = await findShopping(item);
+      await api('DELETE', `/api/shopping/items/${i.id}`);
+      return { deleted: i.text };
+    }),
+  );
+
+  server.registerTool(
+    'clear_bought_items',
+    {
+      title: 'Clear bought items',
+      description: 'Take everything already bought off the shopping list (it stays in the buying history).',
+      annotations: WRITE,
+    },
+    tool(async () => api('POST', '/api/shopping/clear-bought')),
+  );
+
+  // ----- Sleep -----
+
+  const children = async () => (await api('GET', '/api/sleep/children')).children as any[];
+  async function findChild(q: string | undefined) {
+    const all = await children();
+    if (q === undefined) {
+      if (all.length === 1) return all[0];
+      throw new ToolError(all.length ? `Which child? ${all.map((c) => c.name).join(', ')}` : 'No children are set up in the Sleep app yet.');
+    }
+    return pick(all, q, (c) => c.id, (c) => [c.name], 'child');
+  }
+  const sleepsSince = async (childId: number, from: number) =>
+    (await api('GET', `/api/sleep/children/${childId}/sleeps?from=${from}&to=${Date.now() + 86_400_000}`)).sleeps as any[];
+  const sleepOut = (s: any) => ({
+    id: s.id,
+    fellAsleep: fmt(s.startAt),
+    wokeUp: s.endAt === null ? 'still asleep' : fmt(s.endAt),
+    duration: duration((s.endAt ?? Date.now()) - s.startAt),
+    kind: isNight(s, tz) ? 'night' : 'nap',
+    ...(s.note && { note: s.note }),
+  });
+  const childArg = z.string().optional().describe('Child name or id (can be left out if there is only one child)');
+  const whenArgs = {
+    minutes_ago: z.number().int().min(0).max(24 * 60).optional().describe('How many minutes ago (default 0 = now)'),
+    time: z.string().optional().describe('Or a clock time "HH:MM" (most recent), or "YYYY-MM-DD HH:MM" local time'),
+  };
+
+  async function status(child: any) {
+    const now = Date.now();
+    const recent = await sleepsSince(child.id, now - 3 * 86_400_000);
+    const current = recent.find((s) => s.endAt === null);
+    const lastWake = recent.reduce<number | null>((t, s) => (s.endAt && (!t || s.endAt > t) ? s.endAt : t), null);
+    const today = dayStats(recent, windowStart(now, tz), now, tz);
+    return {
+      now: nowLine(),
+      child: child.name,
+      state: current ? 'asleep' : 'awake',
+      since: fmt(current ? current.startAt : lastWake),
+      for: current ? duration(now - current.startAt) : lastWake ? duration(now - lastWake) : null,
+      today: {
+        note: 'A day runs 7 pm to 7 pm, so it includes the night before.',
+        night: duration(today.nightMs),
+        naps: `${today.naps} (${duration(today.napMs)})`,
+        total: duration(today.nightMs + today.napMs),
+      },
+    };
+  }
+
+  server.registerTool(
+    'list_children',
+    { title: 'List children', description: 'The children in the Sleep app.', annotations: READ },
+    tool(async () => ({ children: (await children()).map((c) => ({ id: c.id, name: c.name, birthDate: c.birthDate })) })),
+  );
+
+  server.registerTool(
+    'sleep_status',
+    {
+      title: 'Sleep status',
+      description: "Whether a child is asleep or awake right now, since when, and today's sleep totals.",
+      inputSchema: { child: childArg },
+      annotations: READ,
+    },
+    tool(async ({ child }: { child?: string }) => status(await findChild(child))),
+  );
+
+  server.registerTool(
+    'log_fell_asleep',
+    {
+      title: 'Log fell asleep',
+      description: 'Record that a child fell asleep now or a little while ago.',
+      inputSchema: { child: childArg, ...whenArgs },
+      annotations: WRITE,
+    },
+    tool(async ({ child, minutes_ago, time }: { child?: string; minutes_ago?: number; time?: string }) => {
+      const c = await findChild(child);
+      await api('POST', `/api/sleep/children/${c.id}/sleeps`, { startAt: when(minutes_ago, time), endAt: null });
+      return status(c);
+    }),
+  );
+
+  server.registerTool(
+    'log_woke_up',
+    {
+      title: 'Log woke up',
+      description: 'Record that a sleeping child woke up now or a little while ago.',
+      inputSchema: { child: childArg, ...whenArgs },
+      annotations: WRITE,
+    },
+    tool(async ({ child, minutes_ago, time }: { child?: string; minutes_ago?: number; time?: string }) => {
+      const c = await findChild(child);
+      const current = (await sleepsSince(c.id, Date.now() - 2 * 86_400_000)).find((s) => s.endAt === null);
+      if (!current) throw new ToolError(`${c.name} isn't logged as asleep.`);
+      await api('PATCH', `/api/sleep/sleeps/${current.id}`, { endAt: when(minutes_ago, time) });
+      return status(c);
+    }),
+  );
+
+  server.registerTool(
+    'list_sleeps',
+    {
+      title: 'Sleep log',
+      description: 'Sleeps per day for the last few days, with totals. A day runs 7 pm to 7 pm.',
+      inputSchema: { child: childArg, days: z.number().int().min(1).max(14).default(3) },
+      annotations: READ,
+    },
+    tool(async ({ child, days }: { child?: string; days: number }) => {
+      const c = await findChild(child);
+      const now = Date.now();
+      const all = await sleepsSince(c.id, now - (days + 1) * 86_400_000);
+      return {
+        now: nowLine(),
+        child: c.name,
+        days: lastDays(all, days, now, tz)
+          .reverse()
+          .map((d) => ({
+            day: day(d.date, { weekday: 'short', month: 'short', day: 'numeric' }),
+            from: fmt(d.start),
+            to: fmt(d.end),
+            night: duration(d.nightMs),
+            naps: duration(d.napMs),
+            sleeps: d.blocks.filter((b) => b.sleep.startAt >= d.start).map((b) => sleepOut(b.sleep)),
+          })),
+      };
+    }),
+  );
+
+  server.registerTool(
+    'list_cries',
+    {
+      title: 'Crying log',
+      description:
+        'When a baby camera detected crying, per day for the last few days (a day runs 7 pm to 7 pm). Each cry ' +
+        'names the camera it came from, when known.',
+      inputSchema: { days: z.number().int().min(1).max(31).default(3) },
+      annotations: READ,
+    },
+    tool(async ({ days }: { days: number }) => {
+      const now = Date.now();
+      const from = windowStart(now, tz) - (days - 1) * 86_400_000;
+      const { cries } = await api('GET', `/api/sleep/cries?from=${from}&to=${now + 60_000}`);
+      return {
+        now: nowLine(),
+        since: fmt(from),
+        count: cries.length,
+        cries: (cries as any[]).map((c) => ({ id: c.id, at: fmt(c.at), camera: c.cameraName ?? 'unknown' })),
+      };
+    }),
+  );
+
+  server.registerTool(
+    'add_sleep',
+    {
+      title: 'Add a past sleep',
+      description: 'Log a whole sleep after the fact, with start and end times.',
+      inputSchema: {
+        child: childArg,
+        fell_asleep: z.string().describe('"YYYY-MM-DD HH:MM" local time, or "HH:MM" for the most recent such time'),
+        woke_up: z.string().describe('Same format as fell_asleep'),
+        note: z.string().max(500).optional(),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { child?: string; fell_asleep: string; woke_up: string; note?: string }) => {
+      const c = await findChild(a.child);
+      const { sleep } = await api('POST', `/api/sleep/children/${c.id}/sleeps`, {
+        startAt: parseWhen(a.fell_asleep),
+        endAt: parseWhen(a.woke_up),
+        note: a.note,
+      });
+      return { child: c.name, added: sleepOut(sleep) };
+    }),
+  );
+
+  server.registerTool(
+    'edit_sleep',
+    {
+      title: 'Edit a sleep',
+      description: 'Change the times or note of a logged sleep (ids come from list_sleeps).',
+      inputSchema: {
+        sleep_id: z.number().int(),
+        fell_asleep: z.string().optional().describe('"YYYY-MM-DD HH:MM" or "HH:MM"'),
+        woke_up: z.string().optional().describe('"YYYY-MM-DD HH:MM" or "HH:MM"'),
+        note: z.string().max(500).optional(),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { sleep_id: number; fell_asleep?: string; woke_up?: string; note?: string }) => {
+      const { sleep } = await api('PATCH', `/api/sleep/sleeps/${a.sleep_id}`, {
+        startAt: a.fell_asleep === undefined ? undefined : parseWhen(a.fell_asleep),
+        endAt: a.woke_up === undefined ? undefined : parseWhen(a.woke_up),
+        note: a.note,
+      });
+      return { updated: sleepOut(sleep) };
+    }),
+  );
+
+  server.registerTool(
+    'delete_sleep',
+    {
+      title: 'Delete a sleep',
+      description: 'Delete a logged sleep (ids come from list_sleeps).',
+      inputSchema: { sleep_id: z.number().int() },
+      annotations: DELETE,
+    },
+    tool(async ({ sleep_id }: { sleep_id: number }) => {
+      await api('DELETE', `/api/sleep/sleeps/${sleep_id}`);
+      return { deleted: sleep_id };
+    }),
+  );
+
+  // ----- Messages -----
+
+  const conversations = async (): Promise<{ id: number; name: string; with: string[]; unread: number; last: unknown }[]> => {
+    const [convs, { users: all }] = await Promise.all([api('GET', '/api/conversations'), api('GET', '/api/users')]);
+    return (convs.conversations as any[]).map((c) => {
+      const others = (c.memberIds as number[])
+        .filter((id) => id !== me.id)
+        .map((id) => (all as any[]).find((u) => u.id === id)?.displayName ?? '?');
+      return {
+        id: c.id as number,
+        name: (c.title as string | null) ?? (others.length ? others.join(', ') : 'Notes to self'),
+        with: others,
+        unread: c.unread as number,
+        last: c.lastMessage ? messageOut(all)(c.lastMessage) : null,
+      };
+    });
+  };
+  const messageOut = (users: any[]) => (m: any) => ({
+    from: m.senderId === me.id ? `${me.display_name} (me)` : (users.find((u) => u.id === m.senderId)?.displayName ?? '?'),
+    at: fmt(m.createdAt),
+    text: m.body,
+    ...(m.attachment && { attachment: m.attachment.filename }),
+  });
+  /** By id, chat title, or the name of the person a 1:1 chat is with (1:1 chats win over groups). */
+  async function findConversation(q: string) {
+    const all = await conversations();
+    const direct = all.filter((c) => c.with.length === 1);
+    try {
+      return pick(direct, q, (c) => c.id, (c) => [c.name, ...c.with], 'chat');
+    } catch {
+      return pick(all, q, (c) => c.id, (c) => [c.name, ...c.with], 'chat');
+    }
+  }
+
+  server.registerTool(
+    'list_chats',
+    {
+      title: 'List chats',
+      description: 'Your chats in the Messages app, most recent first, with unread counts and the last message.',
+      annotations: READ,
+    },
+    tool(async () => ({
+      now: nowLine(),
+      chats: await conversations(),
+    })),
+  );
+
+  server.registerTool(
+    'read_messages',
+    {
+      title: 'Read messages',
+      description: "Recent messages in a chat, oldest first. Doesn't mark them as read.",
+      inputSchema: {
+        chat: z.string().describe('Chat name, the person it is with, or id'),
+        limit: z.number().int().min(1).max(100).default(20),
+      },
+      annotations: READ,
+    },
+    tool(async ({ chat, limit }: { chat: string; limit: number }) => {
+      const c = await findConversation(chat);
+      const [{ messages }, { users }] = await Promise.all([
+        api('GET', `/api/conversations/${c.id}/messages?limit=${limit}`),
+        api('GET', '/api/users'),
+      ]);
+      return { now: nowLine(), chat: c.name, messages: (messages as any[]).map(messageOut(users)) };
+    }),
+  );
+
+  server.registerTool(
+    'send_message',
+    {
+      title: 'Send a message',
+      description: `Send a text message in a chat, as ${me.display_name}.`,
+      inputSchema: {
+        chat: z.string().describe('Chat name, the person it is with, or id'),
+        text: z.string().min(1).max(20_000),
+      },
+      annotations: { ...WRITE, openWorldHint: true },
+    },
+    tool(async ({ chat, text }: { chat: string; text: string }) => {
+      const c = await findConversation(chat);
+      const { message } = await api('POST', `/api/conversations/${c.id}/messages`, { body: text });
+      return { chat: c.name, sent: { at: fmt(message.createdAt), text: message.body } };
+    }),
+  );
+
+  // ----- Recipes (EatWell) -----
+
+  const recipes = async (query: Record<string, string> = {}) =>
+    (await api('GET', `/api/recipes?${new URLSearchParams(query)}`)).recipes as any[];
+  const findRecipe = async (q: string) => pick(await recipes(), q, (r) => r.id, (r) => [r.title], 'recipe');
+  const recipeSummary = (users: any[]) => (r: any) => ({
+    id: r.id,
+    title: r.title,
+    ...(r.description && { description: r.description }),
+    servings: r.servings,
+    ...(r.prepMin !== null && { prepMin: r.prepMin }),
+    ...(r.cookMin !== null && { cookMin: r.cookMin }),
+    tags: r.tags,
+    hasPicture: r.image !== null,
+    addedBy: nameOf(users, r.addedBy),
+    added: fmt(r.createdAt)?.slice(0, 10),
+  });
+  /** The whole recipe, structured (for editing) and as it reads at `servings`. */
+  const recipeFull = (users: any[], r: any, servings?: number) => {
+    const at = servings ?? r.servings;
+    const ratio = at / r.servings;
+    return {
+      ...recipeSummary(users)(r),
+      ...(r.notes && { notes: r.notes }),
+      ...(r.updatedAt !== r.createdAt && { lastChanged: fmt(r.updatedAt), lastChangedBy: nameOf(users, r.updatedBy) }),
+      ingredients: r.ingredients,
+      steps: r.steps,
+      readable: {
+        servings: at,
+        ingredients: r.ingredients.map((i: Ingredient) => (i.group ? `[${i.group}] ` : '') + ingredientLine(i, ratio)),
+        steps: r.steps.map(
+          (s: Step, n: number) =>
+            `${n + 1}. ${renderStep(s.text, r.ingredients, ratio)}${s.durationMin ? ` (${s.durationMin} min${s.passive ? ', waiting' : ''})` : ''}`,
+        ),
+      },
+    };
+  };
+
+  const ingredientSchema = z.object({
+    key: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9-]*$/)
+      .max(40)
+      .describe('Short unique slug that steps use to reference it: "flour", "eggs", "milk-warm"'),
+    name: z.string().min(1).max(200).describe('As it should read, plural where natural: "plain flour", "eggs", "red onion"'),
+    amount: z.number().positive().optional().describe('Number for the recipe\'s servings; leave out for "to taste" / "for frying"'),
+    unit: z.string().max(20).default('').describe('Metric: g, kg, ml, l, tsp, tbsp; "" for a count (3 eggs); or "clove", "can", "pinch"'),
+    note: z.string().max(200).default('').describe('"room temperature", "finely chopped", "to taste"'),
+    scalable: z.boolean().default(true).describe('false when it must not change with the servings (a 24 cm tin, 1 bay leaf)'),
+    group: z.string().max(60).default('').describe('Optional heading for recipes with parts: "Dough", "Filling", "Sauce"'),
+  });
+  const stepSchema = z.object({
+    text: z
+      .string()
+      .min(1)
+      .max(3000)
+      .describe(
+        "One action (or a few quick ones), short enough to read at a glance while cooking. Never write an ingredient's " +
+          'amount or name as plain text: write {{key}} (or {{key|50 g}} for part of it), so it reads naturally once ' +
+          'filled in. With flour 300 g and eggs 3, "Whisk the {{eggs}}, then fold in the {{flour}}." reads "Whisk the 3 ' +
+          'eggs, then fold in the 300 g plain flour." After a waiting step, say what to do meanwhile ("While the dough rests, …").',
+      ),
+    durationMin: z.number().min(0).optional().describe('How long the step takes, in minutes, when that matters'),
+    passive: z.boolean().default(false).describe('true for waiting: resting, proving, marinating, baking, simmering unattended, chilling'),
+  });
+  const recipeFields = {
+    title: z.string().min(1).max(200),
+    description: z.string().max(2000).describe('One or two sentences: what it is and what makes it good'),
+    servings: z.number().int().min(1).max(100).describe('How many servings the amounts are for'),
+    prep_min: z.number().int().min(0).max(10_000).describe('Hands-on time, minutes (0 = not given)'),
+    cook_min: z.number().int().min(0).max(10_000).describe('Cooking/baking/waiting time, minutes (0 = not given)'),
+    tags: z
+      .array(z.string().max(30))
+      .max(20)
+      .describe(
+        '3–8 lowercase tags you choose so it can be found: course (dinner, dessert, drink, breakfast), main ingredient ' +
+          '(chicken, lentils), cuisine (italian, indian), and qualities (quick, vegetarian, vegan, baking, one-pot, make-ahead, kid-friendly)',
+      ),
+    notes: z.string().max(10_000).describe("The person's own notes: tips, what they changed, how it went"),
+    ingredients: z.array(ingredientSchema).max(100),
+    steps: z.array(stepSchema).max(60),
+    image_url: z
+      .string()
+      .url()
+      .describe(
+        'A picture of the dish: a direct https link to an image you showed or generated in this chat. It is downloaded ' +
+          'and stored, so links that expire later are fine.',
+      ),
+  };
+  const RECIPE_BODY: [string, string][] = [
+    ['title', 'title'],
+    ['description', 'description'],
+    ['servings', 'servings'],
+    ['prep_min', 'prepMin'],
+    ['cook_min', 'cookMin'],
+    ['tags', 'tags'],
+    ['notes', 'notes'],
+    ['ingredients', 'ingredients'],
+    ['steps', 'steps'],
+    ['image_url', 'imageUrl'],
+  ];
+  const toRecipeBody = (a: any) => {
+    const b: any = {};
+    for (const [from, to] of RECIPE_BODY) if (a[from] !== undefined) b[to] = a[from];
+    // No null values in the tool schemas (ChatGPT can drop tools that allow them): 0 minutes means "not given".
+    for (const k of ['prepMin', 'cookMin']) if (b[k] === 0) b[k] = null;
+    return b;
+  };
+
+  server.registerTool(
+    'add_recipe',
+    {
+      title: 'Save a recipe',
+      description:
+        `Save a recipe to EatWell, the family recipe app (it records that ${me.display_name} added it). Use it when the ` +
+        'person asks to save or keep a recipe, typically the version you worked out together, with every change they ' +
+        'asked for. Rules:\n' +
+        '- English, metric (g, kg, ml, l, °C; tsp/tbsp for small amounts). Amounts are for `servings`.\n' +
+        '- Each ingredient has a short unique `key`. Steps NEVER contain amounts or ingredient names as plain text, only ' +
+        '{{key}} or {{key|amount}}: the app fills in the amounts for the servings the cook picks. Use every ingredient.\n' +
+        '- Order steps for the shortest total time: slow and passive things first (preheat, soak, marinate, boil ' +
+        'water, rest a dough), active work while they wait. Waiting steps: passive true, with durationMin.\n' +
+        '- Choose the tags yourself. Pass image_url if the chat has a picture of the dish.\n' +
+        'Fix any warnings in the result with update_recipe.',
+      inputSchema: {
+        ...recipeFields,
+        description: recipeFields.description.default(''),
+        servings: recipeFields.servings.default(4),
+        prep_min: recipeFields.prep_min.optional(),
+        cook_min: recipeFields.cook_min.optional(),
+        tags: recipeFields.tags.default([]),
+        notes: recipeFields.notes.default(''),
+        ingredients: recipeFields.ingredients.min(1),
+        steps: recipeFields.steps.min(1),
+        image_url: recipeFields.image_url.optional(),
+      },
+      annotations: { ...WRITE, openWorldHint: true },
+    },
+    tool(async (a: any) => {
+      const { recipe, warnings } = await api('POST', '/api/recipes', toRecipeBody(a));
+      return { saved: recipeFull(await people(), recipe), ...(warnings.length && { warnings }) };
+    }),
+  );
+
+  server.registerTool(
+    'search_recipes',
+    {
+      title: 'Find recipes',
+      description:
+        'Recipes in EatWell, newest first. With no filters, all of them. `query` matches words in titles, ' +
+        'descriptions, ingredients, tags and notes (every word must match).',
+      inputSchema: {
+        query: z.string().max(200).optional().describe('e.g. "chicken curry", "lemon"'),
+        tag: z.string().max(30).optional().describe('e.g. "dessert", "quick"'),
+        added_by: z.string().optional().describe('Person who added it (name, or "me")'),
+      },
+      annotations: READ,
+    },
+    tool(async (a: { query?: string; tag?: string; added_by?: string }) => {
+      const q: Record<string, string> = {};
+      if (a.query) q.q = a.query;
+      if (a.tag) q.tag = a.tag;
+      if (a.added_by) q.addedBy = String(await person(a.added_by));
+      const [found, users] = await Promise.all([recipes(q), people()]);
+      return { count: found.length, recipes: found.map(recipeSummary(users)) };
+    }),
+  );
+
+  server.registerTool(
+    'get_recipe',
+    {
+      title: 'Show a recipe',
+      description:
+        'A whole recipe: the structured fields (ingredients with keys, steps with {{key}} tokens; what update_recipe ' +
+        'takes) and `readable`, the ingredients and steps as they read, optionally scaled to another number of servings.',
+      inputSchema: {
+        recipe: z.string().describe('Recipe title (or part of it) or id'),
+        servings: z.number().int().min(1).max(100).optional().describe('Scale to this many servings'),
+      },
+      annotations: READ,
+    },
+    tool(async ({ recipe, servings }: { recipe: string; servings?: number }) => recipeFull(await people(), await findRecipe(recipe), servings)),
+  );
+
+  server.registerTool(
+    'update_recipe',
+    {
+      title: 'Change a recipe',
+      description:
+        'Change a saved recipe: only the fields given change. `ingredients` and `steps` replace the whole list, so ' +
+        'get_recipe first and send the full edited list, following the same rules as add_recipe ({{key}} tokens, ' +
+        "metric, efficient order). image_url replaces the picture. The previous version is kept in the recipe's " +
+        'history in the app. Recipes cannot be deleted from here; that is done in the app.',
+      inputSchema: {
+        recipe: z.string().describe('Recipe title (or part of it) or id'),
+        title: recipeFields.title.optional(),
+        description: recipeFields.description.optional(),
+        servings: recipeFields.servings.optional(),
+        prep_min: recipeFields.prep_min.optional(),
+        cook_min: recipeFields.cook_min.optional(),
+        tags: recipeFields.tags.optional(),
+        notes: recipeFields.notes.optional(),
+        ingredients: recipeFields.ingredients.optional(),
+        steps: recipeFields.steps.optional(),
+        image_url: recipeFields.image_url.optional(),
+      },
+      annotations: { ...WRITE, openWorldHint: true },
+    },
+    tool(async (a: any) => {
+      const r = await findRecipe(a.recipe);
+      const body = toRecipeBody(a);
+      if (!Object.keys(body).length) throw new ToolError('Nothing to change: give at least one field.');
+      const { recipe, warnings } = await api('PATCH', `/api/recipes/${r.id}`, body);
+      return { saved: recipeFull(await people(), recipe), ...(warnings.length && { warnings }) };
+    }),
+  );
+
+  server.registerTool(
+    'add_recipe_to_shopping_list',
+    {
+      title: 'Shop for a recipe',
+      description:
+        "Put a recipe's ingredients on the family shopping list, with amounts for the given servings. By default every " +
+        'ingredient with an amount; leave out what the person already has with `skip`.',
+      inputSchema: {
+        recipe: z.string().describe('Recipe title (or part of it) or id'),
+        servings: z.number().int().min(1).max(100).optional().describe("Defaults to the recipe's servings"),
+        skip: z.array(z.string()).optional().describe('Ingredient keys or names not to add, e.g. ["salt", "olive oil"]'),
+      },
+      annotations: WRITE,
+    },
+    tool(async ({ recipe, servings, skip }: { recipe: string; servings?: number; skip?: string[] }) => {
+      const r = await findRecipe(recipe);
+      const skipped = (i: Ingredient) =>
+        (skip ?? []).some((s) => {
+          const q = s.trim().toLowerCase();
+          return q === i.key || i.name.toLowerCase().includes(q);
+        });
+      const keys = (r.ingredients as Ingredient[]).filter((i) => i.amount !== null && i.scalable && !skipped(i)).map((i) => i.key);
+      const { added } = await api('POST', `/api/recipes/${r.id}/shopping`, { servings, keys });
+      return { recipe: r.title, servings: servings ?? r.servings, added };
+    }),
+  );
+
+  // ----- Gigatron (gigatron.rs, an electronics shop) -----
+
+  const SHOP = { readOnlyHint: false, destructiveHint: false, openWorldHint: true } as const;
+  const gigatronStatus = (st: any) => ({
+    loggedIn: st.loggedIn,
+    ...(st.email && { email: st.email }),
+    ...(st.loginExpiresAt && { loginExpires: fmt(st.loginExpiresAt) }),
+  });
+
+  const CART_RESULT =
+    'Show every item as a link to its productPage, with quantity and price. Every result has `link`, their cart on ' +
+    'gigatron.rs: always give it with the total. There they check out (delivery and payment as set in their ' +
+    'Gigatron profile) and pay. You cannot pay or place the order.';
+
+  server.registerTool(
+    'gigatron_login',
+    {
+      title: 'Log in to Gigatron',
+      description:
+        `Log ${me.display_name} in to their gigatron.rs account, in two steps: first with \`email\` (Gigatron emails ` +
+        'them a code), then with `code` once they tell you the code. Needed before using the cart, and again when the ' +
+        'login expires. Their password is never needed.',
+      inputSchema: {
+        email: z.string().max(200).optional().describe('Step 1: the email address of their Gigatron account'),
+        code: z.string().max(20).optional().describe('Step 2: the code from the email'),
+      },
+      annotations: SHOP,
+    },
+    tool(async ({ email, code }: { email?: string; code?: string }) => {
+      if (code) return { ...gigatronStatus(await api('POST', '/api/gigatron/login/code', { code })), next: 'Logged in.' };
+      if (!email) throw new ToolError('Give the email address first (then the code from the email).');
+      await api('POST', '/api/gigatron/login', { email });
+      return { codeSentTo: email, next: 'Ask for the code from the email, then call gigatron_login with it.' };
+    }),
+  );
+
+  server.registerTool(
+    'gigatron_search',
+    {
+      title: 'Search Gigatron',
+      description:
+        'Search products at gigatron.rs (an electronics shop in Serbia). Search words work best in Serbian or as ' +
+        'brand/model names. Prices are in RSD. Show each product as a link to its productPage. Use the sku to add one to the cart.',
+      inputSchema: { query: z.string().min(1).max(200).describe('e.g. "usb c kabl", "LG 55UA75006LA"') },
+      annotations: { ...READ, openWorldHint: true },
+    },
+    tool(async ({ query }: { query: string }) => api('GET', `/api/gigatron/search?q=${encodeURIComponent(query)}`)),
+  );
+
+  server.registerTool(
+    'gigatron_cart',
+    {
+      title: 'Show the Gigatron cart',
+      description:
+        `${me.display_name}'s cart at gigatron.rs: items and totals. ` +
+        CART_RESULT,
+      annotations: { ...READ, openWorldHint: true },
+    },
+    tool(async () => {
+      const r = await api('GET', '/api/gigatron/cart');
+      return { ...gigatronStatus(r), cart: r.cart };
+    }),
+  );
+
+  server.registerTool(
+    'gigatron_add_to_cart',
+    {
+      title: 'Add to the Gigatron cart',
+      description:
+        'Add a product (its sku, from gigatron_search) to the cart. Adding one already in the cart adds to its quantity. ' +
+        CART_RESULT,
+      inputSchema: {
+        sku: z.string().regex(/^\d+$/).describe('From gigatron_search'),
+        quantity: z.number().int().min(1).max(99).default(1),
+      },
+      annotations: SHOP,
+    },
+    tool(async ({ sku, quantity }: { sku: string; quantity: number }) => api('POST', '/api/gigatron/cart/items', { sku, quantity })),
+  );
+
+  server.registerTool(
+    'gigatron_set_cart_quantity',
+    {
+      title: 'Change the Gigatron cart',
+      description: 'Set how many of a product are in the cart; 0 removes it. ' + CART_RESULT,
+      inputSchema: {
+        sku: z.string().regex(/^\d+$/).describe('From gigatron_cart'),
+        quantity: z.number().int().min(0).max(99),
+      },
+      annotations: SHOP,
+    },
+    tool(async ({ sku, quantity }: { sku: string; quantity: number }) => api('POST', `/api/gigatron/cart/items/${sku}`, { quantity })),
+  );
+
+  server.registerTool(
+    'gigatron_remove_from_cart',
+    {
+      title: 'Remove from the Gigatron cart',
+      description:
+        'Remove one or more products from the cart (their skus, from gigatron_cart), or everything with all: true ' +
+        '(empties the cart). ' + CART_RESULT,
+      inputSchema: {
+        skus: z.array(z.string().regex(/^\d+$/)).max(100).optional().describe('Products to remove'),
+        all: z.boolean().default(false).describe('Remove everything'),
+      },
+      annotations: { ...SHOP, destructiveHint: true },
+    },
+    tool(async ({ skus, all }: { skus?: string[]; all: boolean }) => {
+      if (!all && !skus?.length) throw new ToolError('Give the skus to remove, or all: true to empty the cart.');
+      return api('POST', '/api/gigatron/cart/remove', all ? { all: true } : { skus });
+    }),
+  );
+
+  return server;
+}
+
+// ---------- the endpoint ----------
+
+export function registerMcp(app: App, s: Services) {
+  app.post('/mcp', async (c) => {
+    const r = await resolveUser(s, c);
+    if (!r || r.method !== 'oauth') {
+      return c.json({ error: 'Not connected' }, 401, { 'www-authenticate': `Bearer resource_metadata="${resourceMetadataUrl(c)}"` });
+    }
+    // Stateless: a fresh server + transport per request, answering with plain JSON (no streams).
+    const server = buildServer(apiFor(app, c.req.header('authorization')!), r.user, s.tz);
+    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    await server.connect(transport);
+    try {
+      return await transport.handleRequest(c.req.raw);
+    } finally {
+      await server.close();
+    }
+  });
+
+  // No server-initiated streams or sessions in stateless mode.
+  const notAllowed = (c: Ctx) => c.json({ error: 'Method not allowed' }, 405, { allow: 'POST' });
+  app.get('/mcp', notAllowed);
+  app.delete('/mcp', notAllowed);
+}

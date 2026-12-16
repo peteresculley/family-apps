@@ -8,9 +8,9 @@ import { useNow } from '../useNow';
  * The cameras in a computer's browser, filling the window: one, or two one above the other. It works like the
  * Android app's player (mobile/…/RtspPlayerActivity.java): it's a baby monitor, so it must never look live when it
  * isn't. Each picture has a watchdog: no new frame for STALE_MS → a red "NOT LIVE" sign, and a fresh connection
- * when frames stop, a connection shows nothing in time, or it fails. While open it asks the server for crying
- * (criesUrl?since=) and pulses a sound sign over the camera that heard it, and keeps the screen on. While the child
- * is asleep, how long shows once at the top (the page's own data here; the Android player polls for it).
+ * when frames stop, a connection shows nothing in time, or it fails. Crying comes over
+ * the page's live connection and pulses a sound sign over the camera that heard it (and a note says when that
+ * connection is gone). It keeps the screen on. While the child is asleep, how long shows once at the top.
  *
  * Double-click zooms in there (or back out), the mouse wheel zooms, and dragging moves a zoomed picture.
  */
@@ -21,14 +21,14 @@ const ERROR_RETRY_MS = 2000;
 const TICK_MS = 250;
 const MAX_ZOOM = 8;
 const DOUBLE_CLICK_ZOOM = 2.5;
-const CRY_POLL_MS = 3000;
 const CRY_SHOW_MS = 6000;
 
 export function CameraView({ options }: { options: PlayOptions }) {
   const cameras = options.cameras?.length ? options.cameras.slice(0, 2) : [{ url: options.url, name: '', slot: 0 }];
   const [muted, setMuted] = useState(false);
   /** When each slot (0 = any camera) last heard crying. */
-  const [cries, setCries] = useState<Record<number, number>>({});
+  const cries = useStore((s) => s.heard);
+  const connected = useStore((s) => s.connected);
   const asleep = useStore((s) => (options.childId === undefined ? undefined : s.sleeps[options.childId]?.find((x) => x.endAt === null)));
   const now = useNow(10_000);
   const close = () => {
@@ -60,29 +60,6 @@ export function CameraView({ options }: { options: PlayOptions }) {
       void lock?.release();
     };
   }, []);
-
-  // Crying: only from now on, by the server's clock once it has answered.
-  useEffect(() => {
-    if (!options.criesUrl) return;
-    let since = Date.now();
-    const poll = async () => {
-      try {
-        const res = await fetch(`${options.criesUrl}?since=${since}`, { headers: { Accept: 'application/json' } });
-        if (!res.ok) return;
-        const body = (await res.json()) as { cries: { at: number; cameraSlot: number | null }[]; now: number };
-        since = Math.max(since, body.now ?? since);
-        for (const cry of body.cries) {
-          since = Math.max(since, cry.at);
-          setCries((c) => ({ ...c, [cry.cameraSlot ?? 0]: Date.now() }));
-        }
-      } catch {
-        // try again next time
-      }
-    };
-    void poll();
-    const timer = setInterval(poll, CRY_POLL_MS);
-    return () => clearInterval(timer);
-  }, [options.criesUrl]);
 
   /** The sign goes on the camera that heard it; if that isn't known or isn't open here, on every picture. */
   const cryAt = (slot: number) => {
@@ -130,6 +107,7 @@ export function CameraView({ options }: { options: PlayOptions }) {
           </svg>
         </button>
       </div>
+      {!connected && <div className="camera-no-alerts">No connection to the server: crying isn’t shown</div>}
       {muted && (
         <button className="camera-sound-hint" onClick={() => setMuted(false)}>
           Sound is off. Click to turn it on.

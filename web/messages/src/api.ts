@@ -1,4 +1,5 @@
 import { ApiError, authApi, request } from '../../shared/api';
+import { decode, shrink } from '../../shared/pictures';
 import type { Attachment, Conversation, Message } from './types';
 
 export { ApiError };
@@ -16,7 +17,17 @@ export const api = {
   markRead: (id: number, messageId: number) => request('POST', `/api/conversations/${id}/read`, { messageId }),
 
   /** XHR instead of fetch so we get upload progress. */
-  upload(file: File, onProgress: (p: number) => void): Promise<Attachment> {
+  async upload(file: File, onProgress: (p: number) => void): Promise<Attachment> {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    const picture = await decode(file);
+    const thumb = picture && (await shrink(picture, 640, 'inside'));
+    if (thumb) {
+      form.append('thumb', thumb);
+      form.append('width', String(picture.width));
+      form.append('height', String(picture.height));
+    }
+    picture?.close();
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/api/uploads');
@@ -30,8 +41,6 @@ export const api = {
         else reject(new ApiError(xhr.status, data.error ?? 'Upload failed'));
       };
       xhr.onerror = () => reject(new ApiError(0, 'Network error'));
-      const form = new FormData();
-      form.append('file', file, file.name);
       xhr.send(form);
     });
   },

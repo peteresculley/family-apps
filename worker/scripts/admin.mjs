@@ -1,0 +1,147 @@
+// Account administration over the API (worker/src/admin.ts). Run `npm run admin` for the commands.
+//
+//   SITE          where the server is; default http://localhost:8787 (npm run dev:server)
+//   ADMIN_TOKEN   its ADMIN_TOKEN secret
+// Both come from the environment or worker/.dev.vars (local) / worker/.admin.env (live; not in git), with --live.
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline/promises';
+import { fileURLToPath } from 'node:url';
+
+const USAGE = `npm run admin -- [--live] <command>
+
+  users                              everyone, and emails that signed in but aren't linked to anyone
+  link <user> <email>                this person signs in with this email ("none" takes it away)
+  user-add <username> [name] [email]
+  disable <user> | enable <user>     block or allow everything for this account
+  delete <user>                      with their 1:1 chats, messages and personal lists
+
+  convos
+  convo-add <user> <user> [...] [--title "Name"]
+
+  token-add <bot> [webhook url]      an API token for a bot (made if it doesn't exist)
+  tokens <bot>
+  token-revoke <bot> [id]
+  assistants <user>                  connected AI assistants
+  assistant-revoke <user> [id]
+
+  unknown-routes [days]              requests that matched nothing
+  counts                             rows per table`;
+
+const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const args = process.argv.slice(2);
+const take = (flag, value = false) => {
+  const i = args.indexOf(flag);
+  if (i === -1) return undefined;
+  return value ? args.splice(i, 2)[1] : !!args.splice(i, 1);
+};
+const live = take('--live');
+const title = take('--title', true);
+const yes = take('--yes');
+const envFile = path.join(here, live ? '.admin.env' : '.dev.vars');
+if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
+const site = (process.env.SITE ?? (live ? '' : 'http://localhost:8787')).replace(/\/+$/, '');
+
+const fail = (msg) => {
+  console.error(msg);
+  process.exit(1);
+};
+
+const [command, ...rest] = args;
+if (!command) fail(USAGE);
+if (!site || !process.env.ADMIN_TOKEN) fail(`Set SITE and ADMIN_TOKEN in ${path.relative(process.cwd(), envFile) || envFile}`);
+
+async function call(name, body = {}) {
+  const res = await fetch(`${site}/api/admin/${name}`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${process.env.ADMIN_TOKEN}`, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }).catch((e) => fail(`Can't reach ${site}: ${e.cause?.message ?? e.message}`));
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 404 && data.error === 'Not found') fail('Refused: is ADMIN_TOKEN right?');
+  if (!res.ok) fail(data.error ?? `HTTP ${res.status}`);
+  return data;
+}
+const when = (t) => (t ? new Date(t).toLocaleString('sv-SE').slice(0, 16) : 'never');
+const need = (n) => rest.length < n && fail(USAGE);
+
+switch (command) {
+  case 'users': {
+    const { users, unlinked } = await call('users');
+    console.table(users);
+    if (unlinked.length) {
+      console.log('Signed in, but not linked to anyone (npm run admin -- link <user> <email>):');
+      for (const u of unlinked) console.log(`  ${u.email}  ${when(u.lastSeenAt)}`);
+    }
+    break;
+  }
+  case 'link':
+    need(2);
+    await call('link', { user: rest[0], email: rest[1] === 'none' ? null : rest[1] });
+    console.log('Done.');
+    break;
+  case 'user-add':
+    need(1);
+    console.log(`Added, id ${(await call('user-add', { username: rest[0], name: rest[1], email: rest[2] })).id}`);
+    break;
+  case 'disable':
+  case 'enable':
+    need(1);
+    await call(command, { user: rest[0] });
+    console.log('Done.');
+    break;
+  case 'delete': {
+    need(1);
+    const plan = await call('deletion-plan', { user: rest[0] });
+    console.log(JSON.stringify(plan, null, 2));
+    if (!yes) {
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      const answer = await rl.question(`Delete ${rest[0]} and the above for good? Type the username: `);
+      rl.close();
+      if (answer !== rest[0]) fail('Not deleted.');
+    }
+    await call('delete', { user: rest[0] });
+    console.log('Deleted.');
+    break;
+  }
+  case 'convos':
+    console.table((await call('convos')).conversations.map((c) => ({ ...c, members: c.members.join(', ') })));
+    break;
+  case 'convo-add': {
+    need(2);
+    const r = await call('convo-add', { users: rest, title });
+    console.log(`Made ${r.kind} chat ${r.id}`);
+    break;
+  }
+  case 'token-add': {
+    need(1);
+    const r = await call('token-add', { user: rest[0], webhook: rest[1] });
+    console.log(`API token (shown only now): ${r.token}`);
+    if (r.webhookSecret) console.log(`Webhook secret: ${r.webhookSecret}`);
+    break;
+  }
+  case 'tokens':
+    need(1);
+    console.table((await call('tokens', { user: rest[0] })).tokens.map((t) => ({ id: t.token_hash.slice(0, 8), label: t.label, created: when(t.created_at), used: when(t.last_used_at) })));
+    break;
+  case 'token-revoke':
+    need(1);
+    console.log(`Revoked ${(await call('token-revoke', { user: rest[0], id: rest[1] })).revoked}`);
+    break;
+  case 'assistants':
+    need(1);
+    console.table((await call('assistants', { user: rest[0] })).assistants.map((g) => ({ id: g.id, name: g.client_name, connected: when(g.created_at), used: when(g.last_used_at) })));
+    break;
+  case 'assistant-revoke':
+    need(1);
+    console.log(`Revoked ${(await call('assistant-revoke', { user: rest[0], id: rest[1] })).revoked}`);
+    break;
+  case 'unknown-routes':
+    console.table((await call('unknown-routes', { days: rest[0] })).routes);
+    break;
+  case 'counts':
+    console.table(await call('counts'));
+    break;
+  default:
+    fail(USAGE);
+}

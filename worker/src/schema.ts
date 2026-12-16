@@ -1,0 +1,317 @@
+// The database schema, as an ordered list of changes. Add schema changes as a new entry at the end; don't edit entries
+// that have shipped. The first entry is the schema as it was when the apps moved to Cloudflare, with people identified by
+// email (Cloudflare Access) instead of a password.
+
+export const MIGRATIONS: string[] = [
+  `
+  -- People and bots. email is how Cloudflare Access (Google sign-in) identifies a person; bots have none.
+  CREATE TABLE users (
+    id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    display_name TEXT NOT NULL,
+    email TEXT UNIQUE COLLATE NOCASE,
+    is_bot INTEGER NOT NULL DEFAULT 0,
+    webhook_url TEXT,
+    webhook_secret TEXT,
+    disabled_at INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  -- Emails that Access let through but that belong to no user yet; an admin links them.
+  CREATE TABLE unlinked_logins (
+    email TEXT PRIMARY KEY COLLATE NOCASE,
+    first_seen_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL
+  );
+  CREATE TABLE api_tokens (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    label TEXT,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+  );
+
+  -- Messages
+  CREATE TABLE conversations (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('self', 'direct', 'group')),
+    title TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE members (
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    last_read_message_id INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (conversation_id, user_id)
+  );
+  CREATE INDEX members_user ON members(user_id);
+  -- path and thumb_path are keys in the R2 bucket, below uploads/.
+  CREATE TABLE attachments (
+    id TEXT PRIMARY KEY,
+    uploader_id INTEGER NOT NULL REFERENCES users(id),
+    filename TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    thumb_path TEXT,
+    width INTEGER,
+    height INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    sender_id INTEGER NOT NULL REFERENCES users(id),
+    body TEXT NOT NULL DEFAULT '',
+    attachment_id TEXT REFERENCES attachments(id),
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX messages_conv ON messages(conversation_id, id);
+  CREATE UNIQUE INDEX messages_attachment ON messages(attachment_id) WHERE attachment_id IS NOT NULL;
+
+  CREATE TABLE unknown_routes (
+    day TEXT NOT NULL,
+    method TEXT NOT NULL,
+    path TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY (day, method, path)
+  );
+
+  -- Buttons (buttons.ts): a person's computers, each running the helper in laptop-buttons/, which connects
+  -- with its own token and reports the scripts in its folder (scripts: JSON array of file names).
+  CREATE TABLE button_machines (
+    id INTEGER PRIMARY KEY,
+    owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    scripts TEXT NOT NULL DEFAULT '[]',
+    last_seen_at INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  -- A button runs one script on one of its owner's computers. Only the owner sees it, unless shared.
+  CREATE TABLE buttons (
+    id INTEGER PRIMARY KEY,
+    machine_id INTEGER NOT NULL REFERENCES button_machines(id) ON DELETE CASCADE,
+    script TEXT NOT NULL,
+    label TEXT NOT NULL,
+    icon TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT '',
+    shared INTEGER NOT NULL DEFAULT 0,
+    confirm INTEGER NOT NULL DEFAULT 0,
+    position REAL NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX buttons_machine ON buttons(machine_id);
+  -- Every press. status: running, ok (exit 0), failed (other exit), timeout, lost (the computer went away).
+  CREATE TABLE button_runs (
+    id INTEGER PRIMARY KEY,
+    button_id INTEGER REFERENCES buttons(id) ON DELETE SET NULL,
+    machine_id INTEGER NOT NULL REFERENCES button_machines(id) ON DELETE CASCADE,
+    script TEXT NOT NULL,
+    pressed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    status TEXT NOT NULL,
+    exit_code INTEGER,
+    output TEXT NOT NULL DEFAULT '',
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER
+  );
+  CREATE INDEX button_runs_button ON button_runs(button_id, id);
+
+  -- To-do lists. owner_id NULL: shared with everyone; else a personal list only its owner sees.
+  CREATE TABLE todo_lists (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX todo_lists_owner ON todo_lists(owner_id);
+  -- Repeating to-do items: every <every> <unit>s from start_date (local YYYY-MM-DD), a new item with this text
+  -- and assignee is added to the list, unless the one added last time is still open. last_date is the latest
+  -- occurrence already handled. With after_done they count from when the last item was done (checked off or deleted
+  -- while open) instead; done_date is the local date that last happened, kept for every rule.
+  CREATE TABLE todo_repeats (
+    id INTEGER PRIMARY KEY,
+    list_id INTEGER NOT NULL REFERENCES todo_lists(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    assigned_to INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    every INTEGER NOT NULL,
+    unit TEXT NOT NULL CHECK (unit IN ('day', 'week', 'month', 'year')),
+    start_date TEXT NOT NULL,
+    last_date TEXT,
+    after_done INTEGER NOT NULL DEFAULT 0,
+    done_date TEXT,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX todo_repeats_list ON todo_repeats(list_id);
+  -- position is the manual order (lower comes first); repeat_id says which rule added the item.
+  CREATE TABLE todo_items (
+    id INTEGER PRIMARY KEY,
+    list_id INTEGER NOT NULL REFERENCES todo_lists(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    done_at INTEGER,
+    assigned_to INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    position REAL NOT NULL DEFAULT 0,
+    repeat_id INTEGER REFERENCES todo_repeats(id) ON DELETE SET NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX todo_items_list ON todo_items(list_id);
+  CREATE INDEX todo_items_repeat ON todo_items(repeat_id);
+
+  -- The family's one shopping list (To-do app), shared by every person. Rows stay after they are bought and
+  -- cleared from the list: they are the buying history that a newly added item takes its labels from.
+  -- name_key is the text lowercased with spaces collapsed, for matching. labels: JSON array of strings.
+  -- quantity is free text ("2", "500 g"); position the manual order; priority 0 low, 1 medium, 2 high.
+  CREATE TABLE shopping_items (
+    id INTEGER PRIMARY KEY,
+    text TEXT NOT NULL,
+    name_key TEXT NOT NULL,
+    labels TEXT NOT NULL DEFAULT '[]',
+    quantity TEXT NOT NULL DEFAULT '',
+    priority INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0, 1, 2)),
+    position REAL NOT NULL DEFAULT 0,
+    bought_at INTEGER,
+    cleared_at INTEGER,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX shopping_items_key ON shopping_items(name_key, id);
+  CREATE INDEX shopping_items_listed ON shopping_items(cleared_at);
+
+  -- Children and their sleep log are visible to every person (not bots).
+  -- Wake light (wakeLight.ts): once a nap has lasted wake_after_min minutes, press a Buttons button as wake_set_by
+  -- (the person who chose it). sleeps.wake_pressed_at marks the sleep it was pressed for, so it happens once.
+  CREATE TABLE children (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    birth_date TEXT,
+    wake_button_id INTEGER REFERENCES buttons(id) ON DELETE SET NULL,
+    wake_after_min INTEGER NOT NULL DEFAULT 75,
+    wake_set_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE sleeps (
+    id INTEGER PRIMARY KEY,
+    child_id INTEGER NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+    start_at INTEGER NOT NULL,
+    end_at INTEGER,
+    note TEXT NOT NULL DEFAULT '',
+    wake_pressed_at INTEGER,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX sleeps_child ON sleeps(child_id, start_at);
+  -- The two baby cameras (Sleep app), shared by everyone. url is the RTSP address, with the camera's password.
+  CREATE TABLE cameras (
+    slot INTEGER PRIMARY KEY CHECK (slot IN (1, 2)),
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  -- Baby crying detected by a camera (Sleep app). Phones forward the camera app's notification with a cry token.
+  -- camera_slot is null when the notification named neither camera.
+  CREATE TABLE cries (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    camera_slot INTEGER CHECK (camera_slot IN (1, 2)),
+    reported_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX cries_at ON cries(at);
+  -- One per person: it may only report cries (POST /api/sleep/cries), nothing else.
+  CREATE TABLE cry_tokens (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+  );
+
+  -- OAuth for AI assistants (Claude, ChatGPT) connecting to /mcp as a person.
+  -- Clients register themselves (RFC 7591); a grant is one person's connection of one client.
+  CREATE TABLE oauth_clients (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    redirect_uris TEXT NOT NULL, -- JSON array
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE oauth_codes (
+    code_hash TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    redirect_uri TEXT NOT NULL,
+    challenge TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE TABLE oauth_grants (
+    id INTEGER PRIMARY KEY,
+    client_id TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER NOT NULL
+  );
+  CREATE INDEX oauth_grants_user ON oauth_grants(user_id);
+  CREATE TABLE oauth_tokens (
+    token_hash TEXT PRIMARY KEY,
+    grant_id INTEGER NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX oauth_tokens_grant ON oauth_tokens(grant_id);
+
+  -- EatWell (web/recipes): the family's recipes, shared by every person. ingredients and steps are JSON lists
+  -- (see recipeText.ts); steps reference ingredients by key. search is lowercased text for matching.
+  -- image is a name in the R2 bucket below recipes/ (without .webp), never a link.
+  CREATE TABLE recipes (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    servings INTEGER NOT NULL DEFAULT 4,
+    prep_min INTEGER,
+    cook_min INTEGER,
+    tags TEXT NOT NULL DEFAULT '[]',
+    notes TEXT NOT NULL DEFAULT '',
+    ingredients TEXT NOT NULL DEFAULT '[]',
+    steps TEXT NOT NULL DEFAULT '[]',
+    image TEXT,
+    search TEXT NOT NULL DEFAULT '',
+    added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  -- Every edit first keeps the recipe as it was (payload: the full recipe as JSON).
+  CREATE TABLE recipe_versions (
+    id INTEGER PRIMARY KEY,
+    recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+    payload TEXT NOT NULL,
+    replaced_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    replaced_at INTEGER NOT NULL
+  );
+  CREATE INDEX recipe_versions_recipe ON recipe_versions(recipe_id, id);
+
+  -- Gigatron (gigatron.rs, an electronics shop; gigatron.ts): each person's login session there, so an assistant can
+  -- fill their cart. cookies is the shop's cookie jar as JSON {name: value}; pending_* hold a login that waits for the
+  -- emailed code.
+  CREATE TABLE gigatron_accounts (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT,
+    cookies TEXT NOT NULL DEFAULT '{}',
+    order_form_id TEXT,
+    pending_email TEXT,
+    pending_token TEXT,
+    pending_cookies TEXT,
+    updated_at INTEGER NOT NULL
+  );
+  `,
+];
+
+/** Every table with data, each after the tables it refers to (the order to import in). */
+export const TABLES = [
+  'users', 'api_tokens', 'conversations', 'members', 'attachments', 'messages',
+  'button_machines', 'buttons', 'button_runs',
+  'todo_lists', 'todo_repeats', 'todo_items', 'shopping_items',
+  'children', 'sleeps', 'cameras', 'cries', 'cry_tokens',
+  'oauth_clients', 'oauth_codes', 'oauth_grants', 'oauth_tokens',
+  'recipes', 'recipe_versions', 'gigatron_accounts',
+];

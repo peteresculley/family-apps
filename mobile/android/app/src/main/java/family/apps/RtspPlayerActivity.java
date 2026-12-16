@@ -45,8 +45,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import androidx.activity.OnBackPressedCallback;
@@ -85,8 +91,9 @@ import androidx.media3.ui.PlayerView;
  * what reliably recovers a stream ExoPlayer has got stuck on), when frames stop, a connection doesn't produce a
  * picture in time, or the player fails.
  *
- * Crying: while open (also as the floating window), it asks the server every CRY_POLL_MS for cries reported since
- * the last ask (GET criesUrl?since=, with the app page's session cookie). For each, a half-transparent sound sign
+ * Crying: while open (also as the floating window), it keeps a WebSocket to the server (/ws, with the app page's sign-in
+ * cookie), like the web pages do. When that says something about crying or sleep changed, and whenever it (re)connects,
+ * it asks for the cries reported since the last ask (GET criesUrl?since=). For each, a half-transparent sound sign
  * pulses over that camera's picture (every picture if the camera isn't known) for CRY_SHOW_MS, for whoever has the
  * phone's sound off. Without criesUrl (pages from before this), it doesn't ask.
  *
@@ -95,7 +102,7 @@ import androidx.media3.ui.PlayerView;
  * or a sound-only connection could lose the sound), their watchdogs following the sound's progress instead of frames,
  * which may stop being drawn. The players hold a Wi-Fi and CPU lock while playing.
  *
- * Sleeping time: with a childId, the same poll also says since when that child is asleep (asleepSince), and while
+ * Sleeping time: with a childId, the same answer also says since when that child is asleep (asleepSince), and while
  * it is, the time asleep ("42m", "1h 02m", as in the app) shows once, just above the first picture (below the
  * phone's camera hole), not in picture-in-picture.
  */
@@ -126,7 +133,10 @@ public class RtspPlayerActivity extends AppCompatActivity {
     private static final long TICK_MS = 250;
     private static final float MAX_ZOOM = 8;
     private static final float DOUBLE_TAP_ZOOM = 2.5f;
-    private static final long CRY_POLL_MS = 3000;
+    /** Wait this long before connecting to the server's live updates again. */
+    private static final long LIVE_RETRY_MS = 3000;
+    /** Notices a dead connection (the phone changed networks, say). */
+    private static final long LIVE_PING_MS = 15000;
     private static final long CRY_SHOW_MS = 6000;
     private static final float CRY_ALPHA = 0.55f;
 
@@ -139,13 +149,16 @@ public class RtspPlayerActivity extends AppCompatActivity {
     private boolean started;
     private float density;
     private String criesUrl;
-    private ScheduledExecutorService cryPoller;
+    /** Talks to the server; null while nothing plays. */
+    private ScheduledExecutorService liveThread;
+    private OkHttpClient liveClient;
+    private volatile WebSocket liveSocket;
     /** Server time (epoch ms) up to which cries have been seen; 0 until the first answer. */
     private long criesSince;
     private volatile int childId = -1;
     /** Start of the child's sleep in progress, by the server's clock; 0 when awake or not known. */
     private volatile long asleepSince;
-    /** Server clock minus this phone's, from the last poll. */
+    /** Server clock minus this phone's, from its last answer. */
     private volatile long clockOffset;
     private TextView asleepLabel;
     /** The screen is off: the streams play on, and the watchdogs follow the sound. */
@@ -281,9 +294,10 @@ public class RtspPlayerActivity extends AppCompatActivity {
 
     private void setChild(Intent intent) {
         int id = intent.getIntExtra(EXTRA_CHILD_ID, -1);
-        if (id != childId) asleepSince = 0; // until the next poll says
+        if (id != childId) asleepSince = 0; // until the server says
         childId = id;
         updateAsleep();
+        askServer();
     }
 
     @Override
@@ -299,7 +313,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
         audioOnly = false;
         handler.removeCallbacks(tick);
         handler.post(tick);
-        startCryPolling();
+        startLive();
     }
 
     @Override
@@ -309,7 +323,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
         for (Feed f : feeds) f.clearCry();
         PowerManager power = getSystemService(PowerManager.class);
         if (!isFinishing() && !feeds.isEmpty() && power != null && !power.isInteractive()) {
-            // The screen went off: keep listening. The players, the tick and the crying poll keep going.
+            // The screen went off: keep listening. The players, the tick and the live updates keep going.
             audioOnly = true;
             return;
         }
@@ -334,26 +348,93 @@ public class RtspPlayerActivity extends AppCompatActivity {
         audioOnly = false;
         handler.removeCallbacks(tick);
         for (Feed f : feeds) f.stop();
-        stopCryPolling();
+        stopLive();
     }
 
     // ---------- crying ----------
 
-    private void startCryPolling() {
-        stopCryPolling();
+    private void startLive() {
+        stopLive();
         // Only cries from now on: ones from before the camera was opened are old news.
         criesSince = System.currentTimeMillis();
-        cryPoller = Executors.newSingleThreadScheduledExecutor();
-        cryPoller.scheduleWithFixedDelay(this::pollCries, 0, CRY_POLL_MS, TimeUnit.MILLISECONDS);
+        liveThread = Executors.newSingleThreadScheduledExecutor();
+        liveClient = new OkHttpClient.Builder().pingInterval(LIVE_PING_MS, TimeUnit.MILLISECONDS).build();
+        connectLive(liveThread, liveClient);
     }
 
-    private void stopCryPolling() {
-        if (cryPoller != null) cryPoller.shutdownNow();
-        cryPoller = null;
+    private void stopLive() {
+        if (liveThread != null) liveThread.shutdownNow();
+        liveThread = null;
+        if (liveSocket != null) liveSocket.cancel();
+        liveSocket = null;
+        if (liveClient != null) liveClient.dispatcher().executorService().shutdown();
+        liveClient = null;
     }
 
-    /** On the poller's thread. Any failure (offline, signed out) just waits for the next try. */
-    private void pollCries() {
+    private void connectLive(ScheduledExecutorService thread, OkHttpClient client) {
+        String base = criesUrl;
+        if (base == null) return;
+        Uri site = Uri.parse(base);
+        Request.Builder req = new Request.Builder().url(site.getScheme() + "://" + site.getEncodedAuthority() + "/ws");
+        String cookie = CookieManager.getInstance().getCookie(base);
+        if (cookie != null) req.header("Cookie", cookie);
+        liveSocket = client.newWebSocket(req.build(), new WebSocketListener() {
+            @Override
+            public void onOpen(WebSocket ws, Response response) {
+                run(thread, RtspPlayerActivity.this::fetchCries);
+            }
+
+            @Override
+            public void onMessage(WebSocket ws, String text) {
+                String type;
+                try {
+                    type = new JSONObject(text).optString("type");
+                } catch (org.json.JSONException e) {
+                    return;
+                }
+                if (type.equals("cries.changed") || type.equals("sleep.changed")) run(thread, RtspPlayerActivity.this::fetchCries);
+            }
+
+            @Override
+            public void onClosing(WebSocket ws, int code, String reason) {
+                ws.close(1000, null);
+                again();
+            }
+
+            @Override
+            public void onFailure(WebSocket ws, Throwable t, Response response) {
+                again();
+            }
+
+            private boolean retrying;
+
+            private synchronized void again() {
+                if (retrying) return;
+                retrying = true;
+                try {
+                    thread.schedule(() -> connectLive(thread, client), LIVE_RETRY_MS, TimeUnit.MILLISECONDS);
+                } catch (RejectedExecutionException e) {
+                    // closed meanwhile
+                }
+            }
+        });
+        if (thread.isShutdown()) liveSocket.cancel();
+    }
+
+    private void askServer() {
+        if (liveThread != null) run(liveThread, this::fetchCries);
+    }
+
+    private static void run(ScheduledExecutorService thread, Runnable job) {
+        try {
+            thread.execute(job);
+        } catch (RejectedExecutionException e) {
+            // closed meanwhile
+        }
+    }
+
+    /** On liveThread. If it fails (offline, signed out), the next connection asks again for everything since. */
+    private void fetchCries() {
         String base = criesUrl;
         if (base == null) return;
         HttpURLConnection c = null;
@@ -379,7 +460,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
                 handler.post(() -> showCry(slot));
             }
         } catch (Exception e) {
-            // try again next time
+            // asked again when the live updates reconnect or something changes
         } finally {
             if (c != null) c.disconnect();
         }

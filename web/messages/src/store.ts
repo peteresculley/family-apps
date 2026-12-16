@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { goToLogin, signOut } from '../../shared/api';
+import { startLive } from '../../shared/live';
 import { api, ApiError } from './api';
 import type { Conversation, Message, PendingMessage, User } from './types';
 
@@ -60,8 +61,8 @@ export async function boot() {
 }
 
 export function logout() {
-  socket?.close();
-  socket = null;
+  stopLive?.();
+  stopLive = null;
   void signOut();
 }
 
@@ -73,52 +74,22 @@ async function enter(me: User) {
     users: Object.fromEntries(users.map((u) => [u.id, u])),
     conversations,
   });
-  connect();
+  stopLive?.();
+  stopLive = startLive({
+    onEvent: handleEvent,
+    onReconnect: () => void resync(),
+    onStatus: (connected) => set({ connected }),
+    onUnauthorized: () => void boot(),
+  });
 }
 
 // ---------- live updates ----------
 
-let socket: WebSocket | null = null;
-let retry = 0;
-let everConnected = false;
+let stopLive: (() => void) | null = null;
 
-function connect() {
-  if (socket) return;
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(`${proto}://${location.host}/ws`);
-  socket = ws;
-  ws.onopen = () => {
-    retry = 0;
-    set({ connected: true });
-    if (everConnected) void resync();
-    everConnected = true;
-  };
-  ws.onmessage = (e) => handleEvent(JSON.parse(e.data));
-  ws.onclose = (e) => {
-    if (socket !== ws) return;
-    socket = null;
-    set({ connected: false });
-    if (e.code === 4401) return void boot(); // session gone
-    if (state.phase !== 'ready') return;
-    const delay = Math.min(30_000, 500 * 2 ** retry++);
-    setTimeout(connect, delay);
-  };
-}
-
-// Reconnect immediately when the phone wakes the app or the network returns.
-for (const evt of ['online', 'focus']) window.addEventListener(evt, () => state.phase === 'ready' && kick());
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && state.phase === 'ready') {
-    kick();
-    markActiveRead();
-  }
+  if (document.visibilityState === 'visible' && state.phase === 'ready') markActiveRead();
 });
-function kick() {
-  if (!socket) {
-    retry = 0;
-    connect();
-  }
-}
 
 /** Fetch anything we missed while disconnected. */
 async function resync() {

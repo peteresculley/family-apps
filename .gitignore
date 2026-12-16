@@ -5,3 +5,7 @@ data/
 *.db
 *.db-*
 .playwright-mcp/
+.dev.vars
+.wrangler/
+worker/public/
+.admin.env

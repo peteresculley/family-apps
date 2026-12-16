@@ -1,0 +1,21 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "family-apps",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "public",
+    "binding": "ASSETS",
+    // The Worker picks the page for an app's own addresses (src/sites.ts); files are served as they are.
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+  "durable_objects": { "bindings": [{ "name": "FAMILY", "class_name": "FamilyServer" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FamilyServer"] }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "family-apps" }],
+  "observability": { "enabled": true },
+  // Set with `wrangler secret put`, as this repo is public: ACCESS_TEAM, ACCESS_AUD, ADMIN_TOKEN (src/server.ts).
+  // The site's own hostname is attached to the Worker in the Cloudflare dashboard, not here.
+  "vars": { "TZ": "Europe/Berlin" }
+}

@@ -17,6 +17,8 @@ interface State {
   sleeps: Record<number, Sleep[]>;
   /** Crying heard by the cameras over the loaded history, oldest first (not per child). */
   cries: Cry[];
+  /** When each camera slot (0: not known which) was last heard crying live, by this device's clock. For CameraView. */
+  heard: Record<number, number>;
   /** Every child's wake light (at most one each). */
   wakeLights: WakeLight[];
   connected: boolean;
@@ -34,6 +36,7 @@ export const store = createStore<State>({
   childId: null,
   sleeps: {},
   cries: [],
+  heard: {},
   wakeLights: [],
   connected: false,
   cameras: cachedCameras(),
@@ -82,7 +85,10 @@ async function enter(me: User) {
     onEvent: (evt) => {
       if (evt.type === 'sleep.changed') void refresh(evt.childId);
       if (evt.type === 'cameras.changed') void loadCameras().catch(() => {});
-      if (evt.type === 'cries.changed') void loadCries().catch(() => {});
+      if (evt.type === 'cries.changed') {
+        if (evt.cry) hear([evt.cry]);
+        void loadCries().catch(() => {});
+      }
     },
     onReconnect: () => {
       void refresh();
@@ -138,8 +144,22 @@ async function attempt<T>(f: () => Promise<T>): Promise<T> {
 
 async function loadCries() {
   const to = Date.now() + DAY;
-  const { cries } = await api.cries(to - (HISTORY_DAYS + 1) * DAY, to);
+  const { cries, now } = await api.cries(to - (HISTORY_DAYS + 1) * DAY, to);
+  // New ones from just now were missed while disconnected (the first time, they are just the history).
+  if (latestCry !== null) hear(cries.filter((c) => c.at > now - 60_000));
+  latestCry = Math.max(latestCry ?? 0, ...cries.map((c) => c.id));
   set({ cries });
+}
+
+/** The newest cry we know of; null until the history is loaded. */
+let latestCry: number | null = null;
+
+function hear(cries: Cry[]) {
+  for (const c of cries) {
+    if (c.id <= (latestCry ?? 0)) continue;
+    latestCry = c.id;
+    set((s) => ({ heard: { ...s.heard, [c.cameraSlot ?? 0]: Date.now() } }));
+  }
 }
 
 export async function deleteCry(id: number) {

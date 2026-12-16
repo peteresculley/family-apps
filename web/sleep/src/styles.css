@@ -186,6 +186,9 @@ th { color: var(--muted); font-weight: 600; }
   background: rgb(0 0 0 / 0.45);
 }
 .camera-button:hover { background: rgb(0 0 0 / 0.7); }
+.camera-no-alerts {
+  position: absolute; top: 16px; left: 16px; padding: 6px 12px; border-radius: 10px; color: #fff; background: rgb(160 40 30 / 0.85);
+}
 .camera-sound-hint {
   position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); padding: 10px 16px; border-radius: 10px;
   color: #fff; background: rgb(0 0 0 / 0.6);

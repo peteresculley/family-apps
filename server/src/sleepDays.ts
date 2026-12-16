@@ -1,6 +1,7 @@
 // Day/night rules for the sleep log, shared by the server (MCP tools) and the Sleep app (web/sleep imports
-// this file), so both agree on what "today", "night" and "nap" mean. No dependencies; local time of the
-// process (the browser's, or the server's TZ).
+// this file), so both agree on what "today", "night" and "nap" mean. Local time is the process' own (the browser's),
+// or that of the time zone given as `tz`.
+import { fromLocal, localParts } from './localTime.js';
 
 export interface SleepSpan {
   startAt: number;
@@ -18,25 +19,21 @@ const MIN = 60_000;
 /** Longer awake gaps are taken to be missing log entries, not wake windows. */
 const MAX_WAKE_WINDOW = 18 * 60 * MIN;
 
-export const isNight = (s: SleepSpan) => {
-  const h = new Date(s.startAt).getHours();
+export const isNight = (s: SleepSpan, tz?: string) => {
+  const h = localParts(s.startAt, tz).hour;
   return h >= DAY_START_HOUR || h < NIGHT_END_HOUR;
 };
 
 /** Start of the day window containing t. */
-export function windowStart(t: number): number {
-  const d = new Date(t);
-  if (d.getHours() < DAY_START_HOUR) d.setDate(d.getDate() - 1);
-  d.setHours(DAY_START_HOUR, 0, 0, 0);
-  return d.getTime();
+export function windowStart(t: number, tz?: string): number {
+  const p = localParts(t, tz);
+  return fromLocal(p.year, p.month, p.hour < DAY_START_HOUR ? p.day - 1 : p.day, DAY_START_HOUR, 0, 0, tz);
 }
 
 /** Window starting at `start`, `n` days later (DST-safe). */
-function shiftWindow(start: number, n: number): number {
-  const d = new Date(start);
-  d.setDate(d.getDate() + n);
-  d.setHours(DAY_START_HOUR, 0, 0, 0);
-  return d.getTime();
+function shiftWindow(start: number, n: number, tz?: string): number {
+  const p = localParts(start, tz);
+  return fromLocal(p.year, p.month, p.day + n, DAY_START_HOUR, 0, 0, tz);
 }
 
 export interface Block<S extends SleepSpan = SleepSpan> {
@@ -66,13 +63,13 @@ export interface DayStats<S extends SleepSpan = SleepSpan> {
   hasData: boolean;
 }
 
-export function dayStats<S extends SleepSpan>(sleeps: S[], start: number, now = Date.now()): DayStats<S> {
-  const end = shiftWindow(start, 1);
+export function dayStats<S extends SleepSpan>(sleeps: S[], start: number, now = Date.now(), tz?: string): DayStats<S> {
+  const end = shiftWindow(start, 1, tz);
   const blocks: Block<S>[] = [];
   for (const s of sleeps) {
     const sEnd = s.endAt ?? now;
     if (s.startAt >= end || sEnd <= start) continue;
-    blocks.push({ sleep: s, night: isNight(s), from: Math.max(s.startAt, start), to: Math.min(sEnd, end) });
+    blocks.push({ sleep: s, night: isNight(s, tz), from: Math.max(s.startAt, start), to: Math.min(sEnd, end) });
   }
   const startsHere = blocks.filter((b) => b.sleep.startAt >= start);
   const nights = startsHere.filter((b) => b.night);
@@ -103,7 +100,7 @@ export function dayStats<S extends SleepSpan>(sleeps: S[], start: number, now = 
 }
 
 /** The last `n` day windows, oldest first, ending with the current one. */
-export function lastDays<S extends SleepSpan>(sleeps: S[], n: number, now = Date.now()): DayStats<S>[] {
-  const cur = windowStart(now);
-  return Array.from({ length: n }, (_, i) => dayStats(sleeps, shiftWindow(cur, i - n + 1), now));
+export function lastDays<S extends SleepSpan>(sleeps: S[], n: number, now = Date.now(), tz?: string): DayStats<S>[] {
+  const cur = windowStart(now, tz);
+  return Array.from({ length: n }, (_, i) => dayStats(sleeps, shiftWindow(cur, i - n + 1, tz), now, tz));
 }

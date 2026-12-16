@@ -1,6 +1,11 @@
 // Live updates over /ws with automatic reconnects. On every reconnect after the first,
 // onReconnect runs so the app can refetch whatever it missed.
 
+// Keeps the connection open through proxies, and shows when it is dead although nobody closed it (a phone that changed
+// networks). Must be exactly this text: the server answers it without waking up (worker/src/hub.ts).
+const PING = JSON.stringify({ type: 'ping' });
+const PING_MS = 30_000;
+
 interface Options {
   onEvent: (evt: any) => void;
   onReconnect: () => void;
@@ -15,6 +20,7 @@ export function startLive(opts: Options) {
   let everConnected = false;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let pinger: ReturnType<typeof setInterval> | undefined;
 
   function connect() {
     if (socket || stopped) return;
@@ -26,16 +32,32 @@ export function startLive(opts: Options) {
       opts.onStatus(true);
       if (everConnected) opts.onReconnect();
       everConnected = true;
+      let answered = true;
+      clearInterval(pinger);
+      pinger = setInterval(() => {
+        if (!answered) {
+          ws.close();
+          return closed();
+        }
+        answered = false;
+        ws.send(PING);
+      }, PING_MS);
+      ws.onmessage = (e) => {
+        answered = true;
+        const evt = JSON.parse(e.data);
+        if (evt.type !== 'pong') opts.onEvent(evt);
+      };
     };
-    ws.onmessage = (e) => opts.onEvent(JSON.parse(e.data));
-    ws.onclose = (e) => {
+    const closed = (code?: number) => {
       if (socket !== ws) return;
       socket = null;
+      clearInterval(pinger);
       opts.onStatus(false);
-      if (e.code === 4401) return opts.onUnauthorized();
+      if (code === 4401) return opts.onUnauthorized();
       if (stopped) return;
       timer = setTimeout(connect, Math.min(30_000, 500 * 2 ** retry++));
     };
+    ws.onclose = (e) => closed(e.code);
   }
 
   // Reconnect immediately when the phone wakes the app or the network returns.
@@ -55,6 +77,7 @@ export function startLive(opts: Options) {
   return function stop() {
     stopped = true;
     clearTimeout(timer);
+    clearInterval(pinger);
     socket?.close();
     socket = null;
     window.removeEventListener('online', kick);

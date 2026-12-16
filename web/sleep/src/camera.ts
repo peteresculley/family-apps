@@ -39,8 +39,8 @@ export const cacheCameras = (cameras: Camera[]) => localStorage.setItem(KEY, JSO
 export async function playCameras(cams: Camera[], childId: number | null) {
   if (!cams.length || cams.some((c) => !c.url)) throw new Error('Camera not set up');
   // `url` is all that APKs from before the second camera understand; `slot` and `criesUrl` are for the crying
-  // sign, which the player polls for itself, and `childId` for the sleeping time it gets in the same poll (older
-  // APKs ignore them).
+  // sign, which the Android player asks for itself, and `childId` for the sleeping time in the same answer (older APKs
+  // ignore them; ones from before the move to Cloudflare poll it every 3 s).
   await (native ?? laptopPlayer).play({
     url: cams[0].url,
     cameras: cams.map((c) => ({ url: c.url, name: c.name, slot: c.slot })),

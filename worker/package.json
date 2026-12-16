@@ -1,0 +1,26 @@
+{
+  "name": "worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "assets": "node scripts/assets.mjs",
+    "dev": "npm run assets && wrangler dev",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "npm run check && vitest run",
+    "admin": "node scripts/admin.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.12.0",
+    "@cloudflare/workers-types": "^5.20261214.1",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "hono": "^5.0.3",
+    "jose": "^6.3.1",
+    "zod": "^4.6.7"
+  }
+}

@@ -1,18 +1,14 @@
 #!/usr/bin/env bash
-# Deploy the pushed main branch to the server and rebuild the containers.
+# Deploy the pushed main branch to Cloudflare.
 #   deploy/deploy.sh
-# Needs git, bash and ssh (Linux, macOS, or Git Bash on Windows) and an SSH host alias `netcup` (in ~/.ssh/config)
-# that logs in to the server. Override with DEPLOY_HOST / DEPLOY_DIR if needed.
+# Needs git, bash and Node 22 (Linux, macOS, or Git Bash on Windows), and Wrangler logged in to the family's Cloudflare
+# account (npx wrangler login).
 #
 # It only deploys a clean checkout of main that matches origin/main, so nobody rolls the live site back
 # to older code by deploying from a checkout that hasn't pulled the latest push.
-# What it copies is the commit itself (git archive), not the local files: never the local dev DB in server/data/,
-# uncommitted edits or mobile/ / .claude/. Files deleted from the repo stay on the server (harmless).
-# The server's data/ and deploy/.env are not tracked, so they are never touched.
+# The data (Durable Object, R2 bucket) and the secrets are not part of a deploy, so they are never touched.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-HOST=${DEPLOY_HOST:-netcup}
-DIR=${DEPLOY_DIR:-/opt/apps/messages}
 
 die() { echo "deploy: $*" >&2; exit 1; }
 
@@ -31,7 +27,10 @@ if [ "$LOCAL" != "$REMOTE" ]; then
   fi
 fi
 
-echo "Deploying $(git log -1 --format='%h %s') to $HOST:$DIR"
-git archive --format=tar HEAD -- . ':!mobile' ':!.claude' | ssh "$HOST" "tar -x --no-same-owner -C '$DIR'"
-ssh "$HOST" "cd '$DIR/deploy' && docker compose up -d --build"
+[ -z "$(git ls-files --others --exclude-standard web worker server)" ] || die "files not in git in web/, worker/ or server/; commit or remove them"
+
+echo "Deploying $(git log -1 --format='%h %s')"
+npm ci --no-audit --no-fund
+npm run build
+npm run deploy -w worker -- --message "$(git log -1 --format='%h %s' | cut -c1-100)"
 echo "Deployed $(git rev-parse --short HEAD)."
