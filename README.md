@@ -130,6 +130,11 @@ relay and looks for it on each visit; the camera button appears whenever it's ru
 The relay answers only the family site (and `localhost:8787`/`:5175` for development) and only plays `rtsp://`
 addresses; go2rtc's own API stays private to it.
 
+**Tapo protocol (experimental):** if a camera's RTSP stream goes to sleep while the Tapo app still plays, add
+`TAPO_PASSWORD=<your Tapo account password>` to `laptop-cameras/.env` and restart the relay. It then plays the same
+cameras the way the Tapo app does (port 8800) instead of RTSP, using the host from each camera's `rtsp://` address
+(`stream2` = the smaller stream). The password stays in that file on that computer. Phones keep using RTSP.
+
 **Starting it automatically** (instead of `npm run cameras`; don't run both, they use the same port):
 
 - **Linux** (systemd user service: starts at log-in, restarts if it stops). Save as
