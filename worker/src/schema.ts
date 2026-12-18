@@ -304,6 +304,67 @@ export const MIGRATIONS: string[] = [
     updated_at INTEGER NOT NULL
   );
   `,
+  `
+  -- The Family app (family.ts): the family's people. Sleep's children are its members of kind 'child', so the table
+  -- keeps the children's ids (sleeps refer to them; renaming moves those references along). user_id links an adult to
+  -- their sign-in. The wake light now drives a home device (devices.ts) instead of a Buttons button: wake_button_id is
+  -- no longer used (SQLite can't drop a column that has a reference).
+  ALTER TABLE children RENAME TO family_members;
+  ALTER TABLE family_members ADD COLUMN kind TEXT NOT NULL DEFAULT 'child' CHECK (kind IN ('child', 'adult'));
+  ALTER TABLE family_members ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+  UPDATE family_members SET wake_button_id = NULL, wake_set_by = NULL;
+
+  -- Home devices (devices.ts). A hub is a computer at home running laptop-iot/agent.mjs, with its own token. It
+  -- reports the devices it watches; every person can see and use them.
+  CREATE TABLE iot_hubs (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    last_seen_at INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  -- device_key is the device's own id (Tapo's device_id), so a device stays the same when its address or hub changes.
+  -- state is its latest reading as JSON (see LightState in devices.ts).
+  CREATE TABLE iot_devices (
+    id INTEGER PRIMARY KEY,
+    device_key TEXT NOT NULL UNIQUE,
+    hub_id INTEGER REFERENCES iot_hubs(id) ON DELETE SET NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('light')),
+    name TEXT NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    state TEXT,
+    reachable INTEGER NOT NULL DEFAULT 0,
+    seen_at INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  -- A device's history: each change of state, and when it couldn't be seen (unreachable: it didn't answer its hub;
+  -- unwatched: its hub disconnected). cause: 'app' (someone in the apps, by), 'wake' (a child's wake light) or ''
+  -- (outside the apps: the Tapo app, a switch, a schedule).
+  CREATE TABLE iot_events (
+    id INTEGER PRIMARY KEY,
+    device_id INTEGER NOT NULL REFERENCES iot_devices(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('state', 'unreachable', 'unwatched')),
+    state TEXT,
+    cause TEXT NOT NULL DEFAULT '',
+    by_user INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    child_id INTEGER REFERENCES family_members(id) ON DELETE SET NULL
+  );
+  CREATE INDEX iot_events_device ON iot_events(device_id, at);
+  -- Commands sent to a hub, so its answer can say who changed the device (the Durable Object forgets in between).
+  CREATE TABLE iot_commands (
+    id INTEGER PRIMARY KEY,
+    device_id INTEGER NOT NULL REFERENCES iot_devices(id) ON DELETE CASCADE,
+    cause TEXT NOT NULL,
+    by_user INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    child_id INTEGER REFERENCES family_members(id) ON DELETE SET NULL,
+    sent_at INTEGER NOT NULL,
+    done_at INTEGER,
+    error TEXT
+  );
+  ALTER TABLE family_members ADD COLUMN wake_device_id INTEGER REFERENCES iot_devices(id) ON DELETE SET NULL;
+  `,
 ];
 
 /** Every table with data, each after the tables it refers to (the order to import in). */
@@ -311,7 +372,7 @@ export const TABLES = [
   'users', 'api_tokens', 'conversations', 'members', 'attachments', 'messages',
   'button_machines', 'buttons', 'button_runs',
   'todo_lists', 'todo_repeats', 'todo_items', 'shopping_items',
-  'children', 'sleeps', 'cameras', 'cries', 'cry_tokens',
+  'iot_hubs', 'iot_devices', 'family_members', 'sleeps', 'cameras', 'cries', 'cry_tokens', 'iot_events', 'iot_commands',
   'oauth_clients', 'oauth_codes', 'oauth_grants', 'oauth_tokens',
   'recipes', 'recipe_versions', 'gigatron_accounts',
 ];

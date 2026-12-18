@@ -1,0 +1,84 @@
+import { authApi, request } from '../../shared/api';
+import type { LightStateLike } from '../../../server/src/lightText';
+
+export type MemberKind = 'child' | 'adult';
+
+export interface Member {
+  id: number;
+  name: string;
+  kind: MemberKind;
+  birthDate: string | null;
+  /** The sign-in of this person (adults), else null. */
+  userId: number | null;
+  createdAt: number;
+}
+
+export type MemberFields = Pick<Member, 'name' | 'kind' | 'birthDate' | 'userId'>;
+
+export interface Camera {
+  slot: 1 | 2;
+  name: string;
+  /** RTSP address with the camera's password, or '' if not set up. */
+  url: string;
+}
+
+export type LightState = LightStateLike;
+export type LightChange = Partial<{ on: boolean; brightness: number; hue: number; saturation: number; colorTemp: number }>;
+
+export interface Light {
+  id: number;
+  name: string;
+  model: string;
+  hubId: number | null;
+  hubName: string | null;
+  /** Its home helper is connected now, so what we know is current. */
+  watched: boolean;
+  /** It answered the latest reading. */
+  reachable: boolean;
+  state: LightState | null;
+  seenAt: number | null;
+  createdAt: number;
+}
+
+export interface LightEvent {
+  id: number;
+  at: number;
+  /** unreachable: it didn't answer its helper; unwatched: the helper was offline. */
+  kind: 'state' | 'unreachable' | 'unwatched';
+  state: LightState | null;
+  /** 'app': someone in the apps, 'wake': a child's wake light, '': outside the apps. */
+  cause: '' | 'app' | 'wake';
+  byName: string | null;
+  childName: string | null;
+}
+
+/** A computer at home running the home devices helper. */
+export interface Hub {
+  id: number;
+  name: string;
+  online: boolean;
+  lastSeenAt: number | null;
+  addedBy: number | null;
+  devices: number;
+  createdAt: number;
+}
+
+export const api = {
+  ...authApi,
+  members: () => request<{ members: Member[] }>('GET', '/api/family/members'),
+  addMember: (f: MemberFields) => request<{ member: Member }>('POST', '/api/family/members', f),
+  updateMember: (id: number, f: Partial<MemberFields>) => request<{ member: Member }>('PATCH', `/api/family/members/${id}`, f),
+  removeMember: (id: number) => request('DELETE', `/api/family/members/${id}`),
+  cameras: () => request<{ cameras: Camera[] }>('GET', '/api/devices/cameras'),
+  setCamera: (slot: 1 | 2, body: { name: string; url: string }) => request<{ cameras: Camera[] }>('PUT', `/api/devices/cameras/${slot}`, body),
+  lights: () => request<{ lights: Light[] }>('GET', '/api/devices/lights'),
+  setLight: (id: number, change: LightChange) => request<{ light: Light }>('POST', `/api/devices/lights/${id}`, change),
+  forgetLight: (id: number) => request('DELETE', `/api/devices/lights/${id}`),
+  lightEvents: (id: number, from: number, to: number) =>
+    request<{ events: LightEvent[]; before: LightEvent | null }>('GET', `/api/devices/lights/${id}/events?from=${from}&to=${to}`),
+  hubs: () => request<{ hubs: Hub[] }>('GET', '/api/devices/hubs'),
+  addHub: (name: string) => request<{ hub: Hub; token: string }>('POST', '/api/devices/hubs', { name }),
+  renameHub: (id: number, name: string) => request<{ hub: Hub }>('PATCH', `/api/devices/hubs/${id}`, { name }),
+  newHubToken: (id: number) => request<{ hub: Hub; token: string }>('POST', `/api/devices/hubs/${id}/token`),
+  removeHub: (id: number) => request('DELETE', `/api/devices/hubs/${id}`),
+};

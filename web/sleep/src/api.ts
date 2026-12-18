@@ -19,19 +19,20 @@ export interface Sleep {
   wakeLightAt: number | null;
 }
 
-/** A child's wake light: a Buttons button pressed once a nap has lasted afterMin minutes. */
+/** A child's wake light: a light at home (Family app → Devices) turned on once a nap has lasted afterMin minutes. */
 export interface WakeLight {
   childId: number;
-  buttonId: number;
-  buttonLabel: string;
+  deviceId: number;
+  deviceName: string;
   afterMin: number;
-  setBy: number;
+  setBy: number | null;
 }
 
-export interface WakeLightButton {
+export interface WakeLightDevice {
   id: number;
-  label: string;
-  machineName: string;
+  name: string;
+  /** Its home helper is connected now. */
+  watched: boolean;
 }
 
 export interface Camera {
@@ -61,11 +62,6 @@ export type SleepInput = { startAt: number; endAt: number | null; note?: string 
 export const api = {
   ...authApi,
   children: () => request<{ children: Child[] }>('GET', '/api/sleep/children'),
-  createChild: (body: { name: string; birthDate: string | null }) =>
-    request<{ child: Child }>('POST', '/api/sleep/children', body),
-  updateChild: (id: number, patch: { name?: string; birthDate?: string | null }) =>
-    request<{ child: Child }>('PATCH', `/api/sleep/children/${id}`, patch),
-  deleteChild: (id: number) => request('DELETE', `/api/sleep/children/${id}`),
   sleeps: (childId: number, from: number, to: number) =>
     request<{ sleeps: Sleep[] }>('GET', `/api/sleep/children/${childId}/sleeps?from=${from}&to=${to}`),
   addSleep: (childId: number, body: SleepInput) => request<{ sleep: Sleep }>('POST', `/api/sleep/children/${childId}/sleeps`, body),
@@ -76,10 +72,11 @@ export const api = {
   cryToken: () => request<{ token: CryTokenInfo | null }>('GET', '/api/sleep/cry-token'),
   newCryToken: () => request<{ secret: string; token: CryTokenInfo }>('POST', '/api/sleep/cry-token'),
   deleteCryToken: () => request('DELETE', '/api/sleep/cry-token'),
-  wakeLights: () => request<{ lights: WakeLight[]; buttons: WakeLightButton[] }>('GET', '/api/sleep/wake-lights'),
-  setWakeLight: (childId: number, body: { buttonId: number; afterMin: number } | { buttonId: null }) =>
+  wakeLights: () => request<{ lights: WakeLight[]; devices: WakeLightDevice[] }>('GET', '/api/sleep/wake-lights'),
+  setWakeLight: (childId: number, body: { deviceId: number; afterMin: number } | { deviceId: null }) =>
     request<{ lights: WakeLight[] }>('PUT', `/api/sleep/children/${childId}/wake-light`, body),
-  cameras: () => request<{ cameras: Camera[] }>('GET', '/api/sleep/cameras'),
+  // The cameras are set up in the Family app (Devices).
+  cameras: () => request<{ cameras: Camera[] }>('GET', '/api/devices/cameras'),
   setCamera: (slot: 1 | 2, body: { name: string; url: string }) =>
-    request<{ cameras: Camera[] }>('PUT', `/api/sleep/cameras/${slot}`, body),
+    request<{ cameras: Camera[] }>('PUT', `/api/devices/cameras/${slot}`, body),
 };

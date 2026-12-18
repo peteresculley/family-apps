@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Five small private family apps (Messages, To-do, Sleep, EatWell recipes, Buttons) on **one Cloudflare Worker, one
+Six small private family apps (Messages, To-do, Sleep, EatWell recipes, Buttons, Family) on **one Cloudflare Worker, one
 Durable Object with one SQLite database, one hostname, one set of accounts**. User-facing docs, deploy steps and the bot API are in `README.md`.
 
 **Design rule: web first, native only when a browser can't do it.** Every app is a PWA. An app gets an Android APK
@@ -11,7 +11,7 @@ APKs once and were dropped for this reason.
 
 ## Structure
 
-npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused; see *Old server*), `web/home`, `web/messages`, `web/todo`, `web/sleep`, `web/recipes`, `web/buttons`. Node 22.
+npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused; see *Old server*), `web/home`, `web/messages`, `web/todo`, `web/sleep`, `web/recipes`, `web/buttons`, `web/family`. Node 22.
 
 | App | URL prefix | Frontend | Server routes | DB tables |
 |---|---|---|---|---|
@@ -19,9 +19,10 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 | AI assistants (MCP) | `/mcp`, `/oauth/*`, `/.well-known/*` | consent page in `oauth.ts`; list on `web/home/` | `oauth.ts`, `mcp.ts` | `oauth_clients`, `oauth_codes`, `oauth_grants`, `oauth_tokens` |
 | Messages | `/c/` (chats `/c/<id>`) | `web/messages/` | `routes.ts`, `uploads.ts`, `webhook.ts` | `conversations`, `members`, `messages`, `attachments`, `api_tokens` |
 | To-do | `/t/` = Shopping, `/t/lists` = to-do lists (`/t/<id>`, repeating items `/t/<id>/repeating`) | `web/todo/` | `shopping.ts`, `todo.ts`, `todoRepeats.ts` | `shopping_items`, `todo_lists`, `todo_items`, `todo_repeats` |
-| Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts`, `cries.ts`, `wakeLight.ts` | `children` (+ wake light), `sleeps`, `cameras`, `cries`, `cry_tokens` |
+| Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts`, `cries.ts`, `wakeLight.ts` | `sleeps`, `cries`, `cry_tokens` (children: `family_members`, + wake light columns) |
 | EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
 | Buttons | `/b/` (`/b/computers`) | `web/buttons/` | `buttons.ts` (+ helper `laptop-buttons/agent.mjs`) | `button_machines`, `buttons`, `button_runs` |
+| Family | `/f/` = people, `/f/devices` (a light's history `/f/devices/<id>`) | `web/family/` | `family.ts`, `devices.ts` (+ helper `laptop-iot/agent.mjs`) | `family_members`, `cameras`, `iot_hubs`, `iot_devices`, `iot_events`, `iot_commands` |
 | Gigatron cart (shop) | `/api/gigatron/*` only (no frontend; used by the MCP tools) | none | `gigatron.ts` | `gigatron_accounts` |
 
 ### Server (`worker/src/`, Cloudflare Worker + Durable Object, Hono)
@@ -87,25 +88,44 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   service (`--install`, with only `SITE` configured) and listens on `127.0.0.1:47811`; the Computers page
   (`web/buttons/src/helper.ts`, only after a tap, like the camera relay) makes a token and POSTs it to `/setup`. The
   helper answers only `Origin` = its `SITE` (+ local dev) and `Host` = 127.0.0.1/localhost; keep both checks.
-- `wakeLight.ts`: a child's wake light. The alarm presses a Buttons button (`press` returned by
-  `registerButtonRoutes`) once a nap has lasted `wake_after_min`, as the person who chose it (`wake_set_by`); once per
-  sleep (`sleeps.wake_pressed_at`), not for night sleeps, not more than 15 min late. The bulb side is a Buttons script,
-  `laptop-buttons/tapo-light.mjs` (Tapo local KLAP protocol, no dependencies, settings in `tapo.json` beside it).
+- `family.ts`: the family's people (`family_members`, kind `child`/`adult`, an adult optionally linked to a `users` row).
+  It is the old `children` table renamed (ids kept): Sleep's children are its `kind = 'child'` rows, added and edited
+  only here (`/api/sleep/children` is read-only). Everyone edits; OAuth reads only. Events `family.changed` +
+  `sleep.changed`.
+- `devices.ts`: the Family app's Devices. The two `cameras` (moved from sleep.ts; `GET /api/sleep/cameras` stays for
+  old pages), and home devices watched by a hub: a computer at home running `laptop-iot/agent.mjs` (`npm run iot`), which
+  connects out to the WebSocket `/api/devices/agent` (tag `iot`) with its token (`pmi_…`, valid nowhere else). It reads
+  its Tapo bulbs every 30 s and sends `devices` (key = the bulb's `device_id`, state) only when something changed;
+  each change becomes an `iot_events` row (`state`/`unreachable`/`unwatched`, a hub gone < 2 min with nothing changed
+  leaves no gap). The server only ever sends `{type:'set', cmdId, key, state}` with on/brightness/hue+saturation/
+  colorTemp; the helper re-checks the key and values. Keep it that way. `iot_commands` remembers who sent a command
+  (the DO forgets), so the `done` answer's state is recorded with its cause (`app` + user, `wake` + child, or `''`
+  = outside the apps). `POST /api/devices/lights/:id` waits up to 10 s for that answer (in-memory waiter; fine, the
+  request keeps the DO awake). Hubs and devices are shared by everyone; lights are open to OAuth (MCP `list_lights`,
+  `set_light`, `light_history`), hubs and cameras are not. The Tapo account and bulb addresses never reach the
+  server: the Devices page posts them to the helper's local port (`/tapo`), like the token (`/setup`); same Origin/Host
+  checks as the Buttons helper (port 47812). `laptop-iot/tapo.mjs` is the Tapo local KLAP protocol.
+- `wakeLight.ts`: a child's wake light. The alarm sends a light (`sendLight` returned by `registerDeviceRoutes`)
+  `WAKE_COLOUR` once a nap has lasted `wake_after_min` (`family_members.wake_device_id`); once per sleep
+  (`sleeps.wake_pressed_at`), not for night sleeps, not more than 15 min late, retried while the hub is offline.
+  (`family_members.wake_button_id` is left over from when it pressed a Buttons button; unused.)
 - `server/src/sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
+- `server/src/lightText.ts`: colour names and descriptions of a light's state, for the MCP tools and `web/family`.
 - `store.ts`: shared helpers (`HttpError`, `now`, `personIds`), accounts and tokens.
 - `admin.ts`: account administration and backups over `POST /api/admin/<command>` with the `ADMIN_TOKEN` secret, for
   `scripts/admin.mjs` (`npm run admin`; `--live` for the real site, settings in `worker/.admin.env`).
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.
 - Tests: `worker/test/` (vitest in the Workers runtime; `harness.ts` has the fakes for everything on the internet), and
-  `helper.node.test.ts`, which runs the real Buttons helper against a local copy. Run with `npm test` from the root.
+  `helper.node.test.ts`, which runs the real Buttons and home devices helpers (the latter against a fake Tapo bulb)
+  against a local copy. Family and Devices tests are in `family.test.ts`. Run with `npm test` from the root.
 
 ### Old server (`server/`)
-Not used any more; it goes away once the move to Cloudflare has settled. Until then `recipeText.ts`, `sleepDays.ts` and
-`localTime.ts` in `server/src/` are shared with `worker/` and `web/`.
+Not used any more; it goes away once the move to Cloudflare has settled. Until then `recipeText.ts`, `sleepDays.ts`,
+`lightText.ts` and `localTime.ts` in `server/src/` are shared with `worker/` and `web/`.
 
 ### Frontends (`web/`, React + Vite PWAs)
 - Each app's `vite.config.ts` calls `appConfig()` from `web/shared/vite.ts` with its `base` (= prefix = PWA
-  scope, so each installs as its own PWA) and dev port: messages 5173, todo 5174, sleep 5175, recipes 5176, buttons 5177.
+  scope, so each installs as its own PWA) and dev port: messages 5173, todo 5174, sleep 5175, recipes 5176, buttons 5177, family 5178.
 - `web/shared/`: API client + sign-in redirect (`api.ts`), shrinking pictures (`pictures.ts`), WebSocket live updates (`live.ts`), tiny router and
   store, `Dialog`/`Menu` components, `base.css`.
 - Each app has `src/api.ts`, `src/store.ts`, `src/App.tsx` and `src/pages/`.
@@ -127,7 +147,7 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
 - Native code in `android/app/src/main/java/family/apps/`: `MainActivity` (downloads), `RtspPlayerPlugin` +
   `RtspPlayerActivity` (Media3 RTSP player, one or two streams stacked). `CryListenerService` + `CryListenerPlugin` (Sleep flavor only, via `@bool/cry_listener`):
   reads the Tapo app's crying notifications and POSTs them to `/api/sleep/cries` with the person's cry token. The two camera addresses are stored on the
-  server (`/api/sleep/cameras`, not available to OAuth/MCP since they hold passwords) and cached in localStorage. The web side detects the app via `web/shared/native.ts`;
+  server (`/api/devices/cameras`, set in the Family app; not available to OAuth/MCP since they hold passwords) and cached in localStorage. The web side detects the app via `web/shared/native.ts`;
   keep plugin method signatures stable, since installed APKs only change when someone reinstalls.
 
 ### Cameras in a computer's browser (`laptop-cameras/`, not an npm workspace)
@@ -150,7 +170,7 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
   and npm scripts, no Linux-only tools like `rsync`. `.gitattributes` keeps every checkout LF; don't remove it.
 - `npm run build` builds all frontends and gathers them for the Worker. `npm run dev:server` then runs it all at
   http://localhost:8787 (wrangler dev), with data in `worker/.wrangler/`.
-- Dev: `npm run dev:server` plus `dev:messages` / `dev:todo` / `dev:sleep`.
+- Dev: `npm run dev:server` plus `dev:messages` / `dev:todo` / `dev:sleep` / `dev:family` / ….
 - Type-check the server: `npm run check -w worker`. A frontend: `npx tsc --noEmit -p web/<app>`.
 
 ## Working together

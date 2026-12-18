@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Dialog } from '../../../shared/Dialog';
-import { saveCamera, useStore } from '../store';
+import { Dialog } from '../../shared/Dialog';
+import { saveCamera, useStore } from './store';
 
 const validUrl = (url: string) => !url.trim() || /^rtsp:\/\/\S+$/i.test(url.trim());
 

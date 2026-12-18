@@ -536,12 +536,12 @@ describe('sleep', () => {
     const p = await login('peter');
     const res = await app.inject({
       method: 'POST',
-      url: '/api/sleep/children',
+      url: '/api/family/members',
       headers: p,
-      payload: { name: 'Ada', birthDate: '2025-03-01' },
+      payload: { name: 'Ada', kind: 'child', birthDate: '2025-03-01' },
     });
     expect(res.statusCode).toBe(201);
-    return { p, child: res.json().child };
+    return { p, child: res.json().member };
   }
 
   it('shows every child to every person, but not to bots', async () => {
@@ -551,7 +551,7 @@ describe('sleep', () => {
     expect((await app.inject({ url: '/api/sleep/children', headers: w })).json().children).toHaveLength(1);
     const token = await srv.createApiToken(ids.bot, null);
     expect((await app.inject({ url: '/api/sleep/children', headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(403);
-    const bad = await app.inject({ method: 'POST', url: '/api/sleep/children', headers: w, payload: { name: 'X', birthDate: '1st May' } });
+    const bad = await app.inject({ method: 'POST', url: '/api/family/members', headers: w, payload: { name: 'X', kind: 'child', birthDate: '1st May' } });
     expect(bad.statusCode).toBe(400);
     expect((await app.inject({ url: '/api/sleep/children/999/sleeps', headers: w })).statusCode).toBe(404);
   });
@@ -590,19 +590,19 @@ describe('sleep', () => {
     await app.inject({ method: 'DELETE', url: `/api/sleep/sleeps/${night.id}`, headers: p });
     expect((await app.inject({ url, headers: p })).json().sleeps).toHaveLength(1);
 
-    await app.inject({ method: 'DELETE', url: `/api/sleep/children/${child.id}`, headers: p });
+    await app.inject({ method: 'DELETE', url: `/api/family/members/${child.id}`, headers: p });
     expect(await sql.get('SELECT COUNT(*) AS n FROM sleeps')).toEqual({ n: 0 });
   });
 
   it('shares the two camera addresses between people, but not with bots', async () => {
     const p = await login('peter');
     const w = await login('wife');
-    const cams = async (h: object) => (await app.inject({ url: '/api/sleep/cameras', headers: h })).json().cameras;
+    const cams = async (h: object) => (await app.inject({ url: '/api/devices/cameras', headers: h })).json().cameras;
     expect(await cams(w)).toEqual([
       { slot: 1, name: 'Camera 1', url: '' },
       { slot: 2, name: 'Camera 2', url: '' },
     ]);
-    const put = (slot: number, payload: object) => app.inject({ method: 'PUT', url: `/api/sleep/cameras/${slot}`, headers: p, payload });
+    const put = (slot: number, payload: object) => app.inject({ method: 'PUT', url: `/api/devices/cameras/${slot}`, headers: p, payload });
     expect((await put(2, { name: ' Ada ', url: 'rtsp://u:pw@192.168.1.20:554/s1 ' })).statusCode).toBe(200);
     expect((await cams(w))[1]).toEqual({ slot: 2, name: 'Ada', url: 'rtsp://u:pw@192.168.1.20:554/s1' });
     expect((await put(2, { name: 'Ada', url: 'http://x' })).statusCode).toBe(400);
@@ -610,7 +610,9 @@ describe('sleep', () => {
     expect((await put(3, { name: 'X', url: '' })).statusCode).toBe(404);
     expect((await put(2, { name: 'Ada', url: '' })).json().cameras[1]).toEqual({ slot: 2, name: 'Ada', url: '' });
     const bot = { authorization: `Bearer ${await srv.createApiToken(ids.bot, null)}` };
-    expect((await app.inject({ url: '/api/sleep/cameras', headers: bot })).statusCode).toBe(403);
+    expect((await app.inject({ url: '/api/devices/cameras', headers: bot })).statusCode).toBe(403);
+    // Sleep pages from before the move still read them.
+    expect((await app.inject({ url: '/api/sleep/cameras', headers: w })).json().cameras[1].name).toBe('Ada');
   });
 
   it('tells the other parent live when something changes', async () => {
@@ -625,8 +627,8 @@ describe('sleep', () => {
 describe('cries', () => {
   async function setup() {
     const p = await login('peter');
-    await app.inject({ method: 'PUT', url: '/api/sleep/cameras/1', headers: p, payload: { name: 'Room', url: '' } });
-    await app.inject({ method: 'PUT', url: '/api/sleep/cameras/2', headers: p, payload: { name: "Ada's room", url: '' } });
+    await app.inject({ method: 'PUT', url: '/api/devices/cameras/1', headers: p, payload: { name: 'Room', url: '' } });
+    await app.inject({ method: 'PUT', url: '/api/devices/cameras/2', headers: p, payload: { name: "Ada's room", url: '' } });
     const made = await app.inject({ method: 'POST', url: '/api/sleep/cry-token', headers: p });
     expect(made.statusCode).toBe(201);
     const cry = { authorization: `Bearer ${made.json().secret}` };
@@ -668,7 +670,7 @@ describe('cries', () => {
 
   it("tells the camera player since when the chosen child is asleep", async () => {
     const p = await login('peter');
-    const child = (await app.inject({ method: 'POST', url: '/api/sleep/children', headers: p, payload: { name: 'Ada' } })).json().child;
+    const child = (await app.inject({ method: 'POST', url: '/api/family/members', headers: p, payload: { name: 'Ada', kind: 'child' } })).json().member;
     const poll = async (q: string) => (await app.inject({ url: `/api/sleep/cries?since=0${q}`, headers: p })).json();
     expect(await poll('')).not.toHaveProperty('asleepSince');
     expect((await poll(`&child=${child.id}`)).asleepSince).toBe(null);
@@ -877,7 +879,7 @@ describe('AI assistants (OAuth + MCP)', () => {
     const t = await tokensFor();
     expect((await app.inject({ url: '/api/me', headers: { authorization: `Bearer ${t.access_token}` } })).json().user.username).toBe('peter');
     // Camera addresses hold the cameras' passwords: not for AI assistants.
-    expect((await app.inject({ url: '/api/sleep/cameras', headers: { authorization: `Bearer ${t.access_token}` } })).statusCode).toBe(403);
+    expect((await app.inject({ url: '/api/devices/cameras', headers: { authorization: `Bearer ${t.access_token}` } })).statusCode).toBe(403);
     // Nor can they make a cry token (it would outlive the connection), but they can read the cries.
     expect((await app.inject({ method: 'POST', url: '/api/sleep/cry-token', headers: { authorization: `Bearer ${t.access_token}` } })).statusCode).toBe(403);
     expect((await app.inject({ url: '/api/sleep/cries', headers: { authorization: `Bearer ${t.access_token}` } })).statusCode).toBe(200);
@@ -977,7 +979,7 @@ describe('AI assistants (OAuth + MCP)', () => {
     expect(shop.history).toEqual([{ text: 'coffee', labels: ['Aldi'], times: 2 }]);
 
     // Sleep.
-    await sql.run("INSERT INTO children (name, created_at) VALUES ('Ada', 0)");
+    await sql.run("INSERT INTO family_members (name, created_at) VALUES ('Ada', 0)");
     const asleep = await call(peter, 'log_fell_asleep', { minutes_ago: 30 });
     expect(asleep).toMatchObject({ child: 'Ada', state: 'asleep', for: '30m' });
     expect((await call(peter, 'log_fell_asleep', {})).error).toMatch(/Already asleep/);
@@ -1315,64 +1317,5 @@ describe('buttons', () => {
     expect((await app.inject({ method: 'DELETE', url: `/api/buttons/machines/${machine.id}`, headers: p })).statusCode).toBe(200);
     expect(await again.closed).toBe(4401);
     expect((await list(p)).machines).toEqual([]);
-  });
-
-  it("presses a child's wake light button once a nap has lasted long enough, unless they woke up first", async () => {
-    const { p, w, machine, token } = await setup();
-    const agent = await fakeAgent(token, ['Wake light.mjs']);
-    await expect.poll(() => agent.got.find((m) => m.type === 'welcome')).toBeTruthy();
-    const button = (
-      await app.inject({ method: 'POST', url: '/api/buttons', headers: p, payload: { machineId: machine.id, script: 'Wake light.mjs', label: 'Wake light' } })
-    ).json().button;
-    const child = (await app.inject({ method: 'POST', url: '/api/sleep/children', headers: p, payload: { name: 'Christina' } })).json().child;
-
-    // Only a button the person can see; the wife sees none (it isn't shared).
-    const lights = (h: object) => app.inject({ url: '/api/sleep/wake-lights', headers: h }).then((r) => r.json());
-    expect((await lights(w)).buttons).toEqual([]);
-    expect((await lights(p)).buttons).toEqual([{ id: button.id, label: 'Wake light', machineName: 'Laptop' }]);
-    const set = (payload: object, h: object = p) =>
-      app.inject({ method: 'PUT', url: `/api/sleep/children/${child.id}/wake-light`, headers: h, payload });
-    expect((await set({ buttonId: button.id, afterMin: 75 }, w)).statusCode).toBe(400);
-    expect((await set({ buttonId: button.id, afterMin: 2 })).statusCode).toBe(400);
-    expect((await set({ buttonId: button.id, afterMin: 75 })).json().lights).toEqual([
-      { childId: child.id, buttonId: button.id, buttonLabel: 'Wake light', afterMin: 75, setBy: ids.peter },
-    ]);
-
-    const runs = () => agent.got.filter((m) => m.type === 'run');
-    const at = (day: Parts, h: number, m = 0) => fromLocal(day.year, day.month, day.day, h, m, 0, TZ);
-    const yesterday = localParts(Date.now() - 86_400_000, TZ);
-    const MIN = 60_000;
-    const sleep = async (startAt: number, endAt: number | null = null) =>
-      (await app.inject({ method: 'POST', url: `/api/sleep/children/${child.id}/sleeps`, headers: p, payload: { startAt, endAt } })).json().sleep;
-    const wake = (s: any, endAt: number) => app.inject({ method: 'PATCH', url: `/api/sleep/sleeps/${s.id}`, headers: p, payload: { endAt } });
-    const sleeps = async () =>
-      (await app.inject({ url: `/api/sleep/children/${child.id}/sleeps?from=${at(yesterday, 0)}&to=${Date.now() + MIN}`, headers: p })).json().sleeps;
-
-    // A nap: nothing while turned off, nor at 74 minutes; pressed at 75, and only once.
-    const nap = await sleep(at(yesterday, 13));
-    expect((await set({ buttonId: null })).json().lights).toEqual([]);
-    await wakeLights(nap.startAt + 75 * MIN);
-    await set({ buttonId: button.id, afterMin: 75 });
-    await wakeLights(nap.startAt + 74 * MIN);
-    await wakeLights(nap.startAt + 75 * MIN);
-    await expect.poll(() => runs().length).toBe(1);
-    expect(runs()[0].script).toBe('Wake light.mjs');
-    expect((await sleeps())[0].wakeLightAt).toBe(nap.startAt + 75 * MIN);
-    agent.send({ type: 'done', runId: runs()[0].runId, exitCode: 0, output: '' });
-    await wakeLights(nap.startAt + 76 * MIN);
-    await wake(nap, at(yesterday, 14, 30));
-
-    // Woke up early: nothing.
-    const early = await sleep(at(yesterday, 15), at(yesterday, 15, 40));
-    await wakeLights(early.startAt + 75 * MIN);
-    // Long past the due time (the computer was offline, say): nothing.
-    const late = await sleep(at(yesterday, 16));
-    await wakeLights(late.startAt + 91 * MIN);
-    await wake(late, at(yesterday, 18));
-    // Night sleep: nothing.
-    const night = await sleep(at(yesterday, 20));
-    await wakeLights(night.startAt + 75 * MIN);
-    await new Promise((r) => setTimeout(r, 200));
-    expect(runs()).toHaveLength(1);
   });
 });

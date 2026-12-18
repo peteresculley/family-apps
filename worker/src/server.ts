@@ -63,8 +63,11 @@ export class FamilyServer extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
-    if (!this.ctx.getTags(ws).includes('agent')) return; // apps only listen; they send through the API
-    this.parts.buttons.onMessage(ws, data);
+    // Apps only listen; they send through the API.
+    const tags = this.ctx.getTags(ws);
+    if (tags.includes('agent')) this.parts.buttons.onMessage(ws, data);
+    else if (tags.includes('iot')) this.parts.devices.onMessage(ws, data);
+    else return;
     await this.schedule();
   }
 
@@ -74,8 +77,10 @@ export class FamilyServer extends DurableObject<Env> {
     } catch {
       // closed already
     }
-    if (!this.ctx.getTags(ws).includes('agent')) return;
-    this.parts.buttons.onClose(ws);
+    const tags = this.ctx.getTags(ws);
+    if (tags.includes('agent')) this.parts.buttons.onClose(ws);
+    else if (tags.includes('iot')) this.parts.devices.onClose(ws);
+    else return;
     await this.schedule();
   }
 
@@ -89,6 +94,7 @@ export class FamilyServer extends DurableObject<Env> {
     const jobs: Record<string, () => void> = {
       'sign-ins': () => this.services.hub.closeExpired(t),
       buttons: () => this.parts.buttons.tick(t),
+      devices: () => this.parts.devices.tick(t),
       'wake light': () => this.parts.wakeLight.tick(t),
       daily: () => this.daily(t),
     };
@@ -120,7 +126,7 @@ export class FamilyServer extends DurableObject<Env> {
       // A failed daily run is tried again in a while, not only tomorrow.
       const midnight = fromLocal(p.year, p.month, p.day + 1, 0, 0, 2, this.services.tz);
       const daily = this.db.getMeta('daily') === localDate(t, this.services.tz) ? midnight : t + 60_000;
-      at = Math.min(daily, this.services.hub.nextExpiry(), this.parts.buttons.next(), this.parts.wakeLight.next(t));
+      at = Math.min(daily, this.services.hub.nextExpiry(), this.parts.buttons.next(), this.parts.devices.next(), this.parts.wakeLight.next(t));
     }
     if (at === this.alarmAt) return;
     this.alarmAt = at;

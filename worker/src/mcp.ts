@@ -6,6 +6,7 @@ import { type App, type Ctx, type Services } from './http.js';
 import { resourceMetadataUrl } from './oauth.js';
 import { ingredientLine, renderStep, type Ingredient, type Step } from '../../server/src/recipeText.js';
 import { fromLocal, localDateTime, localParts } from '../../server/src/localTime.js';
+import { COLOURS, describeLight } from '../../server/src/lightText.js';
 import { dayStats, isNight, lastDays, windowStart } from '../../server/src/sleepDays.js';
 import type { UserRow } from './store.js';
 
@@ -135,7 +136,7 @@ function buildServer(api: Api, me: UserRow, tz: string) {
       jsonSchemaValidator: noElicitation,
       instructions:
         `Family apps for ${me.display_name}: Messages (family chat), To-do (the family shopping list, plus shared and ` +
-        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes) and Gigatron (the person's cart at the gigatron.rs electronics shop). You act as ${me.display_name}. Times are local (${tz}); every result ` +
+        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes), Family (the family members and the smart lights at home) and Gigatron (the person's cart at the gigatron.rs electronics shop). You act as ${me.display_name}. Times are local (${tz}); every result ` +
         `includes "now". Lists, items, children and chats can be named instead of using ids.`,
     },
   );
@@ -797,6 +798,91 @@ function buildServer(api: Api, me: UserRow, tz: string) {
     tool(async ({ sleep_id }: { sleep_id: number }) => {
       await api('DELETE', `/api/sleep/sleeps/${sleep_id}`);
       return { deleted: sleep_id };
+    }),
+  );
+
+  // ----- Family and home devices (the Family app) -----
+
+  server.registerTool(
+    'list_family',
+    { title: 'List the family', description: 'The family members (adults and children) in the Family app.', annotations: READ },
+    tool(async () => ({
+      family: ((await api('GET', '/api/family/members')).members as any[]).map((m) => ({ id: m.id, name: m.name, kind: m.kind, birthDate: m.birthDate })),
+    })),
+  );
+
+  const lights = async () => (await api('GET', '/api/devices/lights')).lights as any[];
+  async function findLight(q: string | undefined) {
+    const all = await lights();
+    if (q === undefined) {
+      if (all.length === 1) return all[0];
+      throw new ToolError(all.length ? `Which light? ${all.map((l) => l.name).join(', ')}` : 'No lights are set up in the Family app yet.');
+    }
+    return pick(all, q, (l) => l.id, (l) => [l.name], 'light');
+  }
+  const lightOut = (l: any) => ({
+    id: l.id,
+    name: l.name,
+    now: !l.watched ? 'unknown: its home helper is offline' : !l.reachable ? 'not answering (switched off at the wall?)' : describeLight(l.state),
+    lastReading: fmt(l.seenAt),
+  });
+  const lightArg = z.string().optional().describe('Light name or id (can be left out if there is only one)');
+
+  server.registerTool(
+    'list_lights',
+    { title: 'List lights', description: 'The smart lights at home and what each is set to now.', annotations: READ },
+    tool(async () => ({ now: nowLine(), lights: (await lights()).map(lightOut) })),
+  );
+
+  server.registerTool(
+    'set_light',
+    {
+      title: 'Set a light',
+      description:
+        'Turn a smart light at home on or off, or change its brightness or colour. Giving a brightness or colour also ' +
+        'turns it on. Colours: ' + Object.keys(COLOURS).join(', ') + '; or a white by kelvin (2500 warm – 6500 cool).',
+      inputSchema: {
+        light: lightArg,
+        on: z.boolean().optional(),
+        brightness: z.number().int().min(1).max(100).optional().describe('Percent'),
+        colour: z.enum(Object.keys(COLOURS) as [string, ...string[]]).optional(),
+        white_kelvin: z.number().int().min(2500).max(6500).optional(),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { light?: string; on?: boolean; brightness?: number; colour?: string; white_kelvin?: number }) => {
+      const l = await findLight(a.light);
+      const change: Record<string, unknown> = {};
+      if (a.colour) Object.assign(change, COLOURS[a.colour]);
+      if (a.white_kelvin) change.colorTemp = a.white_kelvin;
+      if (a.brightness) change.brightness = a.brightness;
+      change.on = a.on ?? true;
+      const { light } = await api('POST', `/api/devices/lights/${l.id}`, change);
+      return lightOut(light);
+    }),
+  );
+
+  server.registerTool(
+    'light_history',
+    {
+      title: 'Light history',
+      description: 'When a smart light was turned on or off or changed, and by whom, over the last few days.',
+      inputSchema: { light: lightArg, days: z.number().int().min(1).max(14).default(1) },
+      annotations: READ,
+    },
+    tool(async ({ light, days }: { light?: string; days: number }) => {
+      const l = await findLight(light);
+      const from = Date.now() - days * 86_400_000;
+      const { events, before } = await api('GET', `/api/devices/lights/${l.id}/events?from=${from}&to=${Date.now() + 60_000}`);
+      const what = (e: any) =>
+        e.kind === 'unwatched' ? 'not watched (the home helper was offline)' : e.kind === 'unreachable' ? 'not answering' : describeLight(e.state);
+      const by = (e: any) => (e.cause === 'wake' ? `wake light${e.childName ? ` for ${e.childName}` : ''}` : e.cause === 'app' ? (e.byName ?? 'the apps') : 'outside the apps');
+      return {
+        now: nowLine(),
+        light: l.name,
+        atStart: before ? what(before) : 'unknown',
+        changes: (events as any[]).map((e) => ({ at: fmt(e.at), now: what(e), ...(e.kind === 'state' && { by: by(e) }) })),
+      };
     }),
   );
 

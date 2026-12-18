@@ -84,6 +84,7 @@ async function enter(me: User) {
   stopLive = startLive({
     onEvent: (evt) => {
       if (evt.type === 'sleep.changed') void refresh(evt.childId);
+      if (evt.type === 'family.changed') void refresh();
       if (evt.type === 'cameras.changed') void loadCameras().catch(() => {});
       if (evt.type === 'cries.changed') {
         if (evt.cry) hear([evt.cry]);
@@ -177,31 +178,15 @@ export const addSleep = (childId: number, body: SleepInput) => attempt(() => api
 export const updateSleep = (id: number, patch: Partial<SleepInput>) => attempt(() => api.updateSleep(id, patch));
 export const deleteSleep = (id: number) => attempt(() => api.deleteSleep(id));
 
-export async function createChild(name: string, birthDate: string | null) {
-  const { child } = await api.createChild({ name, birthDate });
-  set((s) => ({ children: [...s.children.filter((c) => c.id !== child.id), child] }));
-  selectChild(child.id);
-}
-
-export async function updateChild(id: number, patch: { name?: string; birthDate?: string | null }) {
-  const { child } = await api.updateChild(id, patch);
-  set((s) => ({ children: s.children.map((c) => (c.id === id ? child : c)) }));
-}
-
 export async function loadWakeLights() {
-  const { lights, buttons } = await api.wakeLights();
+  const { lights, devices } = await api.wakeLights();
   set({ wakeLights: lights });
-  return buttons;
+  return devices;
 }
 
-export async function setWakeLight(childId: number, light: { buttonId: number; afterMin: number } | null) {
-  const { lights } = await api.setWakeLight(childId, light ?? { buttonId: null });
+export async function setWakeLight(childId: number, light: { deviceId: number; afterMin: number } | null) {
+  const { lights } = await api.setWakeLight(childId, light ?? { deviceId: null });
   set({ wakeLights: lights });
-}
-
-export async function deleteChild(id: number) {
-  await api.deleteChild(id);
-  await refresh();
 }
 
 function useCameras(cameras: Camera[]) {
@@ -225,10 +210,6 @@ export async function loadCameras() {
   if (old && cameras.every((c) => !c.url)) ({ cameras } = await api.setCamera(1, { name: cameras[0].name, url: old }));
   localStorage.removeItem(OLD_URL_KEY);
   useCameras(cameras);
-}
-
-export async function saveCamera(slot: 1 | 2, body: { name: string; url: string }) {
-  useCameras((await api.setCamera(slot, body)).cameras);
 }
 
 export const clearError = () => set({ error: null });

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const out = path.join(root, 'worker', 'public');
-const APPS = { home: '', messages: 'c', todo: 't', sleep: 's', recipes: 'r', buttons: 'b' };
+const APPS = { home: '', messages: 'c', todo: 't', sleep: 's', recipes: 'r', buttons: 'b', family: 'f' };
 
 fs.rmSync(out, { recursive: true, force: true });
 for (const [app, prefix] of Object.entries(APPS)) {

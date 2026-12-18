@@ -1,0 +1,116 @@
+import { ApiError, goToLogin, signOut, type User } from '../../shared/api';
+import { startLive } from '../../shared/live';
+import { createStore } from '../../shared/store';
+import { api, type Camera, type Hub, type Light, type LightChange, type Member, type MemberFields } from './api';
+
+interface State {
+  phase: 'loading' | 'ready';
+  me: User | null;
+  /** Everyone with a sign-in (not bots), to link adults to. */
+  people: User[];
+  members: Member[];
+  lights: Light[];
+  hubs: Hub[];
+  cameras: Camera[];
+  /** Lights waiting for their helper's answer. */
+  busy: number[];
+  connected: boolean;
+  error: string | null;
+}
+
+export const store = createStore<State>({
+  phase: 'loading',
+  me: null,
+  people: [],
+  members: [],
+  lights: [],
+  hubs: [],
+  cameras: [],
+  busy: [],
+  connected: false,
+  error: null,
+});
+export const useStore = store.use;
+const set = store.set;
+
+let stopLive: (() => void) | null = null;
+
+export async function boot() {
+  try {
+    const { user } = await api.me();
+    const [{ users }] = await Promise.all([api.users(), loadMembers(), loadDevices(), loadCameras()]);
+    set({ phase: 'ready', me: user, people: users.filter((u) => !u.isBot) });
+    stopLive?.();
+    stopLive = startLive({
+      onEvent: (evt) => {
+        if (evt.type === 'family.changed') void loadMembers().catch(() => {});
+        if (evt.type === 'devices.changed') void loadDevices().catch(() => {});
+        if (evt.type === 'cameras.changed') void loadCameras().catch(() => {});
+      },
+      onReconnect: () => void Promise.all([loadMembers(), loadDevices(), loadCameras()]).catch(() => {}),
+      onStatus: (connected) => set({ connected }),
+      onUnauthorized: () => void boot(),
+    });
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) goToLogin();
+    else setTimeout(boot, 3000); // offline or server down: keep trying
+  }
+}
+
+export function logout() {
+  stopLive?.();
+  stopLive = null;
+  void signOut();
+}
+
+export const showError = (e: unknown) => set({ error: e instanceof Error ? e.message : String(e) });
+export const clearError = () => set({ error: null });
+
+export async function loadMembers() {
+  set({ members: (await api.members()).members });
+}
+
+export async function loadDevices() {
+  const [{ lights }, { hubs }] = await Promise.all([api.lights(), api.hubs()]);
+  set({ lights, hubs });
+}
+
+export async function loadCameras() {
+  set({ cameras: (await api.cameras()).cameras });
+}
+
+export async function saveMember(id: number | null, f: MemberFields) {
+  if (id === null) await api.addMember(f);
+  else await api.updateMember(id, f);
+  await loadMembers();
+}
+
+export async function removeMember(id: number) {
+  await api.removeMember(id);
+  await loadMembers();
+}
+
+export async function saveCamera(slot: 1 | 2, body: { name: string; url: string }) {
+  set({ cameras: (await api.setCamera(slot, body)).cameras });
+}
+
+/** Changes a light, showing the change at once; the helper's answer (or why not) follows. */
+export async function changeLight(l: Light, change: LightChange) {
+  set((s) => ({
+    busy: [...s.busy, l.id],
+    lights: s.lights.map((x) => (x.id === l.id && x.state ? { ...x, state: { ...x.state, ...withMode(change) } } : x)),
+  }));
+  try {
+    const { light } = await api.setLight(l.id, change);
+    set((s) => ({ lights: s.lights.map((x) => (x.id === l.id ? light : x)) }));
+  } catch (e) {
+    showError(e);
+    await loadDevices().catch(() => {});
+  } finally {
+    set((s) => ({ busy: s.busy.filter((id) => id !== l.id) }));
+  }
+}
+
+/** A colour clears the white and the other way round, as on the bulb. */
+const withMode = (c: LightChange) =>
+  c.hue !== undefined ? { ...c, colorTemp: null } : c.colorTemp !== undefined ? { ...c, hue: null, saturation: null } : c;

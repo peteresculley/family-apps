@@ -6,14 +6,17 @@ import { isNativeApp } from '../../shared/native';
 import { playCameras } from './camera';
 import { ChildPager } from './ChildPager';
 import { viewer } from './laptopPlayer';
-import { CameraDialog } from './pages/CameraDialog';
 import { CameraView } from './pages/CameraView';
 import { LaptopCamerasDialog } from './pages/LaptopCamerasDialog';
 import { CryAlertsDialog, keepCryAlertsAddress } from './pages/CryAlertsDialog';
-import { ChildDialog } from './pages/ChildDialog';
 import { Today } from './pages/Today';
 import { Trends } from './pages/Trends';
-import { clearError, deleteChild, logout, selectChild, useStore } from './store';
+import { WakeLightDialog } from './pages/WakeLightDialog';
+import { clearError, logout, selectChild, useStore } from './store';
+
+/** Children and cameras are set up in the Family app. */
+const FAMILY = '/f/';
+const DEVICES = '/f/devices';
 
 export function App() {
   const phase = useStore((s) => s.phase);
@@ -42,13 +45,13 @@ function Main() {
   const childId = useStore((s) => s.childId);
   const connected = useStore((s) => s.connected);
   const path = usePath();
-  const [dialog, setDialog] = useState<'add' | 'edit' | 'camera' | 'cries' | 'laptop' | null>(null);
+  const [dialog, setDialog] = useState<'wake' | 'cries' | 'laptop' | null>(null);
   const child = children.find((c) => c.id === childId);
   const cameras = useStore((s) => s.cameras);
   const cameraAvailable = useStore((s) => s.cameraAvailable);
   const watching = viewer.use((v) => v.open);
   // A camera without an address opens the settings instead.
-  const watch = (cams: typeof cameras) => playCameras(cams, childId).catch(() => setDialog('camera'));
+  const watch = (cams: typeof cameras) => playCameras(cams, childId).catch(() => location.assign(DEVICES));
   // Signed in: make sure crying alerts send to this site's address (e.g. after a move to a new domain).
   useEffect(() => void keepCryAlertsAddress(), []);
 
@@ -81,16 +84,14 @@ function Main() {
             items={[
               ...cameras.map((c) => ({ label: c.name, onClick: () => watch([c]) })),
               { label: 'Both', onClick: () => watch(cameras) },
-              { label: 'Camera settings', onClick: () => setDialog('camera') },
+              { label: 'Camera settings', onClick: () => location.assign(DEVICES) },
             ]}
           />
         )}
         <Menu
           items={[
-            ...(child
-              ? [{ label: `Edit ${child.name}`, onClick: () => setDialog('edit') }]
-              : []),
-            { label: 'Add a child', onClick: () => setDialog('add') },
+            ...(child ? [{ label: `Wake light for ${child.name}`, onClick: () => setDialog('wake') }] : []),
+            { label: 'Children (Family app)', onClick: () => location.assign(FAMILY) },
             { label: 'Crying alerts', onClick: () => setDialog('cries') },
             ...(isNativeApp ? [] : [{ label: 'Cameras on this computer', onClick: () => setDialog('laptop') }]),
             { label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() },
@@ -116,29 +117,17 @@ function Main() {
       ) : (
         <main className="content">
           <div className="welcome">
-            <p>Add a child to start tracking their sleep.</p>
-            <button className="primary" onClick={() => setDialog('add')}>
-              Add a child
-            </button>
+            <p>Add the children in the Family app to start tracking their sleep.</p>
+            <a className="primary" href={FAMILY}>
+              Open Family
+            </a>
           </div>
         </main>
       )}
-      {dialog === 'add' && <ChildDialog onClose={() => setDialog(null)} />}
-      {dialog === 'camera' && <CameraDialog onClose={() => setDialog(null)} />}
+      {dialog === 'wake' && child && <WakeLightDialog child={child} onClose={() => setDialog(null)} />}
       {dialog === 'cries' && <CryAlertsDialog onClose={() => setDialog(null)} />}
       {dialog === 'laptop' && <LaptopCamerasDialog onClose={() => setDialog(null)} />}
       {watching && <CameraView options={watching} />}
-      {dialog === 'edit' && child && (
-        <ChildDialog
-          child={child}
-          onClose={() => setDialog(null)}
-          onDelete={async () => {
-            if (!confirm(`Delete ${child.name} and their whole sleep log, for everyone? This cannot be undone.`)) return;
-            await deleteChild(child.id);
-            setDialog(null);
-          }}
-        />
-      )}
     </div>
   );
 }

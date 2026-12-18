@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -130,6 +131,141 @@ describe('buttons', () => {
       await expect.poll(async () => (await list()).machines[0].scripts, { timeout: 15_000 }).toEqual(['hello.js', 'two.mjs']);
     } finally {
       helper.kill();
+      await stop();
+    }
+  });
+});
+
+/** A request to a helper's local port, as a page on `origin` would make it. */
+const localTo = (port: number) => (method: string, urlPath: string, o: { origin?: string; body?: object } = {}) =>
+  new Promise<{ status: number; body: any }>((resolve, reject) => {
+    const data = o.body ? JSON.stringify(o.body) : undefined;
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        method,
+        path: urlPath,
+        headers: { ...(o.origin !== undefined ? { origin: o.origin } : {}), ...(data ? { 'content-type': 'application/json' } : {}) },
+      },
+      (res) => {
+        let text = '';
+        res.on('data', (d) => (text += d));
+        res.on('end', () => resolve({ status: res.statusCode!, body: text ? JSON.parse(text) : null }));
+      },
+    );
+    req.on('error', reject);
+    req.end(data);
+  });
+
+/** A Tapo bulb on this computer: the device side of KLAP v2 (see laptop-iot/tapo.mjs), with a light's settings. */
+async function fakeBulb(email: string, password: string) {
+  const sha = (alg: string, ...parts: Buffer[]) => crypto.createHash(alg).update(Buffer.concat(parts)).digest();
+  const auth = sha('sha256', sha('sha1', Buffer.from(email)), sha('sha1', Buffer.from(password)));
+  const info: Record<string, unknown> = {
+    device_id: 'bulb-1', nickname: Buffer.from('Nursery').toString('base64'), model: 'L530',
+    device_on: false, brightness: 50, hue: 200, saturation: 55, color_temp: 0,
+  };
+  const calls: { method: string; params: unknown }[] = [];
+  let session: { local: Buffer; remote: Buffer; ok: boolean } | null = null;
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks);
+      const url = new URL(req.url!, 'http://x');
+      if (url.pathname === '/app/handshake1') {
+        session = { local: body, remote: crypto.randomBytes(16), ok: false };
+        res.writeHead(200, { 'set-cookie': 'TP_SESSIONID=s1;TIMEOUT=86400' });
+        return res.end(Buffer.concat([session.remote, sha('sha256', session.local, session.remote, auth)]));
+      }
+      if (url.pathname === '/app/handshake2' && session && body.equals(sha('sha256', session.remote, session.local, auth))) {
+        session.ok = true;
+        return res.writeHead(200).end();
+      }
+      if (url.pathname === '/app/request' && session?.ok) {
+        const { local, remote } = session;
+        const key = sha('sha256', Buffer.from('lsk'), local, remote, auth).subarray(0, 16);
+        const ivSeq = sha('sha256', Buffer.from('iv'), local, remote, auth);
+        const sig = sha('sha256', Buffer.from('ldk'), local, remote, auth).subarray(0, 28);
+        const seqBytes = Buffer.alloc(4);
+        seqBytes.writeInt32BE(Number(url.searchParams.get('seq')));
+        const iv = Buffer.concat([ivSeq.subarray(0, 12), seqBytes]);
+        const d = crypto.createDecipheriv('aes-128-cbc', key, iv);
+        const { method, params } = JSON.parse(Buffer.concat([d.update(body.subarray(32)), d.final()]).toString());
+        calls.push({ method, params });
+        if (method === 'set_device_info') Object.assign(info, params);
+        const out = JSON.stringify({ error_code: 0, result: method === 'get_device_info' ? info : {} });
+        const c = crypto.createCipheriv('aes-128-cbc', key, iv);
+        const enc = Buffer.concat([c.update(out), c.final()]);
+        return res.writeHead(200).end(Buffer.concat([sha('sha256', sig, seqBytes, enc), enc]));
+      }
+      res.writeHead(400).end();
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const host = `127.0.0.1:${(server.address() as { port: number }).port}`;
+  return { host, info, calls, close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }) };
+}
+
+describe('home devices', () => {
+  it('works with the real helper (laptop-iot/agent.mjs) and a Tapo bulb: watches it, keeps its history, changes it', async () => {
+    const port = await freePort();
+    const helperPort = await freePort();
+    const site = `http://127.0.0.1:${port}`;
+    const api = async (method: string, url: string, body?: object) =>
+      (await fetch(site + url, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) })).json() as any;
+    const stop = await startSite(port);
+    const bulb = await fakeBulb('tapo@family.test', 'pa ss"word');
+    const envFile = path.join(dir, 'iot.env');
+    fs.writeFileSync(envFile, `SITE=${site}\n`);
+    const local = localTo(helperPort);
+    const env = { ...process.env, IOT_ENV: envFile, IOT_PORT: String(helperPort), IOT_POLL_MS: '300' };
+    for (const k of ['SITE', 'IOT_TOKEN', 'TAPO_EMAIL', 'TAPO_PASSWORD', 'TAPO_LIGHTS']) delete env[k];
+    const helper = spawn(process.execPath, [path.join(root, '../laptop-iot/agent.mjs')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    try {
+      await expect.poll(() => local('GET', '/', { origin: site }).then((r) => r.body?.state).catch(() => null)).toBe('waiting');
+      // Set up from the page: a token, then the Tapo account and the bulb (which only ever go to the helper).
+      const { hub, token } = await api('POST', '/api/devices/hubs', { name: 'Laptop' });
+      expect((await local('POST', '/setup', { origin: 'https://evil.example', body: { token } })).status).toBe(403);
+      expect((await local('POST', '/setup', { origin: site, body: { token } })).body).toMatchObject({ app: 'family-iot', state: 'connected', hub: { id: hub.id } });
+      const wrong = await local('POST', '/tapo', { origin: site, body: { email: 'tapo@family.test', password: 'nope', lights: [bulb.host] } });
+      expect(wrong.body.lights).toEqual([{ host: bulb.host, name: null, answering: false, error: expect.stringMatching(/refused/) }]);
+      expect((await local('POST', '/tapo', { origin: site, body: { email: 'x', password: 'y', lights: ['not a host!'] } })).status).toBe(400);
+      const right = await local('POST', '/tapo', { origin: site, body: { email: 'tapo@family.test', password: 'pa ss"word', lights: [bulb.host] } });
+      expect(right.body).toMatchObject({ tapoEmail: 'tapo@family.test', hasPassword: true, lights: [{ host: bulb.host, name: 'Nursery', answering: true }] });
+      expect(right.body).not.toHaveProperty('password');
+      expect(fs.readFileSync(envFile, 'utf8')).toBe(`SITE=${site}\nIOT_TOKEN=${token}\nTAPO_EMAIL=tapo@family.test\nTAPO_PASSWORD='pa ss"word'\nTAPO_LIGHTS=${bulb.host}\n`);
+
+      await expect.poll(async () => (await api('GET', '/api/devices/lights')).lights, { timeout: 15_000 }).toEqual([
+        expect.objectContaining({ name: 'Nursery', model: 'L530', watched: true, reachable: true, state: { on: false, brightness: 50, hue: 200, saturation: 55, colorTemp: null } }),
+      ]);
+      const [l] = (await api('GET', '/api/devices/lights')).lights;
+
+      // From the app: red.
+      const red = await api('POST', `/api/devices/lights/${l.id}`, { on: true, hue: 0, saturation: 100 });
+      expect(red.light.state).toEqual({ on: true, brightness: 50, hue: 0, saturation: 100, colorTemp: null });
+      expect(bulb.calls.find((c) => c.method === 'set_device_info')!.params).toEqual({ device_on: true, hue: 0, saturation: 100, color_temp: 0 });
+      // From outside (the Tapo app): warm white.
+      Object.assign(bulb.info, { color_temp: 2700, brightness: 30 });
+      const events = async () => (await api('GET', `/api/devices/lights/${l.id}/events`)).events;
+      await expect.poll(async () => (await events()).length, { timeout: 10_000 }).toBe(3);
+      expect((await events()).map((e: any) => [e.state.colorTemp, e.cause, e.byName])).toEqual([
+        [null, '', null],
+        [null, 'app', 'ann'],
+        [2700, '', null],
+      ]);
+
+      // Unplugged: after two missed readings it isn't answering.
+      await bulb.close();
+      await expect.poll(async () => (await events()).at(-1).kind, { timeout: 10_000 }).toBe('unreachable');
+      expect((await api('GET', '/api/devices/lights')).lights[0]).toMatchObject({ watched: true, reachable: false });
+      // The helper stops: unwatched.
+      helper.kill();
+      await expect.poll(async () => (await events()).at(-1).kind, { timeout: 10_000 }).toBe('unwatched');
+    } finally {
+      helper.kill();
+      await bulb.close();
       await stop();
     }
   });

@@ -1,6 +1,6 @@
 # Family apps
 
-Five small private apps for a few people, running on Cloudflare: one Worker, one database, one hostname and one set of accounts.
+Six small private apps for a few people, running on Cloudflare: one Worker, one database, one hostname and one set of accounts.
 Each installs on Android as its own PWA and works in any laptop browser.
 
 | Path | |
@@ -8,9 +8,10 @@ Each installs on Android as its own PWA and works in any laptop browser.
 | `/` | Links to the apps, once signed in |
 | `/c/` | **Messages**: WhatsApp-style chat (below). Chats at `/c/<id>` |
 | `/t/` | **To-do**, in two sections. **Shopping** (`/t/`): one family shopping list with labels (e.g. a shop or aisle), a priority (high, medium or low: a red or blue border, high first in every sort; set it by tapping an item), filter (by label and priority) and sort ("My order", which you change by dragging items by their dots handle, also within each label under "By label"); bought items are kept as history, so adding something bought before suggests it and brings back its labels. **To-do** (`/t/lists`): lists that are *personal* (only you) or *shared* (everyone), each at `/t/<id>`; drag an item by its dots handle to reorder the list. **Repeating items** (list menu → Repeating items, `/t/<id>/repeating`): e.g. "every week: call about ID card" adds that item, with its assignee, to the list on schedule, but not while the one added last time is still open; set "Counting from" to *When the last one is done* to have it come back that long after the last one was checked off or deleted instead. Deleting an item (or buying one) shows an Undo bar for 6 seconds; the delete is only sent when it closes. Changes show up live. |
-| `/s/` | **Sleep**: log when each child falls asleep and wakes up, with daily totals, night vs naps, average bedtime / wake-up, average wake window and charts over 7, 14 or 30 days (`/s/trends`). Every person sees every child |
+| `/s/` | **Sleep**: log when each child falls asleep and wakes up, with daily totals, night vs naps, average bedtime / wake-up, average wake window and charts over 7, 14 or 30 days (`/s/trends`). Every person sees every child; the children are the ones in Family |
 | `/r/` | **EatWell**: the family recipes, mostly saved by Claude or ChatGPT ("add this recipe to EatWell"). Search by title, ingredient or tag; each recipe records who added it. Steps reference ingredients as `{{key}}`, so they show their own amounts, scaled to the servings you pick. **Cook** shows one big step at a time and keeps the screen on. **Add to shopping list** puts the ingredients on the To-do shopping list at the chosen servings. Every edit keeps the previous version (**History** in the recipe menu, with Restore). Pictures are stored on the server (from a link an assistant passes, or a photo you add), and recipes and pictures stay readable offline. Recipes can only be deleted in the app, not by an assistant |
 | `/b/` | **Buttons**: big buttons on your phone that run scripts on your own computer (below). Each has a name, icon and colour, can ask before running, and shows how its last run went and what the script printed. Yours only, unless you share one: then everyone can see and press it, and only you can change it. Computers and their scripts at `/b/computers` |
+| `/f/` | **Family**: the family's people, adults and children (Sleep tracks the children; an adult can be linked to their sign-in). **Devices** (`/f/devices`): the smart lights at home (on/off, brightness, colour, for everyone) with each light's history at `/f/devices/<id>`, the two baby cameras' addresses, and the computer at home that watches the devices (below) |
 
 Cloudflare Access signs people in (e.g. with Google), once for all the apps; who you are here goes by your email. An app
 opened while signed out sends you there and comes back afterwards. The apps don't link to each other or to `/`. Bots can only use the messages API.
@@ -57,6 +58,7 @@ It is meant to fit the free plan. `server/` is the old Node server, kept only un
    /.well-known/oauth-protected-resource   /.well-known/oauth-protected-resource/mcp   /.well-known/oauth-authorization-server
    /api/sleep/cries                                            crying alerts
    /api/buttons/agent                                          the Buttons helper
+   /api/devices/agent                                          the home devices helper
    /api/admin/*                                                npm run admin
    /api/health   /favicon.svg   /*/favicon.svg   /*/manifest.webmanifest   /*/icon-*.png   /*/apple-touch-icon.png
    ```
@@ -89,7 +91,7 @@ What they add over the PWAs:
 - **Sleep: the baby cameras.** The camera button is a dropdown: either of the two cameras, or both at once (one
   above the other), full screen with sound. Browsers can't play RTSP, so the phone plays the streams directly from
   the cameras. It works on the home Wi-Fi, and no video goes through the server. The cameras' names and RTSP
-  addresses (**camera button → Camera settings**) are shared by everyone: they're stored on the server and each phone
+  addresses (**Family → Devices**, or camera button → Camera settings) are shared by everyone: they're stored on the server and each phone
   keeps a copy so the button works at once. AI assistants can't read them, since they contain the cameras'
   passwords. The minimize button or going home shrinks the camera (or both) into a floating window that keeps
   playing, with sound, while you use the phone; drag the window to the bottom (or tap it, then ✕) to close it.
@@ -169,7 +171,7 @@ for it. So the Sleep Android app reads those notifications and passes the crying
    and opens Android's *Notification access* list: switch on **Sleep**. Since the APK isn't from the Play Store,
    Android 13+ may call this a *restricted setting*: then open **App info** (button in the dialog), tap ⋮ →
    *Allow restricted settings*, and switch it on again.
-2. Give each camera the same name in **Camera settings** as in the Tapo app: the server finds the camera by its name
+2. Give each camera the same name in **Family → Devices** as in the Tapo app: the server finds the camera by its name
    in the notification.
 
 Only notifications from TP-Link's apps that mention crying (English, German and a few other languages) leave the
@@ -221,25 +223,45 @@ so other websites can't read it or give it a token; the site is fixed at install
 assistants (no MCP tools). Each press is kept with who pressed it, the exit code and the output; on a shared button,
 others see only their own presses' output.
 
-### Wake light (Sleep + Buttons)
+## Home devices (Family)
 
-A light in the child's room that changes colour when a nap has lasted long enough, to show they can get up. In Sleep,
-**Edit child → Wake light**: pick a button and the minutes (default 75). When the child has been asleep that long
-(counted from **Fell asleep**), the server presses the button, once per nap. Nothing happens if the wake-up was logged
-first, for sleeps that start at night (19:00–06:00), or if the computer was offline for more than 15 minutes past the
-time. The button is pressed as the person who chose it, so it must be theirs or shared.
+The site runs on Cloudflare and can't reach anything on the home network, and Tapo bulbs don't announce their changes.
+So a computer at home runs a helper that reads each bulb every 30 seconds over the home network (Tapo's own local
+protocol, nothing to install) and tells the site whenever something changed. That makes the light's history: every
+on/off, brightness and colour change, who made it (someone in the apps, a child's wake light, or outside the apps: the
+Tapo app, a schedule or a switch), when the bulb stopped answering (switched off at the wall), and when nobody was
+watching (the computer was off or asleep). The history only covers the time that computer is on; an always-on box
+(a Raspberry Pi, an old laptop) running the same helper gives a complete one. A change between two readings that is
+undone before the next one is missed.
 
-For a Tapo colour bulb: copy `laptop-buttons/tapo-light.mjs` into the computer's Buttons folder as e.g.
-`Wake light.mjs`, and next to it a `tapo.json` (`chmod 600`) with the bulb's address and the Tapo account:
-`{"host": "192.168.0.50", "email": "…", "password": "…"}`. It turns the bulb on (if off) in light blue, over the home
-network, with nothing to install; `hue`/`saturation`/`brightness` in `tapo.json` change the colour. Test it by hand:
-`node "Wake light.mjs" status` (or `on`, `off`, `red`, `blue`). Then add the button in Buttons and pick it in Sleep.
+1. On that computer, in its checkout of this repo (Node 22): `npm run iot -- --install`. It asks for the site's address
+   (unless `mobile/.env` has it), saves it in `laptop-iot/.env` (gitignored, only you can read it) and installs the
+   helper as a service (Linux: `journalctl --user -u family-iot -f` for its log, `systemctl --user disable --now
+   family-iot` to stop; Windows: a hidden Startup item). `npm run iot` runs it in a terminal instead.
+2. On that computer, open **Family → Devices → Connect this computer**. The page finds the helper on
+   `http://127.0.0.1:47812`, makes its token and hands it over, then asks for the Tapo account and the bulbs' addresses
+   (Tapo app → the bulb → ⚙ → Device info; best fixed in the router). Those go to the helper only, never to the site.
+   If a Buttons `tapo.json` was set up before, the helper takes it over on its first run.
+
+Everyone can then turn the lights on and off and change them from the Devices tab, and so can AI assistants
+(`list_lights`, `set_light`, `light_history`). The site only ever sends the helper "set this bulb (one it reported)
+to on/off, this brightness, this colour"; the helper checks both again, so nothing else can be done through it. Each
+computer has its own token (`pmi_…`); **Disconnect** in its menu cuts it off. Its local port answers only the site's
+pages, like the Buttons helper's.
+
+### Wake light (Sleep + Family)
+
+A light in the child's room that turns light blue when a nap has lasted long enough, to show they can get up. In
+Sleep, **⋮ → Wake light for <child>**: pick a light (from Family → Devices) and the minutes (default 75). When the child
+has been asleep that long (counted from **Fell asleep**), the server turns it on, once per nap. Nothing happens if the
+wake-up was logged first, for sleeps that start at night (19:00–06:00), or if the home helper was offline for more
+than 15 minutes past the time. It shows in the light's history as "wake light for <child>".
 
 ## Use from Claude or ChatGPT
 
 The server is a remote MCP server at `https://<your domain>/mcp`. An AI assistant connected to it can use
-To-do, Sleep, Messages and EatWell as the person who connected it: add items, check things off, log sleeps, read chats,
-send messages, and save, find, change and shop for recipes (not delete them). Each person connects their own account once.
+To-do, Sleep, Messages, EatWell and Family as the person who connected it: add items, check things off, log sleeps, read chats,
+send messages, save, find, change and shop for recipes (not delete them), and see, change and look back at the lights at home. Each person connects their own account once.
 
 It can also fill your cart at **gigatron.rs**: say "log me in to Gigatron with <email>" (the shop emails a code;
 tell it the code), then "find a USB-C cable on Gigatron and add it to my cart" or "empty my Gigatron cart". It is the same cart you see
@@ -301,10 +323,12 @@ web/todo/      React + Vite PWA: shopping list + to-do lists
 web/sleep/     React + Vite PWA: sleep tracking
 web/recipes/   React + Vite PWA: EatWell recipes
 web/buttons/   React + Vite PWA: buttons that run scripts on a computer
+web/family/    React + Vite PWA: the family list, and the devices at home
 web/shared/    API client, live updates, dialogs, base styles and Vite config used by the apps
 mobile/        Android apps: Capacitor shells around the web apps, plus the RTSP camera player
 laptop-cameras/  camera relay (go2rtc) so a computer's browser can watch the cameras: npm run cameras
 laptop-buttons/  the helper that runs a computer's scripts for the Buttons app: npm run buttons
+laptop-iot/      the helper that watches and controls the home's smart lights for the Family app: npm run iot
 deploy/   deploy script (the rest belongs to the old server)
 examples/ echo bot
 ```

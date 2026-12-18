@@ -34,12 +34,12 @@ export function Today({ child }: { child: Child }) {
             <div className="status-label">Asleep</div>
             <div className="status-big">{formatDuration(now - current.startAt)}</div>
             {current.wakeLightAt ? (
-              <div className="status-sub">{wakeLight?.buttonLabel ?? 'Wake light'} at {formatTime(current.wakeLightAt)}</div>
+              <div className="status-sub">Wake light at {formatTime(current.wakeLightAt)}</div>
             ) : (
               wakeLight &&
               !isNight(current) && (
                 <div className="status-sub">
-                  {wakeLight.buttonLabel} at {formatTime(current.startAt + wakeLight.afterMin * 60_000)}
+                  Wake light at {formatTime(current.startAt + wakeLight.afterMin * 60_000)}
                 </div>
               )
             )}

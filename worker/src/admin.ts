@@ -127,6 +127,11 @@ export function registerAdminRoutes(app: App, s: Services, buttons: ButtonsApi) 
    */
   function importData(tables: Record<string, Args[]>, replace: boolean) {
     if (!tables || typeof tables !== 'object') fail(400, 'tables missing');
+    // Backups from before the Family app call the family_members table children.
+    if (tables.children && !tables.family_members) {
+      tables = { ...tables, family_members: tables.children };
+      delete tables.children;
+    }
     const unknown = Object.keys(tables).filter((t) => !TABLES.includes(t));
     if (unknown.length) fail(400, `Unknown tables: ${unknown.join(', ')}`);
     if (!replace && listUsers(db).length) fail(409, 'There is data already (pass replace to wipe it first)');

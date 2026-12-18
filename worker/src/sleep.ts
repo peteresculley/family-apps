@@ -1,13 +1,13 @@
-import { requireHuman, requirePerson } from './auth.js';
+import { requirePerson } from './auth.js';
 import type { DB } from './db.js';
 import { notFound, readBody, type App, type Services } from './http.js';
 import { HttpError, now, personIds } from './store.js';
 
-// Sleep tracking, shared by every person (not bots). A sleep runs from start_at (fell asleep) to end_at (woke up); end_at is null
+// Sleep tracking, shared by every person (not bots). The children are the Family app's (family.ts) members of kind
+// 'child'; they are added, changed and removed there. A sleep runs from start_at (fell asleep) to end_at (woke up); end_at is null
 // while the child is asleep. Times are epoch ms; all day-based analysis happens in the browser,
 // in the viewer's time zone.
 
-const MAX_NAME = 60;
 const MAX_NOTE = 500;
 const DAY = 86_400_000;
 /** Sleeps longer than this are almost certainly a forgotten "woke up". */
@@ -43,11 +43,11 @@ const rowToSleep = (r: any): SleepDTO => ({
 
 /** Oldest child first. */
 export function listChildren(db: DB): ChildDTO[] {
-  const rows = db.prepare('SELECT * FROM children ORDER BY birth_date IS NULL, birth_date, id').all() as any[];
+  const rows = db.prepare(`SELECT * FROM family_members WHERE kind = 'child' ORDER BY birth_date IS NULL, birth_date, id`).all() as any[];
   return rows.map((r) => ({ id: r.id, name: r.name, birthDate: r.birth_date, createdAt: r.created_at }));
 }
 
-const childExists = (db: DB, id: number) => !!db.prepare('SELECT 1 FROM children WHERE id = ?').get(id);
+const childExists = (db: DB, id: number) => !!db.prepare(`SELECT 1 FROM family_members WHERE id = ? AND kind = 'child'`).get(id);
 
 /** Sleeps that overlap [from, to), oldest first. An ongoing sleep overlaps everything after its start. */
 export function listSleeps(db: DB, childId: number, from: number, to: number): SleepDTO[] {
@@ -88,50 +88,11 @@ function validateSleep(db: DB, childId: number, startAt: number, endAt: number |
 
 const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
 
-function parseBirthDate(v: unknown): string | null {
-  if (v === null || v === undefined || v === '') return null;
-  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v)))
-    throw new HttpError(400, 'Birth date must be YYYY-MM-DD');
-  return v;
-}
-
-function parseName(v: unknown): string {
-  const s = typeof v === 'string' ? v.trim() : '';
-  if (!s) throw new HttpError(400, 'Name is empty');
-  if (s.length > MAX_NAME) throw new HttpError(400, 'Name is too long');
-  return s;
-}
-
 function parseNote(v: unknown): string {
   if (v === undefined || v === null) return '';
   if (typeof v !== 'string') throw new HttpError(400, 'Note must be text');
   if (v.length > MAX_NOTE) throw new HttpError(400, 'Note is too long');
   return v.trim();
-}
-
-export interface CameraDTO {
-  slot: 1 | 2;
-  name: string;
-  /** RTSP address including the camera's password, or '' if not set up. */
-  url: string;
-}
-
-const MAX_CAMERA_URL = 500;
-
-/** Always both cameras, set up or not. */
-export function listCameras(db: DB): CameraDTO[] {
-  const rows = db.prepare('SELECT slot, name, url FROM cameras').all() as { slot: 1 | 2; name: string; url: string }[];
-  return ([1, 2] as const).map((slot) => {
-    const r = rows.find((x) => x.slot === slot);
-    return { slot, name: r?.name ?? `Camera ${slot}`, url: r?.url ?? '' };
-  });
-}
-
-function parseCameraUrl(v: unknown): string {
-  const s = typeof v === 'string' ? v.trim() : '';
-  if (s && !/^rtsp:\/\/\S+$/i.test(s)) throw new HttpError(400, 'The camera address must start with rtsp://');
-  if (s.length > MAX_CAMERA_URL) throw new HttpError(400, 'Camera address is too long');
-  return s;
 }
 
 export function registerSleepRoutes(app: App, s: Services) {
@@ -142,67 +103,6 @@ export function registerSleepRoutes(app: App, s: Services) {
     (db.prepare('SELECT child_id FROM sleeps WHERE id = ?').get(sleepId) as { child_id: number } | undefined)?.child_id;
 
   app.get('/api/sleep/children', auth, (c) => c.json({ children: listChildren(db) }));
-
-  // The camera addresses hold the cameras' passwords, so AI assistants (OAuth tokens) don't get them.
-  const cameraAuth = requireHuman(s);
-
-  app.get('/api/sleep/cameras', cameraAuth, (c) => c.json({ cameras: listCameras(db) }));
-
-  app.put(
-    '/api/sleep/cameras/:slot',
-    cameraAuth,
-    async (c) => {
-      const body = await readBody<{ name?: string; url?: string }>(c);
-      const slot = Number(c.req.param('slot'));
-      if (slot !== 1 && slot !== 2) return notFound(c);
-      const name = parseName(body.name);
-      const url = parseCameraUrl(body.url);
-      db.prepare(
-        `INSERT INTO cameras (slot, name, url, updated_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (slot) DO UPDATE SET name = excluded.name, url = excluded.url, updated_at = excluded.updated_at`,
-      ).run(slot, name, url, now());
-      hub.publish(personIds(db), { type: 'cameras.changed' });
-      return c.json({ cameras: listCameras(db) });
-    },
-  );
-
-  app.post(
-    '/api/sleep/children',
-    auth,
-    async (c) => {
-      const body = await readBody<{ name?: string; birthDate?: string | null }>(c);
-      const name = parseName(body.name);
-      const birthDate = parseBirthDate(body.birthDate);
-      const id = Number(
-        db.prepare('INSERT INTO children (name, birth_date, created_at) VALUES (?, ?, ?)').run(name, birthDate, now()).lastInsertRowid,
-      );
-      changed(id);
-      return c.json({ child: listChildren(db).find((c) => c.id === id) }, 201);
-    },
-  );
-
-  app.patch(
-    '/api/sleep/children/:id',
-    auth,
-    async (c) => {
-      const body = await readBody<{ name?: string; birthDate?: string | null }>(c);
-      const id = Number(c.req.param('id'));
-      if (!childExists(db, id)) return notFound(c);
-      const b = body;
-      if (b.name !== undefined) db.prepare('UPDATE children SET name = ? WHERE id = ?').run(parseName(b.name), id);
-      if (b.birthDate !== undefined) db.prepare('UPDATE children SET birth_date = ? WHERE id = ?').run(parseBirthDate(b.birthDate), id);
-      changed(id);
-      return c.json({ child: listChildren(db).find((c) => c.id === id) });
-    },
-  );
-
-  app.delete('/api/sleep/children/:id', auth, (c) => {
-    const id = Number(c.req.param('id'));
-    if (!childExists(db, id)) return notFound(c);
-    db.prepare('DELETE FROM children WHERE id = ?').run(id);
-    changed(id);
-    return c.json({ ok: true });
-  });
 
   app.get(
     '/api/sleep/children/:id/sleeps',

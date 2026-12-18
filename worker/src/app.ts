@@ -5,6 +5,8 @@ import { registerApkRoutes } from './apks.js';
 import { originAllowed, resolveUser } from './auth.js';
 import { registerButtonRoutes } from './buttons.js';
 import { registerCryRoutes } from './cries.js';
+import { registerDeviceRoutes } from './devices.js';
+import { registerFamilyRoutes } from './family.js';
 import { registerGigatronRoutes } from './gigatron.js';
 import type { AppEnv, Services } from './http.js';
 import { Hub } from './hub.js';
@@ -22,7 +24,7 @@ import { recordUnknownRoute } from './unknownRoutes.js';
 import { registerUploadRoutes } from './uploads.js';
 import { registerWakeLightRoutes } from './wakeLight.js';
 
-/** Every route that isn't a static file, plus what server.ts drives: timed jobs and the Buttons helpers' sockets. */
+/** Every route that isn't a static file, plus what server.ts drives: timed jobs and the helpers' sockets (Buttons, home devices). */
 export function buildApp(s: Services) {
   const app = new Hono<AppEnv>();
 
@@ -46,12 +48,14 @@ export function buildApp(s: Services) {
   registerTodoRoutes(app, s);
   const repeats = registerTodoRepeatRoutes(app, s);
   registerShoppingRoutes(app, s);
+  registerFamilyRoutes(app, s);
+  const devices = registerDeviceRoutes(app, s);
   registerSleepRoutes(app, s);
   registerCryRoutes(app, s);
   registerRecipeRoutes(app, s);
   registerGigatronRoutes(app, s);
   const buttons = registerButtonRoutes(app, s);
-  const wakeLight = registerWakeLightRoutes(app, s, buttons);
+  const wakeLight = registerWakeLightRoutes(app, s, devices);
   registerUploadRoutes(app, s);
   registerApkRoutes(app, s);
   registerAdminRoutes(app, s, buttons);
@@ -67,5 +71,5 @@ export function buildApp(s: Services) {
     return s.hub.accept({ userId: r.user.id, method: r.method, expiresAt: r.expiresAt });
   });
 
-  return { app, buttons, repeats, wakeLight };
+  return { app, buttons, devices, repeats, wakeLight };
 }
