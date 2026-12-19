@@ -1,16 +1,22 @@
 import { useState } from 'react';
 import { Dialog } from '../../shared/Dialog';
-import { saveCamera, useStore } from './store';
+import { saveCamera, saveTapoPassword, useStore } from './store';
 
-const validUrl = (url: string) => !url.trim() || /^rtsp:\/\/\S+$/i.test(url.trim());
+/** As the server takes it: an IP address or a name, nothing else. */
+const validHost = (host: string) => !host.trim() || /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/i.test(host.trim());
 
-/** Names and RTSP addresses of the two cameras, shared by everyone. */
+/**
+ * Names and addresses of the two cameras, and the Tapo account's password they are played with (the way the Tapo
+ * app plays them), shared by everyone. The password is hashed here; only the hash goes to the server.
+ */
 export function CameraDialog({ onClose }: { onClose: () => void }) {
   const saved = useStore((s) => s.cameras);
+  const tapoSet = useStore((s) => s.tapoSet);
   const [cams, setCams] = useState(() => saved.map((c) => ({ ...c })));
+  const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const valid = cams.every((c) => c.name.trim() && validUrl(c.url));
+  const valid = cams.every((c) => c.name.trim() && validHost(c.host));
   const edit = (i: number, patch: Partial<(typeof cams)[number]>) =>
     setCams((cs) => cs.map((c, j) => (j === i ? { ...c, ...patch } : c)));
 
@@ -24,9 +30,10 @@ export function CameraDialog({ onClose }: { onClose: () => void }) {
           try {
             for (const c of cams) {
               const before = saved[c.slot - 1];
-              const body = { name: c.name.trim(), url: c.url.trim() };
-              if (body.name !== before.name || body.url !== before.url) await saveCamera(c.slot, body);
+              const body = { name: c.name.trim(), host: c.host.trim() };
+              if (body.name !== before.name || body.host !== before.host) await saveCamera(c.slot, body);
             }
+            if (password) await saveTapoPassword(password);
             onClose();
           } catch (err) {
             setError(err instanceof Error ? err.message : 'Could not save');
@@ -52,21 +59,35 @@ export function CameraDialog({ onClose }: { onClose: () => void }) {
               Address
               <input
                 className="text-input"
-                type="url"
                 inputMode="url"
                 autoCapitalize="off"
                 autoCorrect="off"
                 spellCheck={false}
-                placeholder="rtsp://user:password@192.168.1.20:554/stream1"
-                value={c.url}
-                onChange={(e) => edit(i, { url: e.target.value })}
+                placeholder="192.168.1.20"
+                value={c.host}
+                onChange={(e) => edit(i, { host: e.target.value })}
               />
             </label>
           </fieldset>
         ))}
         <p className="fineprint">
-          Each camera's RTSP address, from its app or manual. They work on the home Wi-Fi and are shared with everyone
-          in the family. Leave an address empty to remove that camera.
+          Each camera's IP address on the home Wi-Fi (in the Tapo app: the camera's settings → Device info). Leave an
+          address empty to remove that camera.
+        </p>
+        <label>
+          Tapo account password
+          <input
+            className="text-input"
+            type="password"
+            autoComplete="off"
+            placeholder={tapoSet ? 'Saved (type a new one to change it)' : 'Needed to play the cameras'}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </label>
+        <p className="fineprint">
+          The cameras are played the way the Tapo app plays them, with the password of the Tapo account they are in.
+          Only a hash of it is kept, shared with everyone in the family.
         </p>
         {error && <p className="error">{error}</p>}
         <div className="dialog-actions">

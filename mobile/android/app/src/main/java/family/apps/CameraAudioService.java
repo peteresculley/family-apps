@@ -14,7 +14,7 @@ import androidx.core.app.ServiceCompat;
 /**
  * Keeps the app running while the camera view is open, so its sound goes on with the screen off (a "media playback"
  * foreground service; without one, Android may freeze the app and cut its network). It plays nothing itself: the
- * players stay in RtspPlayerActivity, which starts this while it is on screen and stops it when it closes.
+ * players stay in CameraPlayerActivity, which starts this while it is on screen and stops it when it closes.
  * Its notification opens the cameras again, or stops them.
  */
 public class CameraAudioService extends Service {
@@ -39,10 +39,10 @@ public class CameraAudioService extends Service {
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Cameras playing", NotificationManager.IMPORTANCE_LOW));
         int pi = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
-        Intent open = new Intent(this, RtspPlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        Intent stop = new Intent(this, RtspPlayerActivity.class)
+        Intent open = new Intent(this, CameraPlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Intent stop = new Intent(this, CameraPlayerActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            .putExtra(RtspPlayerActivity.EXTRA_STOP, true);
+            .putExtra(CameraPlayerActivity.EXTRA_STOP, true);
         NotificationCompat.Builder n = new NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_crying)
             .setContentTitle("Cameras playing")

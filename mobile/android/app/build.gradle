@@ -2,7 +2,7 @@ apply plugin: 'com.android.application'
 
 // Build with mobile/build.mjs, which writes each flavor's src/<flavor>/ (server URL, icon, colour) and
 // passes the version. Each flavor is its own app with its own sign-in. Only apps that need something a browser
-// can't do get one (see CLAUDE.md): today just Sleep (RTSP cameras, crying notifications).
+// can't do get one (see CLAUDE.md): today just Sleep (Tapo cameras, crying notifications).
 
 def keystoreProps = new Properties()
 def keystoreFile = rootProject.file('../keystore.properties')
@@ -69,7 +69,6 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "androidx.media3:media3-exoplayer:$media3Version"
-    implementation "androidx.media3:media3-exoplayer-rtsp:$media3Version"
     implementation "androidx.media3:media3-ui:$media3Version"
     implementation "com.squareup.okhttp3:okhttp:$okhttpVersion"
     implementation project(':capacitor-android')

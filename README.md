@@ -83,17 +83,20 @@ For a copy of your own: `npm run admin -- --live backup family.json` (the databa
 ## Android apps (and the baby camera)
 
 `mobile/` builds an Android app only for an app that needs something a browser can't do; today that is just Sleep
-(the RTSP baby cameras and the crying notifications). Messages, To-do and EatWell are installed as PWAs. The app is a
+(the Tapo baby cameras and the crying notifications). Messages, To-do and EatWell are installed as PWAs. The app is a
 thin [Capacitor](https://capacitorjs.com) shell that shows the live web app from your server. Deploying the server
 as usual updates it too. A new APK is only needed when something in `mobile/` changes.
 
 What they add over the PWAs:
 - **Sleep: the baby cameras.** The camera button is a dropdown: either of the two cameras, or both at once (one
-  above the other), full screen with sound. Browsers can't play RTSP, so the phone plays the streams directly from
-  the cameras. It works on the home Wi-Fi, and no video goes through the server. The cameras' names and RTSP
-  addresses (**Family → Devices**, or camera button → Camera settings) are shared by everyone: they're stored on the server and each phone
-  keeps a copy so the button works at once. AI assistants can't read them, since they contain the cameras'
-  passwords. The minimize button or going home shrinks the camera (or both) into a floating window that keeps
+  above the other), full screen with sound. Browsers can't play the cameras, so the phone plays them the way the
+  Tapo app does (port 8800; not RTSP, which kept going to sleep), directly from the cameras, at their smaller stream
+  (1280×720). It works on the home Wi-Fi, and no video goes through the server. The cameras' names and IP addresses,
+  and the Tapo account's password they need (**Family → Devices → Change the cameras**, or camera button → Camera
+  settings; only a SHA-256 hash of the password is kept, which is what the cameras check) are shared by everyone:
+  they're stored on the server and each phone keeps a copy so the button works at once. AI assistants can't read
+  them. `npm run admin -- --live tapo-hash` sets the password from a computer. APKs from before the Tapo protocol
+  can't play the cameras any more; their camera button says to install the new one. The minimize button or going home shrinks the camera (or both) into a floating window that keeps
   playing, with sound, while you use the phone; drag the window to the bottom (or tap it, then ✕) to close it.
   Back (button or gesture) closes the camera.
   Full screen, each camera zooms on its own: pinch to zoom, drag to move around a zoomed picture, double-tap to zoom
@@ -107,14 +110,11 @@ What they add over the PWAs:
   picture for a few seconds whenever that camera reports crying (see *Crying alerts* below), in case the phone's
   sound is off. If the crying camera isn't the one open, or isn't known, the sign shows on every picture. Needs the
   APK from this version or later.
-  **Tapo protocol (experimental):** if the cameras' RTSP picture stops while the Tapo app still plays, **⋮ → Camera
-  connection** on that phone takes the Tapo account's password (kept on the phone only) and plays the cameras the way
-  the Tapo app does (port 8800) instead. Empty it to go back to RTSP. Needs the APK from this version or later.
 - The app has its own sign-in, separate from the browser: use the emailed code there, not Google.
 
 ### Cameras on a computer (Sleep)
 
-Browsers can't play RTSP, so on a laptop or desktop at home, run the camera relay from this folder (Node 22, on
+Browsers can't play the cameras, so on a laptop or desktop at home, run the camera relay from this folder (Node 22, on
 Linux, Windows or macOS) and leave it running while you watch:
 
 ```bash
@@ -123,20 +123,16 @@ npm run cameras
 ```
 
 The first run downloads [go2rtc](https://github.com/AlexxIT/go2rtc) (a pinned version, checked by SHA-256) into
-`laptop-cameras/.go2rtc/`. It turns each camera's stream into WebRTC, with sound, about half a second behind. The
+`laptop-cameras/.go2rtc/`. It plays each camera the way the Tapo app does (with the camera addresses and Tapo password
+hash the page gets from the server) and turns it into WebRTC, with sound, about half a second behind. The
 video goes from the cameras to that computer only. Then, in the Sleep app in that computer's browser: **⋮ → Cameras on
 this computer → Connect** (allow the site to reach devices on your network if the browser asks). The camera button
 then works as on the phone: one camera or both stacked, in the window or full screen, with the **NOT LIVE** sign,
 reconnecting by itself, and the crying sign. Double-click or scroll to zoom, drag to move. The browser remembers the
 relay and looks for it on each visit; the camera button appears whenever it's running.
 
-The relay answers only the family site (and `localhost:8787`/`:5175` for development) and only plays `rtsp://`
-addresses; go2rtc's own API stays private to it.
-
-**Tapo protocol (experimental):** if a camera's RTSP stream goes to sleep while the Tapo app still plays, add
-`TAPO_PASSWORD=<your Tapo account password>` to `laptop-cameras/.env` and restart the relay. It then plays the same
-cameras the way the Tapo app does (port 8800) instead of RTSP, using the host from each camera's `rtsp://` address
-(`stream2` = the smaller stream). The password stays in that file on that computer. Phones keep using RTSP.
+The relay answers only the family site (and `localhost:8787`/`:5175` for development) and only plays a Tapo camera
+by its address; go2rtc's own API stays private to it.
 
 **Starting it automatically** (instead of `npm run cameras`; don't run both, they use the same port):
 
@@ -333,7 +329,7 @@ web/recipes/   React + Vite PWA: EatWell recipes
 web/buttons/   React + Vite PWA: buttons that run scripts on a computer
 web/family/    React + Vite PWA: the family list, and the devices at home
 web/shared/    API client, live updates, dialogs, base styles and Vite config used by the apps
-mobile/        Android apps: Capacitor shells around the web apps, plus the RTSP camera player
+mobile/        Android apps: Capacitor shells around the web apps, plus the Tapo camera player
 laptop-cameras/  camera relay (go2rtc) so a computer's browser can watch the cameras: npm run cameras
 laptop-buttons/  the helper that runs a computer's scripts for the Buttons app: npm run buttons
 laptop-iot/      the helper that watches and controls the home's smart lights for the Family app: npm run iot

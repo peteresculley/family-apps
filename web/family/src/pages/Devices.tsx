@@ -141,10 +141,10 @@ function Cameras({ onEdit }: { onEdit: () => void }) {
         {cameras.map((c) => (
           <li key={c.slot} className="card">
             <div className="card-head">
-              <span className={`dot ${c.url ? 'on' : ''}`} />
+              <span className={`dot ${c.host ? 'on' : ''}`} />
               <span className="card-name">
                 <strong>{c.name}</strong>
-                <small className="muted">{c.url ? 'Address set' : 'No address'}</small>
+                <small className="muted">{c.host || 'No address'}</small>
               </span>
             </div>
           </li>

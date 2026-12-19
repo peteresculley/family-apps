@@ -71,12 +71,15 @@ import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.rtsp.RtspMediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.ui.PlayerView;
 
 /**
- * Plays one or two RTSP streams full screen, with sound, keeping the screen on. Two are shown one above the other.
+ * Plays one or two Tapo cameras full screen, with sound, keeping the screen on. Two are shown one above the other.
+ *
+ * The cameras are played the way the Tapo app plays them (TapoDataSource: port 8800, logged in with the Tapo
+ * account's password hash, which the page gets from the server), at the smaller stream (1280×720). That stream can't
+ * be paused, so the player plays a little faster while it is behind, and reconnects if it falls far behind.
  *
  * Minimize (the button, or going home) shrinks it into a floating picture-in-picture window that keeps
  * playing while the phone is used for other things, with both streams if two are open. Back, the close button, or
@@ -104,31 +107,24 @@ import androidx.media3.ui.PlayerView;
  * or a sound-only connection could lose the sound), their watchdogs following the sound's progress instead of frames,
  * which may stop being drawn. The players hold a Wi-Fi and CPU lock while playing.
  *
- * Tapo protocol: with a tapoPassword (the Tapo account's password, set on this phone in the Sleep app), each camera
- * is played the way the Tapo app plays it (TapoDataSource: port 8800, the host from its rtsp:// address) instead of
- * over RTSP, for cameras whose RTSP goes to sleep. Same watchdog. That stream can't be paused, so the player
- * plays a little faster while it is behind, and reconnects if it falls far behind.
- *
  * Sleeping time: with a childId, the same answer also says since when that child is asleep (asleepSince), and while
  * it is, the time asleep ("42m", "1h 02m", as in the app) shows once, just above the first picture (below the
  * phone's camera hole), not in picture-in-picture.
  */
 @OptIn(markerClass = UnstableApi.class)
-public class RtspPlayerActivity extends AppCompatActivity {
+public class CameraPlayerActivity extends AppCompatActivity {
 
-    /** One camera (older pages). */
-    static final String EXTRA_URL = "url";
-    /** One or two cameras, with names of the same length. */
-    static final String EXTRA_URLS = "urls";
+    /** One or two cameras' addresses on the home network (IP addresses), with names of the same length. */
+    static final String EXTRA_HOSTS = "hosts";
     static final String EXTRA_NAMES = "names";
-    /** Each camera's slot on the server (1 or 2, 0 if not known), the same length as the URLs. */
+    /** Each camera's slot on the server (1 or 2, 0 if not known), the same length as the hosts. */
     static final String EXTRA_SLOTS = "slots";
     /** The server's /api/sleep/cries. */
     static final String EXTRA_CRIES_URL = "criesUrl";
     /** The child whose sleeping time is shown; -1 for none. */
     static final String EXTRA_CHILD_ID = "childId";
-    /** The Tapo account's password: play over the Tapo protocol instead of RTSP. Older pages don't send it. */
-    static final String EXTRA_TAPO_PASSWORD = "tapoPassword";
+    /** The Tapo account's password as the cameras check it (SHA-256, upper case hex). */
+    static final String EXTRA_TAPO_HASH = "tapoHash";
     /** From the notification's Stop: closes the cameras. */
     static final String EXTRA_STOP = "stop";
     /** No new frame for this long → the red sign. */
@@ -148,11 +144,11 @@ public class RtspPlayerActivity extends AppCompatActivity {
     private static final long LIVE_PING_MS = 15000;
     private static final long CRY_SHOW_MS = 6000;
     private static final float CRY_ALPHA = 0.55f;
-    /** Tapo streams: more than this buffered ahead plays a bit faster, until under CATCH_UP_DONE_MS. */
+    /** More than this buffered ahead plays a bit faster, until under CATCH_UP_DONE_MS. */
     private static final long CATCH_UP_MS = 800;
     private static final long CATCH_UP_DONE_MS = 400;
     private static final float CATCH_UP_SPEED = 1.1f;
-    /** Tapo streams: this far behind, start again instead. */
+    /** This far behind, start again instead. */
     private static final long TOO_FAR_BEHIND_MS = 5000;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -164,8 +160,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
     private boolean started;
     private float density;
     private String criesUrl;
-    /** Null: RTSP. */
-    private String tapoPassword;
+    private String tapoHash;
     /** Talks to the server; null while nothing plays. */
     private ScheduledExecutorService liveThread;
     private OkHttpClient liveClient;
@@ -184,7 +179,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (urlsOf(getIntent()).isEmpty()) {
+        if (hostsOf(getIntent()).isEmpty()) {
             // From the notification after the cameras were closed: nothing to show.
             finishAndRemoveTask();
             return;
@@ -256,26 +251,24 @@ public class RtspPlayerActivity extends AppCompatActivity {
         return p;
     }
 
-    private static List<String> urlsOf(Intent intent) {
-        String[] urls = intent.getStringArrayExtra(EXTRA_URLS);
-        if (urls != null && urls.length > 0) return Arrays.asList(urls);
-        String url = intent.getStringExtra(EXTRA_URL);
-        return url == null ? new ArrayList<>() : Arrays.asList(url);
+    private static List<String> hostsOf(Intent intent) {
+        String[] hosts = intent.getStringArrayExtra(EXTRA_HOSTS);
+        return hosts == null ? new ArrayList<>() : Arrays.asList(hosts);
     }
 
-    private List<String> currentUrls() {
-        List<String> urls = new ArrayList<>();
-        for (Feed f : feeds) urls.add(f.url);
-        return urls;
+    private List<String> currentHosts() {
+        List<String> hosts = new ArrayList<>();
+        for (Feed f : feeds) hosts.add(f.host);
+        return hosts;
     }
 
     /** Replaces the streams shown with the intent's. */
     private void setFeeds(Intent intent) {
-        List<String> urls = urlsOf(intent);
+        List<String> hosts = hostsOf(intent);
         String[] names = intent.getStringArrayExtra(EXTRA_NAMES);
         int[] slots = intent.getIntArrayExtra(EXTRA_SLOTS);
         criesUrl = intent.getStringExtra(EXTRA_CRIES_URL);
-        tapoPassword = intent.getStringExtra(EXTRA_TAPO_PASSWORD);
+        tapoHash = intent.getStringExtra(EXTRA_TAPO_HASH);
         setChild(intent);
         for (Feed f : feeds) {
             f.stop();
@@ -283,9 +276,9 @@ public class RtspPlayerActivity extends AppCompatActivity {
         }
         feeds.clear();
         stack.removeAllViews();
-        for (int i = 0; i < urls.size(); i++) {
+        for (int i = 0; i < hosts.size(); i++) {
             String name = names != null && i < names.length ? names[i] : null;
-            Feed f = new Feed(urls.get(i), urls.size() > 1 ? name : null, slots != null && i < slots.length ? slots[i] : 0);
+            Feed f = new Feed(hosts.get(i), hosts.size() > 1 ? name : null, slots != null && i < slots.length ? slots[i] : 0);
             feeds.add(f);
             stack.addView(f.view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         }
@@ -301,9 +294,9 @@ public class RtspPlayerActivity extends AppCompatActivity {
             close();
             return;
         }
-        if (urlsOf(intent).isEmpty()) return; // the notification: just back to the cameras
+        if (hostsOf(intent).isEmpty()) return; // the notification: just back to the cameras
         setIntent(intent);
-        if (!urlsOf(intent).equals(currentUrls()) || !java.util.Objects.equals(intent.getStringExtra(EXTRA_TAPO_PASSWORD), tapoPassword)) setFeeds(intent);
+        if (!hostsOf(intent).equals(currentHosts()) || !java.util.Objects.equals(intent.getStringExtra(EXTRA_TAPO_HASH), tapoHash)) setFeeds(intent);
         else {
             criesUrl = intent.getStringExtra(EXTRA_CRIES_URL);
             setChild(intent);
@@ -399,7 +392,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
         liveSocket = client.newWebSocket(req.build(), new WebSocketListener() {
             @Override
             public void onOpen(WebSocket ws, Response response) {
-                run(thread, RtspPlayerActivity.this::fetchCries);
+                run(thread, CameraPlayerActivity.this::fetchCries);
             }
 
             @Override
@@ -410,7 +403,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
                 } catch (org.json.JSONException e) {
                     return;
                 }
-                if (type.equals("cries.changed") || type.equals("sleep.changed")) run(thread, RtspPlayerActivity.this::fetchCries);
+                if (type.equals("cries.changed") || type.equals("sleep.changed")) run(thread, CameraPlayerActivity.this::fetchCries);
             }
 
             @Override
@@ -631,7 +624,8 @@ public class RtspPlayerActivity extends AppCompatActivity {
 
     /** One camera: its picture, its red sign, its player and its watchdog. */
     private class Feed {
-        final String url;
+        /** The camera's IP address. */
+        final String host;
         /** Shown in a corner when two cameras are open; null for one. */
         final String name;
         /** The server's camera slot (1 or 2), or 0 if not known. */
@@ -666,17 +660,13 @@ public class RtspPlayerActivity extends AppCompatActivity {
         private int attempts;
         /** The player's position at the last tick, for the watchdog while there is sound only. */
         private long lastPosition = -1;
-        /** RTP over TCP (interleaved on the RTSP connection) or UDP. Flipped after an attempt that shows nothing. */
-        private boolean useTcp = true;
-        /** Over the Tapo protocol (this player's), not RTSP. */
-        private boolean tapo;
         private float speed = 1;
 
-        Feed(String url, String name, int slot) {
-            this.url = url;
+        Feed(String host, String name, int slot) {
+            this.host = host;
             this.name = name;
             this.slot = slot;
-            Context ctx = RtspPlayerActivity.this;
+            Context ctx = CameraPlayerActivity.this;
             view = new FrameLayout(ctx);
             playerView = (PlayerView) LayoutInflater.from(ctx).inflate(R.layout.camera_player, view, false);
             playerView.setPivotX(0);
@@ -922,15 +912,13 @@ public class RtspPlayerActivity extends AppCompatActivity {
             if (errorAt > 0 ? now - errorAt >= ERROR_RETRY_MS
                 : gotFrame ? now - lastFrameAt >= STALL_RESTART_MS
                 : now - attemptStartedAt >= CONNECT_TIMEOUT_MS) {
-                // An attempt that never showed a picture may be using a transport this camera doesn't like.
-                if (!gotFrame) useTcp = !useTcp;
                 restart();
             }
-            if (tapo && player != null && errorAt == 0) catchUp();
+            if (player != null && errorAt == 0) catchUp();
             updateAlert(now);
         }
 
-        /** A Tapo stream arrives as it comes and can't be paused: stay close to live by playing faster while behind. */
+        /** The stream arrives as it comes and can't be paused: stay close to live by playing faster while behind. */
         private void catchUp() {
             long ahead = player.getTotalBufferedDuration();
             if (ahead > TOO_FAR_BEHIND_MS) {
@@ -973,25 +961,19 @@ public class RtspPlayerActivity extends AppCompatActivity {
             attemptStartedAt = SystemClock.elapsedRealtime();
             errorAt = 0;
             errorName = null;
-            String password = tapoPassword;
-            tapo = password != null;
+            String hash = tapoHash;
             speed = 1;
-            // Small buffers: this is a live view, so being close to real time matters more than smoothness. A Tapo
-            // stream must never stop being read (the camera would fall behind), so it may buffer more; catchUp() keeps it short.
-            DefaultLoadControl loadControl = new DefaultLoadControl.Builder().setBufferDurationsMs(500, tapo ? 10000 : 2000, 250, 250).build();
-            player = new ExoPlayer.Builder(RtspPlayerActivity.this).setLoadControl(loadControl).build();
+            // A live view: playback starts as soon as a little is there. The stream must never stop being read (the
+            // camera would fall behind), so it may buffer up to 10 s; catchUp() keeps it short.
+            DefaultLoadControl loadControl = new DefaultLoadControl.Builder().setBufferDurationsMs(500, 10000, 250, 250).build();
+            player = new ExoPlayer.Builder(CameraPlayerActivity.this).setLoadControl(loadControl).build();
             // Keeps Wi-Fi and the CPU awake while playing, so the sound goes on with the screen off.
             player.setWakeMode(C.WAKE_MODE_NETWORK);
             lastPosition = -1;
-            if (tapo) {
-                player.setMediaSource(
-                    new ProgressiveMediaSource.Factory(() -> new TapoDataSource(password), TapoStream.extractors())
-                        .createMediaSource(MediaItem.fromUri(TapoDataSource.uriFor(url)))
-                );
-            } else {
-                // UDP mode switches to TCP by itself if no packets arrive, but only after a long wait, so TCP goes first.
-                player.setMediaSource(new RtspMediaSource.Factory().setForceUseRtpTcp(useTcp).createMediaSource(MediaItem.fromUri(Uri.parse(url))));
-            }
+            player.setMediaSource(
+                new ProgressiveMediaSource.Factory(() -> new TapoDataSource(hash), TapoStream.extractors())
+                    .createMediaSource(MediaItem.fromUri(TapoDataSource.uriFor(host)))
+            );
             // Called on the playback thread for every frame that goes to the screen.
             player.setVideoFrameMetadataListener((presentationTimeUs, releaseTimeNs, format, mediaFormat) -> lastFrameAt = SystemClock.elapsedRealtime());
             player.addListener(

@@ -2,7 +2,7 @@ import { ApiError, goToLogin, signOut, type User } from '../../shared/api';
 import { startLive } from '../../shared/live';
 import { createStore } from '../../shared/store';
 import { api, type Camera, type Child, type Cry, type Sleep, type SleepInput, type WakeLight } from './api';
-import { cacheCameras, cachedCameras, nativeCameras, OLD_URL_KEY } from './camera';
+import { cacheCameras, cachedCameras, nativeCameras, oldApk } from './camera';
 import { findRelay, relayRemembered } from './laptopPlayer';
 
 /** How much history is loaded: enough for the longest trends range. */
@@ -24,6 +24,8 @@ interface State {
   connected: boolean;
   /** Both cameras, from this phone's copy until the server's arrives. */
   cameras: Camera[];
+  /** The Tapo account's password hash the cameras are played with; null if not set (in the Family app). */
+  tapoHash: string | null;
   /** Cameras can be watched here: in the Android app, or in a browser with the camera relay running. */
   cameraAvailable: boolean;
   error: string | null;
@@ -39,8 +41,9 @@ export const store = createStore<State>({
   heard: {},
   wakeLights: [],
   connected: false,
-  cameras: cachedCameras(),
-  cameraAvailable: nativeCameras,
+  ...cachedCameras(),
+  // An old APK gets the button too, which says to install the new one.
+  cameraAvailable: nativeCameras || oldApk,
   error: null,
 });
 export const useStore = store.use;
@@ -189,9 +192,9 @@ export async function setWakeLight(childId: number, light: { deviceId: number; a
   set({ wakeLights: lights });
 }
 
-function useCameras(cameras: Camera[]) {
-  cacheCameras(cameras);
-  set({ cameras });
+function useCameras(cameras: Camera[], tapoHash: string | null) {
+  cacheCameras(cameras, tapoHash);
+  set({ cameras, tapoHash });
 }
 
 /** Looks for the camera relay on this computer (see laptopPlayer.ts); if it's there, the cameras can be watched. */
@@ -202,14 +205,11 @@ export async function connectRelay() {
   return true;
 }
 
-/** Fetches the camera addresses, moving this phone's old single address to the server if none is set up. */
+/** Fetches the camera addresses and the Tapo password hash. */
 export async function loadCameras() {
   if (!store.get().cameraAvailable) return;
-  let { cameras } = await api.cameras();
-  const old = localStorage.getItem(OLD_URL_KEY);
-  if (old && cameras.every((c) => !c.url)) ({ cameras } = await api.setCamera(1, { name: cameras[0].name, url: old }));
-  localStorage.removeItem(OLD_URL_KEY);
-  useCameras(cameras);
+  const { cameras, tapoHash } = await api.cameras();
+  useCameras(cameras, tapoHash);
 }
 
 export const clearError = () => set({ error: null });

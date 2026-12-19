@@ -18,8 +18,14 @@ export type MemberFields = Pick<Member, 'name' | 'kind' | 'birthDate' | 'userId'
 export interface Camera {
   slot: 1 | 2;
   name: string;
-  /** RTSP address with the camera's password, or '' if not set up. */
-  url: string;
+  /** The camera's IP address on the home network, or '' if not set up. */
+  host: string;
+}
+
+/** The cameras, and the Tapo account's password as the cameras check it (SHA-256), which they are played with. */
+export interface CameraSetup {
+  cameras: Camera[];
+  tapoHash: string | null;
 }
 
 export type LightState = LightStateLike;
@@ -69,8 +75,10 @@ export const api = {
   addMember: (f: MemberFields) => request<{ member: Member }>('POST', '/api/family/members', f),
   updateMember: (id: number, f: Partial<MemberFields>) => request<{ member: Member }>('PATCH', `/api/family/members/${id}`, f),
   removeMember: (id: number) => request('DELETE', `/api/family/members/${id}`),
-  cameras: () => request<{ cameras: Camera[] }>('GET', '/api/devices/cameras'),
-  setCamera: (slot: 1 | 2, body: { name: string; url: string }) => request<{ cameras: Camera[] }>('PUT', `/api/devices/cameras/${slot}`, body),
+  cameras: () => request<CameraSetup>('GET', '/api/devices/cameras'),
+  setCamera: (slot: 1 | 2, body: { name: string; host: string }) => request<CameraSetup>('PUT', `/api/devices/cameras/${slot}`, body),
+  /** The Tapo account's password, hashed here ('' removes it). */
+  setTapoHash: (hash: string) => request<CameraSetup>('PUT', '/api/devices/tapo', { hash }),
   lights: () => request<{ lights: Light[] }>('GET', '/api/devices/lights'),
   setLight: (id: number, change: LightChange) => request<{ light: Light }>('POST', `/api/devices/lights/${id}`, change),
   forgetLight: (id: number) => request('DELETE', `/api/devices/lights/${id}`),

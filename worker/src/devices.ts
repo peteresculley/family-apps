@@ -6,7 +6,8 @@ import { HttpError, now, personIds, randomToken, sha256 } from './store.js';
 
 // Home devices, in the Family app's Devices tab: the two baby cameras, and devices watched by a helper at home.
 //
-// The cameras are only addresses (RTSP, with their passwords) that the Sleep app plays; nothing here talks to them.
+// The cameras are only addresses on the home network, plus the Tapo account's password as the cameras check it
+// (a SHA-256 hash), which the Sleep app's players use to play them the way the Tapo app does; nothing here talks to them.
 //
 // The Worker can't reach anything on the home network, so a computer there runs laptop-iot/agent.mjs (`npm run iot`):
 // a "hub". It connects out to /api/devices/agent with its token (made here, handed over by the page on that computer)
@@ -22,7 +23,6 @@ const HELLO_TIMEOUT_MS = 10_000;
 const ANSWER_MS = 10_000;
 const MAX_DEVICES = 50;
 const MAX_NAME = 60;
-const MAX_CAMERA_URL = 500;
 const DAY = 86_400_000;
 /** A hub back within this long, with nothing changed, leaves no gap in the history. */
 const BLIP_MS = 2 * 60_000;
@@ -32,17 +32,42 @@ const BLIP_MS = 2 * 60_000;
 export interface CameraDTO {
   slot: 1 | 2;
   name: string;
-  /** RTSP address including the camera's password, or '' if not set up. */
-  url: string;
+  /** The camera's address on the home network (IP address or name), or '' if not set up. */
+  host: string;
 }
 
 /** Always both cameras, set up or not. */
 export function listCameras(db: DB): CameraDTO[] {
-  const rows = db.prepare('SELECT slot, name, url FROM cameras').all() as { slot: 1 | 2; name: string; url: string }[];
+  const rows = db.prepare('SELECT slot, name, host FROM cameras').all() as { slot: 1 | 2; name: string; host: string }[];
   return ([1, 2] as const).map((slot) => {
     const r = rows.find((x) => x.slot === slot);
-    return { slot, name: r?.name ?? `Camera ${slot}`, url: r?.url ?? '' };
+    return { slot, name: r?.name ?? `Camera ${slot}`, host: r?.host ?? '' };
   });
+}
+
+/** The Tapo account's password as the cameras check it (SHA-256, upper case hex), or null if not set. */
+export function tapoHash(db: DB): string | null {
+  return (db.prepare('SELECT password_sha256 FROM tapo_account WHERE id = 1').get() as { password_sha256: string } | undefined)?.password_sha256 ?? null;
+}
+
+/** Sets (or, with '', removes) the Tapo account's password hash. */
+export function setTapoHash(db: DB, v: unknown) {
+  const hash = typeof v === 'string' ? v.trim().toUpperCase() : '';
+  if (!hash) return void db.prepare('DELETE FROM tapo_account').run();
+  if (!/^[0-9A-F]{64}$/.test(hash)) throw new HttpError(400, 'The hash must be a SHA-256 (64 hex digits)');
+  db.prepare(
+    `INSERT INTO tapo_account (id, password_sha256, updated_at) VALUES (1, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET password_sha256 = excluded.password_sha256, updated_at = excluded.updated_at`,
+  ).run(hash, now());
+}
+
+/** The host part of an old rtsp:// camera address (backups from before the Tapo protocol). */
+export function hostOfRtsp(url: string): string {
+  try {
+    return url ? new URL(url.replace(/^rtsp:/i, 'http:')).hostname : '';
+  } catch {
+    return '';
+  }
 }
 
 function parseName(v: unknown, what = 'Name'): string {
@@ -52,10 +77,10 @@ function parseName(v: unknown, what = 'Name'): string {
   return s;
 }
 
-function parseCameraUrl(v: unknown): string {
+/** An IP address or a name on the home network: nothing else (no port, user or path) is ever put in the Tapo address. */
+function parseCameraHost(v: unknown): string {
   const s = typeof v === 'string' ? v.trim() : '';
-  if (s && !/^rtsp:\/\/\S+$/i.test(s)) throw new HttpError(400, 'The camera address must start with rtsp://');
-  if (s.length > MAX_CAMERA_URL) throw new HttpError(400, 'Camera address is too long');
+  if (s && !/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/i.test(s)) throw new HttpError(400, 'The camera address must be an IP address like 192.168.1.20');
   return s;
 }
 
@@ -199,24 +224,31 @@ export function registerDeviceRoutes(app: App, s: Services) {
 
   // ---------- cameras ----------
 
-  // The camera addresses hold the cameras' passwords, so AI assistants (OAuth tokens) don't get them.
-  const cameras = (c: Ctx) => c.json({ cameras: listCameras(db) });
+  // With the Tapo account's password hash, so AI assistants (OAuth tokens) don't get them.
+  const cameras = (c: Ctx) => c.json({ cameras: listCameras(db), tapoHash: tapoHash(db) });
   app.get('/api/devices/cameras', human, cameras);
   // Sleep pages loaded before the cameras moved here.
   app.get('/api/sleep/cameras', human, cameras);
 
   app.put('/api/devices/cameras/:slot', human, async (c) => {
-    const body = await readBody<{ name?: string; url?: string }>(c);
+    const body = await readBody<{ name?: string; host?: string }>(c);
     const slot = Number(c.req.param('slot'));
     if (slot !== 1 && slot !== 2) return notFound(c);
     const name = parseName(body.name);
-    const url = parseCameraUrl(body.url);
+    const host = parseCameraHost(body.host);
     db.prepare(
-      `INSERT INTO cameras (slot, name, url, updated_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT (slot) DO UPDATE SET name = excluded.name, url = excluded.url, updated_at = excluded.updated_at`,
-    ).run(slot, name, url, now());
+      `INSERT INTO cameras (slot, name, host, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (slot) DO UPDATE SET name = excluded.name, host = excluded.host, updated_at = excluded.updated_at`,
+    ).run(slot, name, host, now());
     hub.publish(personIds(db), { type: 'cameras.changed' });
-    return c.json({ cameras: listCameras(db) });
+    return cameras(c);
+  });
+
+  // The page hashes the password; only the hash comes here.
+  app.put('/api/devices/tapo', human, async (c) => {
+    setTapoHash(db, (await readBody<{ hash?: string }>(c)).hash);
+    hub.publish(personIds(db), { type: 'cameras.changed' });
+    return cameras(c);
   });
 
   // ---------- lights ----------

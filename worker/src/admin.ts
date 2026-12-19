@@ -22,6 +22,7 @@ import {
   type UserRow,
 } from './store.js';
 import { listUnknownRoutes } from './unknownRoutes.js';
+import { hostOfRtsp, setTapoHash, tapoHash } from './devices.js';
 
 // Account administration, for scripts/admin.mjs (`npm run admin`) with the ADMIN_TOKEN secret. One POST per command,
 // with its arguments as JSON. Without the secret these routes don't exist.
@@ -113,10 +114,12 @@ export function registerAdminRoutes(app: App, s: Services, buttons: ButtonsApi) 
       hub.disconnect(u.id, 'oauth');
       return { revoked };
     },
+    /** The Tapo account's password hash the cameras are played with ('' removes it). */
+    'tapo-hash': (a) => (setTapoHash(db, a.hash ?? ''), { set: tapoHash(db) !== null }),
     'unknown-routes': (a) => ({ routes: listUnknownRoutes(db, Number(a.days) || 7, s.tz) }),
     /** Rows per table, to compare with where an import came from. */
     counts: () => Object.fromEntries(TABLES.map((t) => [t, (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n])),
-    /** Everything, in the form `import` takes: a backup. Holds secrets (token hashes, camera passwords). */
+    /** Everything, in the form `import` takes: a backup. Holds secrets (token hashes, the Tapo password hash). */
     export: () => ({ tables: Object.fromEntries(TABLES.map((t) => [t, db.prepare(`SELECT * FROM ${t}`).all()])) }),
     import: (a) => importData(a.tables, a.replace === true),
   };
@@ -131,6 +134,10 @@ export function registerAdminRoutes(app: App, s: Services, buttons: ButtonsApi) 
     if (tables.children && !tables.family_members) {
       tables = { ...tables, family_members: tables.children };
       delete tables.children;
+    }
+    // Backups from before the Tapo protocol have the cameras' RTSP addresses.
+    if (tables.cameras?.some((r) => 'url' in r)) {
+      tables = { ...tables, cameras: tables.cameras.map(({ url, ...r }) => ({ ...r, host: hostOfRtsp(String(url ?? '')) })) };
     }
     const unknown = Object.keys(tables).filter((t) => !TABLES.includes(t));
     if (unknown.length) fail(400, `Unknown tables: ${unknown.join(', ')}`);

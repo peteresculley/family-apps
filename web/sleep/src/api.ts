@@ -38,8 +38,8 @@ export interface WakeLightDevice {
 export interface Camera {
   slot: 1 | 2;
   name: string;
-  /** RTSP address with the camera's password, or '' if not set up. */
-  url: string;
+  /** The camera's IP address on the home network, or '' if not set up. */
+  host: string;
 }
 
 /** A camera heard crying (forwarded from a phone's camera-app notification). */
@@ -76,7 +76,6 @@ export const api = {
   setWakeLight: (childId: number, body: { deviceId: number; afterMin: number } | { deviceId: null }) =>
     request<{ lights: WakeLight[] }>('PUT', `/api/sleep/children/${childId}/wake-light`, body),
   // The cameras are set up in the Family app (Devices).
-  cameras: () => request<{ cameras: Camera[] }>('GET', '/api/devices/cameras'),
-  setCamera: (slot: 1 | 2, body: { name: string; url: string }) =>
-    request<{ cameras: Camera[] }>('PUT', `/api/devices/cameras/${slot}`, body),
+  // With the Tapo account's password as the cameras check it (SHA-256), which they are played with.
+  cameras: () => request<{ cameras: Camera[]; tapoHash: string | null }>('GET', '/api/devices/cameras'),
 };

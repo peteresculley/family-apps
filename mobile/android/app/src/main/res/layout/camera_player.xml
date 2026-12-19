@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- One camera's picture in RtspPlayerActivity. A TextureView (not the default SurfaceView), so it can be zoomed and
+<!-- One camera's picture in CameraPlayerActivity. A TextureView (not the default SurfaceView), so it can be zoomed and
      moved with ordinary view scale and translation. -->
 <androidx.media3.ui.PlayerView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"

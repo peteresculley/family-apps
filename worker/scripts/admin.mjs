@@ -3,6 +3,7 @@
 //   SITE          where the server is; default http://localhost:8787 (npm run dev:server)
 //   ADMIN_TOKEN   its ADMIN_TOKEN secret
 // Both come from the environment or worker/.dev.vars (local) / worker/.admin.env (live; not in git), with --live.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
@@ -25,6 +26,8 @@ const USAGE = `npm run admin -- [--live] <command>
   assistants <user>                  connected AI assistants
   assistant-revoke <user> [id]
 
+  tapo-hash [password]               the Tapo account's password the cameras are played with (asked if not
+                                     given; only its SHA-256 is sent); "none" removes it
   unknown-routes [days]              requests that matched nothing
   counts                             rows per table
   backup <file.json>                 save the whole database (not the files in R2); holds secrets, keep it safe
@@ -138,6 +141,19 @@ switch (command) {
     need(1);
     console.log(`Revoked ${(await call('assistant-revoke', { user: rest[0], id: rest[1] })).revoked}`);
     break;
+  case 'tapo-hash': {
+    // From the argument, else TAPO_PASSWORD in the environment, else asked. Only the hash leaves this computer.
+    let password = rest[0] ?? process.env.TAPO_PASSWORD;
+    if (password === undefined) {
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      password = await rl.question('Tapo account password: ');
+      rl.close();
+    }
+    const hash = password === 'none' ? '' : crypto.createHash('sha256').update(password).digest('hex').toUpperCase();
+    if (password !== 'none' && !password) fail('No password');
+    console.log((await call('tapo-hash', { hash })).set ? 'Saved: the cameras play with this password.' : 'Removed.');
+    break;
+  }
   case 'unknown-routes':
     console.table((await call('unknown-routes', { days: rest[0] })).routes);
     break;

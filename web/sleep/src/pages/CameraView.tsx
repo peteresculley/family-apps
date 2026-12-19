@@ -6,7 +6,7 @@ import { useNow } from '../useNow';
 
 /**
  * The cameras in a computer's browser, filling the window: one, or two one above the other. It works like the
- * Android app's player (mobile/…/RtspPlayerActivity.java): it's a baby monitor, so it must never look live when it
+ * Android app's player (mobile/…/CameraPlayerActivity.java): it's a baby monitor, so it must never look live when it
  * isn't. Each picture has a watchdog: no new frame for STALE_MS → a red "NOT LIVE" sign, and a fresh connection
  * when frames stop, a connection shows nothing in time, or it fails. Crying comes over
  * the page's live connection and pulses a sound sign over the camera that heard it (and a note says when that
@@ -24,7 +24,7 @@ const DOUBLE_CLICK_ZOOM = 2.5;
 const CRY_SHOW_MS = 6000;
 
 export function CameraView({ options }: { options: PlayOptions }) {
-  const cameras = options.cameras?.length ? options.cameras.slice(0, 2) : [{ url: options.url, name: '', slot: 0 }];
+  const cameras = options.cameras.slice(0, 2);
   const [muted, setMuted] = useState(false);
   /** When each slot (0 = any camera) last heard crying. */
   const cries = useStore((s) => s.heard);
@@ -75,8 +75,9 @@ export function CameraView({ options }: { options: PlayOptions }) {
     <div className="camera-view" role="dialog" aria-label="Cameras">
       {cameras.map((c) => (
         <Feed
-          key={`${c.slot}-${c.url}`}
-          url={c.url}
+          key={`${c.slot}-${c.host}`}
+          host={c.host}
+          tapoHash={options.tapoHash}
           name={cameras.length > 1 ? c.name : ''}
           muted={muted}
           onAutoplayBlocked={() => setMuted(true)}
@@ -118,13 +119,15 @@ export function CameraView({ options }: { options: PlayOptions }) {
 }
 
 function Feed({
-  url,
+  host,
+  tapoHash,
   name,
   muted,
   onAutoplayBlocked,
   cryAt,
 }: {
-  url: string;
+  host: string;
+  tapoHash: string;
   name: string;
   muted: boolean;
   onAutoplayBlocked: () => void;
@@ -152,7 +155,7 @@ function Feed({
       frames = 0;
       retryAt = 0;
       try {
-        const next = await connect(url, video);
+        const next = await connect(host, tapoHash, video);
         if (stopped) return next.close();
         pc = next;
         setProblem(null);
@@ -206,7 +209,7 @@ function Feed({
       video.srcObject = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url]);
+  }, [host, tapoHash]);
 
   useEffect(() => {
     const video = videoRef.current!;

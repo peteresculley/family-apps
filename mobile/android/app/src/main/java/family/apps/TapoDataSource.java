@@ -28,15 +28,16 @@ import javax.crypto.spec.SecretKeySpec;
 import org.json.JSONObject;
 
 /**
- * A Tapo camera's video the way the Tapo app gets it, for cameras whose RTSP goes to sleep while the Tapo app still
- * plays. Port 8800, plain HTTP: a digest login with the Tapo account's (cloud) password, hashed, as user "admin",
+ * A Tapo camera's video the way the Tapo app gets it (their RTSP went to sleep while the Tapo app still played).
+ * Port 8800, plain HTTP: a digest login as user "admin" with the Tapo account's password, SHA-256 hashed,
  * then one JSON request for the preview, then a never-ending multipart answer whose video/mp2t parts are MPEG-TS,
  * each part AES-128-CBC encrypted on its own (key and IV from the login's nonce). This hands ExoPlayer the decrypted
  * MPEG-TS; TapoStream reads it. Unofficial (TP-Link doesn't document it): this follows go2rtc's pkg/tapo
  * (https://github.com/AlexxIT/go2rtc), and was checked against our cameras (H264 + 16 kHz μ-law sound).
  *
- * The URI is tapo://<camera host>?subtype=0 (HD) or 1 (the smaller stream); the password comes with the factory, so
- * it is never in a URI or a log.
+ * The URI is tapo://<camera host>?subtype=0 (HD) or 1 (the smaller stream); the hash comes with the factory, so it
+ * is never in a URI or a log. Only the SHA-256 kind of login (encrypt_type 3, all current firmware) works: older
+ * firmware wants an MD5 of the password, which the hash can't give.
  */
 @OptIn(markerClass = UnstableApi.class)
 final class TapoDataSource implements DataSource {
@@ -53,15 +54,13 @@ final class TapoDataSource implements DataSource {
     private static final int READ_TIMEOUT_MS = 5000;
     private static final int MAX_PART = 4 * 1024 * 1024;
 
-    /** The tapo:// URI for the camera behind an rtsp:// address: same host, stream2 = the smaller stream. */
-    static Uri uriFor(String rtspUrl) {
-        Uri rtsp = Uri.parse(rtspUrl);
-        String path = rtsp.getPath() == null ? "" : rtsp.getPath();
-        int subtype = path.toLowerCase(Locale.ROOT).contains("stream2") ? 1 : 0;
-        return new Uri.Builder().scheme("tapo").encodedAuthority(rtsp.getHost()).appendQueryParameter("subtype", String.valueOf(subtype)).build();
+    /** The camera's smaller stream (1280×720), what the cameras were always watched at. */
+    static Uri uriFor(String host) {
+        return new Uri.Builder().scheme("tapo").encodedAuthority(host).appendQueryParameter("subtype", "1").build();
     }
 
-    private final String cloudPassword;
+    /** SHA-256 of the Tapo account's password, upper case hex. */
+    private final String passwordHash;
     private Uri uri;
     private Socket socket;
     private InputStream in;
@@ -71,8 +70,8 @@ final class TapoDataSource implements DataSource {
     private byte[] chunk = new byte[0];
     private int chunkPos;
 
-    TapoDataSource(String cloudPassword) {
-        this.cloudPassword = cloudPassword;
+    TapoDataSource(String passwordHash) {
+        this.passwordHash = passwordHash;
     }
 
     @Override
@@ -100,7 +99,7 @@ final class TapoDataSource implements DataSource {
         if (!status.contains(" 401") || !challenge.startsWith("Digest")) throw new TapoException("Not a Tapo camera (" + status + ")");
         skip(head);
 
-        // 2. The digest login, as "admin" with the hashed cloud password.
+        // 2. The digest login, as "admin" with the hashed password.
         String[] login = login(challenge);
         String realm = between(challenge, "realm"), nonce = between(challenge, "nonce"), qop = between(challenge, "qop");
         String cnonce = hex(randomBytes(16), false);
@@ -218,12 +217,12 @@ final class TapoDataSource implements DataSource {
         }
     }
 
-    /** The user name and password the camera expects for a header with encrypt_type: hashed cloud password as admin. */
-    private String[] login(String header) {
+    /** The user name and password the camera expects: the password's SHA-256 as admin. */
+    private String[] login(String header) throws TapoException {
         // https://nvd.nist.gov/vuln/detail/CVE-2022-37255: some firmware has a fixed login (go2rtc does the same).
         if (header.contains("username=\"none\"")) return new String[] { "none", "TPL075526460603" };
-        boolean sha256 = header.contains("encrypt_type=\"3\"");
-        return new String[] { "admin", hex(digest(sha256 ? "SHA-256" : "MD5", cloudPassword), true) };
+        if (!header.contains("encrypt_type=\"3\"")) throw new TapoException("The camera's firmware is too old (it wants an MD5 login)");
+        return new String[] { "admin", passwordHash };
     }
 
     private static byte[] request(String host, String auth) {

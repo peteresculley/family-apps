@@ -1,24 +1,22 @@
 // Lets the Sleep web app play the baby cameras in a laptop's browser (`npm run cameras` from the repo root).
 //
-// Browsers can't play RTSP, so this runs go2rtc (https://github.com/AlexxIT/go2rtc, one open-source program,
-// downloaded on the first run into laptop-cameras/.go2rtc/ and checked against a pinned SHA-256), which turns a
-// camera's RTSP stream into WebRTC: video and the camera's own sound, about half a second behind. The video goes
-// from the camera to this laptop only; it never touches the server.
+// Browsers can't play the Tapo cameras, so this runs go2rtc (https://github.com/AlexxIT/go2rtc, one open-source
+// program, downloaded on the first run into laptop-cameras/.go2rtc/ and checked against a pinned SHA-256), which
+// plays each camera the way the Tapo app does (its tapo:// source: port 8800, logged in with the Tapo account's
+// password hash) and turns it into WebRTC: video and the camera's own sound, about half a second behind. The video
+// goes from the camera to this laptop only; it never touches the server.
 //
 // go2rtc's own API is powerful (it can add any stream, change its config), so it only listens on an internal port
 // and the page never talks to it. The page talks to this script on http://127.0.0.1:47801, which answers only the
-// family site (and local dev servers), and only does one thing: play an rtsp:// address over WebRTC.
+// family site (and local dev servers), and only does one thing: play a camera (its IP address, with the hash the
+// page got from the server) over WebRTC. Always the camera's smaller stream (1280×720).
 //
-//   POST /play  {url: "rtsp://…", sdp: "<the browser's WebRTC offer>"}  → {sdp: "<answer>"}
-//   GET  /      → {app: "family-cameras", version}: how the page finds out it's running
+//   POST /play  {host: "192.168.1.20", hash: "<SHA-256 of the Tapo password>", sdp: "<the browser's WebRTC offer>"}
+//               → {sdp: "<answer>"}
+//   GET  /      → {app: "family-cameras", version}: how the page finds out it's running (version 2: Tapo)
 //
 // The site comes from the environment or laptop-cameras/.env (SITE=https://chat.example.com), else mobile/.env's
 // SERVER_URL. Works on Linux, Windows and macOS with Node 22; nothing else to install.
-//
-// With TAPO_PASSWORD (the Tapo account's cloud password) in laptop-cameras/.env, the same cameras are played over
-// the Tapo app's own protocol (port 8800, go2rtc's tapo:// source) instead of RTSP: the camera's address is taken
-// from its rtsp:// address, stream2 becomes the low-resolution stream. That password stays on this computer.
-// Experimental: for cameras whose RTSP goes to sleep while the Tapo app still plays.
 import { spawn, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -54,14 +52,12 @@ if (!/^https?:\/\/[^/]+$/.test(site)) {
 }
 /** The family site, plus `npm start` and the Sleep dev server. */
 const ORIGINS = new Set([site, 'http://localhost:8787', 'http://localhost:5175']);
-const tapoPassword = process.env.TAPO_PASSWORD || '';
 
 /** The running go2rtc, once started. */
 let go2rtc;
 go2rtc = startGo2rtc(await ensureGo2rtc());
 http.createServer(handle).listen(PORT, '127.0.0.1', () => {
   console.log(`Cameras ready for ${site}/s/ in this computer's browser (relay on http://127.0.0.1:${PORT}).`);
-  if (tapoPassword) console.log("Playing the cameras over the Tapo app's protocol (TAPO_PASSWORD is set), not RTSP.");
   console.log('Leave this running while you watch; Ctrl+C stops it.');
 });
 
@@ -144,7 +140,7 @@ async function handle(req, res) {
   }
   const url = new URL(req.url ?? '/', 'http://x');
   try {
-    if (req.method === 'GET' && url.pathname === '/') return send(res, 200, { app: 'family-cameras', version: 1 });
+    if (req.method === 'GET' && url.pathname === '/') return send(res, 200, { app: 'family-cameras', version: 2 });
     if (req.method === 'POST' && url.pathname === '/play') return send(res, 200, await play(await readJson(req)));
     send(res, 404, { error: 'Not found' });
   } catch (err) {
@@ -152,30 +148,21 @@ async function handle(req, res) {
   }
 }
 
-/** Gives the camera a go2rtc stream (one per address, shared by every viewer) and answers the browser's offer. */
+/** Gives the camera a go2rtc stream (one per camera, shared by every viewer) and answers the browser's offer. */
 async function play(body) {
-  const camera = typeof body?.url === 'string' ? body.url.trim() : '';
-  if (!/^rtsp:\/\/\S+$/i.test(camera)) throw httpError(400, 'The camera address must start with rtsp://');
+  const host = typeof body?.host === 'string' ? body.host.trim() : '';
+  // Only an IP address or a name, and a hash: nothing else can get into go2rtc's source address.
+  if (!/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/i.test(host)) throw httpError(400, 'Not a camera address');
+  const hash = typeof body.hash === 'string' ? body.hash.trim().toUpperCase() : '';
+  if (!/^[0-9A-F]{64}$/.test(hash)) throw httpError(400, 'The Tapo password is not set (Family app → Devices → Cameras)');
   if (typeof body.sdp !== 'string' || !body.sdp.startsWith('v=0')) throw httpError(400, 'No WebRTC offer');
-  const src = tapoPassword ? tapoSource(camera) : camera;
+  // As user admin with the hash (what the cameras check); subtype=1: the smaller stream.
+  const src = `tapo://admin:${hash}@${host}?subtype=1`;
   const name = 'cam-' + crypto.createHash('sha256').update(src).digest('hex').slice(0, 16);
-  // PATCH keeps the stream in memory only (PUT would write the camera's password into go2rtc's config).
+  // PATCH keeps the stream in memory only (PUT would write the hash into go2rtc's config).
   await go2rtcApi('PATCH', `/api/streams?name=${name}&src=${encodeURIComponent(src)}`);
   const answer = await go2rtcApi('POST', `/api/webrtc?src=${name}`, { type: 'offer', sdp: body.sdp });
   return { sdp: answer.sdp };
-}
-
-/** The Tapo protocol address of the camera behind an rtsp:// address (same host, HD or the stream2 substream). */
-function tapoSource(rtspUrl) {
-  let u;
-  try {
-    u = new URL(rtspUrl);
-  } catch {
-    throw httpError(400, 'Not a camera address');
-  }
-  const subtype = /stream2/i.test(u.pathname) ? 1 : 0;
-  // No user name: go2rtc then hashes the cloud password the way the camera asks (MD5 or SHA-256).
-  return `tapo://${encodeURIComponent(tapoPassword)}@${u.hostname}?subtype=${subtype}`;
 }
 
 async function go2rtcApi(method, pathAndQuery, json) {
@@ -185,7 +172,7 @@ async function go2rtcApi(method, pathAndQuery, json) {
     body: json ? JSON.stringify(json) : undefined,
   });
   const text = await res.text();
-  // go2rtc's error text can quote the address, password included; keep that out of the page.
+  // go2rtc's error text can quote the address, hash included; keep that out of the page.
   if (!res.ok) throw httpError(502, `Could not reach the camera (${res.status})`);
   return text ? JSON.parse(text) : null;
 }

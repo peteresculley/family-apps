@@ -1,7 +1,7 @@
 import { ApiError, goToLogin, signOut, type User } from '../../shared/api';
 import { startLive } from '../../shared/live';
 import { createStore } from '../../shared/store';
-import { api, type Camera, type Hub, type Light, type LightChange, type Member, type MemberFields } from './api';
+import { api, type Camera, type CameraSetup, type Hub, type Light, type LightChange, type Member, type MemberFields } from './api';
 
 interface State {
   phase: 'loading' | 'ready';
@@ -12,6 +12,8 @@ interface State {
   lights: Light[];
   hubs: Hub[];
   cameras: Camera[];
+  /** Whether the Tapo account's password is saved (the cameras can't play without it). */
+  tapoSet: boolean;
   /** Lights waiting for their helper's answer. */
   busy: number[];
   connected: boolean;
@@ -26,6 +28,7 @@ export const store = createStore<State>({
   lights: [],
   hubs: [],
   cameras: [],
+  tapoSet: false,
   busy: [],
   connected: false,
   error: null,
@@ -76,7 +79,7 @@ export async function loadDevices() {
 }
 
 export async function loadCameras() {
-  set({ cameras: (await api.cameras()).cameras });
+  setCameras(await api.cameras());
 }
 
 export async function saveMember(id: number | null, f: MemberFields) {
@@ -90,8 +93,17 @@ export async function removeMember(id: number) {
   await loadMembers();
 }
 
-export async function saveCamera(slot: 1 | 2, body: { name: string; url: string }) {
-  set({ cameras: (await api.setCamera(slot, body)).cameras });
+const setCameras = ({ cameras, tapoHash }: CameraSetup) => set({ cameras, tapoSet: !!tapoHash });
+
+export async function saveCamera(slot: 1 | 2, body: { name: string; host: string }) {
+  setCameras(await api.setCamera(slot, body));
+}
+
+/** Saves the Tapo account's password, as the cameras check it: SHA-256, upper case hex. Only the hash is sent. */
+export async function saveTapoPassword(password: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(password));
+  const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+  setCameras(await api.setTapoHash(hash));
 }
 
 /** Changes a light, showing the change at once; the helper's answer (or why not) follows. */

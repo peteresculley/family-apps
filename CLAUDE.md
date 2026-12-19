@@ -4,7 +4,7 @@ Six small private family apps (Messages, To-do, Sleep, EatWell recipes, Buttons,
 Durable Object with one SQLite database, one hostname, one set of accounts**. User-facing docs, deploy steps and the bot API are in `README.md`.
 
 **Design rule: web first, native only when a browser can't do it.** Every app is a PWA. An app gets an Android APK
-only when it needs a feature from outside the browser (today only Sleep: RTSP cameras, reading the Tapo app's
+only when it needs a feature from outside the browser (today only Sleep: Tapo cameras, reading the Tapo app's
 crying notifications). Don't add an APK (a `mobile/` flavor, `mobile/build.mjs` `APPS`, `worker/src/apks.ts` `APPS`)
 for convenience, looks or "feels more like an app"; if the web can do it, do it in the web app. Messages and To-do had
 APKs once and were dropped for this reason.
@@ -93,7 +93,9 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   only here (`/api/sleep/children` is read-only). Everyone edits; OAuth reads only. Events `family.changed` +
   `sleep.changed`.
 - `devices.ts`: the Family app's Devices. The two `cameras` (moved from sleep.ts; `GET /api/sleep/cameras` stays for
-  old pages), and home devices watched by a hub: a computer at home running `laptop-iot/agent.mjs` (`npm run iot`), which
+  old pages): name + `host` (IP address), and `tapo_account`, the Tapo account's password as the cameras check it
+  (SHA-256, upper case hex; set from the Family app, which hashes it, or `npm run admin -- tapo-hash`), all for
+  people only, not OAuth. The cameras are played the way the Tapo app does, not RTSP (it kept going to sleep). And home devices watched by a hub: a computer at home running `laptop-iot/agent.mjs` (`npm run iot`), which
   connects out to the WebSocket `/api/devices/agent` (tag `iot`) with its token (`pmi_…`, valid nowhere else). It reads
   its Tapo bulbs every 30 s and sends `devices` (key = the bulb's `device_id`, state) only when something changed;
   each change becomes an `iot_events` row (`state`/`unreachable`/`unwatched`, a hub gone < 2 min with nothing changed
@@ -144,22 +146,24 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
   config with `SERVER_URL` from `mobile/.env`, icon from `web/<app>/public/icon-maskable-512.png`, colour), creates
   the signing key on first run, and outputs `mobile/dist/<flavor>.apk`. Phones download them from the home page;
   the server serves `apks/<app>.apk` from R2 (`worker/src/apks.ts`).
-- Native code in `android/app/src/main/java/family/apps/`: `MainActivity` (downloads), `RtspPlayerPlugin` +
-  `RtspPlayerActivity` (Media3 RTSP player, one or two streams stacked). With a `tapoPassword` (the Tapo account's, set per phone in
-  the Sleep app, never on the server) it plays over the Tapo app's own protocol instead: `TapoDataSource` (port 8800,
-  digest login, AES-decrypted MPEG-TS, after go2rtc's pkg/tapo) + `TapoStream` (Tapo's G.711 sound stream types).
-  The laptop relay does the same with `TAPO_PASSWORD` in `laptop-cameras/.env`. `CryListenerService` + `CryListenerPlugin` (Sleep flavor only, via `@bool/cry_listener`):
+- Native code in `android/app/src/main/java/family/apps/`: `MainActivity` (downloads), `CameraPlayerPlugin` +
+  `CameraPlayerActivity` (Media3 player, one or two cameras stacked; the plugin was `RtspPlayer` before, and the page
+  tells an APK that old to update). It plays the cameras over the Tapo app's own protocol, with the hash from the
+  server: `TapoDataSource` (port 8800, digest login, AES-decrypted MPEG-TS, after go2rtc's pkg/tapo) + `TapoStream`
+  (no access unit delimiters in the H264, so `FLAG_DETECT_ACCESS_UNITS`; Tapo's own G.711 sound stream types).
+  `CryListenerService` + `CryListenerPlugin` (Sleep flavor only, via `@bool/cry_listener`):
   reads the Tapo app's crying notifications and POSTs them to `/api/sleep/cries` with the person's cry token. The two camera addresses are stored on the
-  server (`/api/devices/cameras`, set in the Family app; not available to OAuth/MCP since they hold passwords) and cached in localStorage. The web side detects the app via `web/shared/native.ts`;
+  server (`/api/devices/cameras`, set in the Family app; not available to OAuth/MCP, with the Tapo hash) and cached in localStorage. The web side detects the app via `web/shared/native.ts`;
   keep plugin method signatures stable, since installed APKs only change when someone reinstalls.
 
 ### Cameras in a computer's browser (`laptop-cameras/`, not an npm workspace)
 - `npm run cameras` runs `relay.mjs` on the person's own computer: it downloads a pinned go2rtc (SHA-256 checked) and
-  turns RTSP into WebRTC. The page talks only to the relay on `http://127.0.0.1:47801` (`POST /play {url, sdp}`), which
+  turns the cameras' Tapo streams (go2rtc's `tapo://admin:<hash>@<host>`) into WebRTC. The page talks only to the
+  relay on `http://127.0.0.1:47801` (`POST /play {host, hash, sdp}`, both checked before they go into go2rtc), which
   answers only `SITE` (from `laptop-cameras/.env`, else `mobile/.env`'s `SERVER_URL`) and local dev origins; go2rtc's
-  API stays on an internal port. Streams are added with PATCH (memory only), so camera passwords aren't written to disk.
-- `web/sleep/src/laptopPlayer.ts` has a `play()` with the same options as the native `RtspPlayer`, so `camera.ts`
-  uses whichever exists. `pages/CameraView.tsx` copies `RtspPlayerActivity` (NOT LIVE watchdog, reconnects, crying
+  API stays on an internal port. Streams are added with PATCH (memory only), so the hash isn't written to disk.
+- `web/sleep/src/laptopPlayer.ts` has a `play()` with the same options as the native `CameraPlayer`, so `camera.ts`
+  uses whichever exists. `pages/CameraView.tsx` copies `CameraPlayerActivity` (NOT LIVE watchdog, reconnects, crying
   sign); keep the two in step. The browser only looks for the relay after it was found once (⋮ → Cameras on this
   computer), so nobody else gets a local-network permission prompt.
 

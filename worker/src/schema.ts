@@ -202,7 +202,8 @@ export const MIGRATIONS: string[] = [
     created_at INTEGER NOT NULL
   );
   CREATE INDEX sleeps_child ON sleeps(child_id, start_at);
-  -- The two baby cameras (Sleep app), shared by everyone. url is the RTSP address, with the camera's password.
+  -- The two baby cameras (Sleep app), shared by everyone. url is the RTSP address, with the camera's password
+  -- (replaced by host below).
   CREATE TABLE cameras (
     slot INTEGER PRIMARY KEY CHECK (slot IN (1, 2)),
     name TEXT NOT NULL,
@@ -365,6 +366,20 @@ export const MIGRATIONS: string[] = [
   );
   ALTER TABLE family_members ADD COLUMN wake_device_id INTEGER REFERENCES iot_devices(id) ON DELETE SET NULL;
   `,
+  `
+  -- The cameras are played the way the Tapo app plays them, no longer over RTSP: each needs only its address on
+  -- the home network (host: an IP address or name), taken from the RTSP address (rtsp://user:password@host:port/…),
+  -- whose camera password goes. tapo_account: the Tapo account's password, as the cameras check it (SHA-256, upper
+  -- case hex), shared by every phone and computer that plays them.
+  ALTER TABLE cameras ADD COLUMN host TEXT NOT NULL DEFAULT '';
+  UPDATE cameras SET host = substr((substr((CASE WHEN instr(url, '@') > 0 THEN substr(url, instr(url, '@') + 1) ELSE substr(url, 8) END) || '/', 1, instr((CASE WHEN instr(url, '@') > 0 THEN substr(url, instr(url, '@') + 1) ELSE substr(url, 8) END) || '/', '/') - 1)) || ':', 1, instr((substr((CASE WHEN instr(url, '@') > 0 THEN substr(url, instr(url, '@') + 1) ELSE substr(url, 8) END) || '/', 1, instr((CASE WHEN instr(url, '@') > 0 THEN substr(url, instr(url, '@') + 1) ELSE substr(url, 8) END) || '/', '/') - 1)) || ':', ':') - 1) WHERE url != '';
+  ALTER TABLE cameras DROP COLUMN url;
+  CREATE TABLE tapo_account (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    password_sha256 TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 /** Every table with data, each after the tables it refers to (the order to import in). */
@@ -372,7 +387,7 @@ export const TABLES = [
   'users', 'api_tokens', 'conversations', 'members', 'attachments', 'messages',
   'button_machines', 'buttons', 'button_runs',
   'todo_lists', 'todo_repeats', 'todo_items', 'shopping_items',
-  'iot_hubs', 'iot_devices', 'family_members', 'sleeps', 'cameras', 'cries', 'cry_tokens', 'iot_events', 'iot_commands',
+  'iot_hubs', 'iot_devices', 'family_members', 'sleeps', 'cameras', 'tapo_account', 'cries', 'cry_tokens', 'iot_events', 'iot_commands',
   'oauth_clients', 'oauth_codes', 'oauth_grants', 'oauth_tokens',
   'recipes', 'recipe_versions', 'gigatron_accounts',
 ];

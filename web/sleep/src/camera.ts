@@ -1,74 +1,63 @@
-import { nativePlugin } from '../../shared/native';
+import { isNativeApp, nativePlugin } from '../../shared/native';
 import type { Camera } from './api';
 import { laptopPlayer } from './laptopPlayer';
 
 /**
- * The two baby cameras. Browsers can't play RTSP, so watching works in the Android app (mobile/), which plays the
- * streams itself, straight from the cameras on the home network, and in a computer's browser that runs the camera
- * relay (laptopPlayer.ts), which takes the same play() options. Both only work on the home network. The addresses
- * (with the cameras' passwords) are shared by everyone and kept on the server (loaded in store.ts); each device
- * keeps a copy so the button works at once, and refreshes it from the server in the background.
+ * The two baby cameras, played the way the Tapo app plays them (not RTSP): in the Android app (mobile/), which
+ * plays them itself, straight from the cameras on the home network, and in a computer's browser that runs the
+ * camera relay (laptopPlayer.ts), which takes the same play() options. Both only work on the home network. The
+ * cameras' addresses and the Tapo account's password hash they need are shared by everyone and kept on the server
+ * (set in the Family app, loaded in store.ts); each device keeps a copy so the button works at once, and refreshes it
+ * from the server in the background.
  */
-const native = nativePlugin('RtspPlayer');
+const native = nativePlugin('CameraPlayer');
 const KEY = 'sleep.cameras';
-/** Before the addresses moved to the server, each phone had one address of its own. */
-export const OLD_URL_KEY = 'sleep.cameraUrl';
+const HASH_KEY = 'sleep.tapoHash';
 
 /** In the Android app. Otherwise the cameras are there once the relay is found (`cameraAvailable` in store.ts). */
 export const nativeCameras = !!native;
+/** An Android app from before the Tapo protocol: it can only play RTSP, which the cameras are no longer set up for. */
+export const oldApk = isNativeApp && !native && !!nativePlugin('RtspPlayer');
 
-/**
- * The Tapo account's password, on this phone only (never sent to the server): with it, the Android player plays the
- * cameras the way the Tapo app does instead of over RTSP, for cameras whose RTSP goes to sleep. Computers set it in
- * laptop-cameras/.env instead.
- */
-const TAPO_KEY = 'sleep.tapoPassword';
-export const tapoPassword = () => localStorage.getItem(TAPO_KEY) ?? '';
-export function setTapoPassword(password: string) {
-  if (password) localStorage.setItem(TAPO_KEY, password);
-  else localStorage.removeItem(TAPO_KEY);
-}
+// What this phone kept when the Tapo password was set per phone.
+localStorage.removeItem('sleep.tapoPassword');
+localStorage.removeItem('sleep.cameraUrl');
 
-/** Whether this APK's player can play over the Tapo protocol (older ones reject `features`, or lack it). */
-export async function nativeTapoSupported(): Promise<boolean> {
-  try {
-    const f = (await native?.features?.()) as { tapo?: boolean } | undefined;
-    return !!f?.tapo;
-  } catch {
-    return false;
-  }
-}
-
-export function cachedCameras(): Camera[] {
+export function cachedCameras(): { cameras: Camera[]; tapoHash: string | null } {
+  const tapoHash = localStorage.getItem(HASH_KEY);
   try {
     const c = JSON.parse(localStorage.getItem(KEY) ?? 'null');
-    if (Array.isArray(c) && c.length === 2) return c;
+    if (Array.isArray(c) && c.length === 2 && c.every((x) => typeof x.host === 'string')) return { cameras: c, tapoHash };
   } catch {
     // fall through
   }
-  return [
-    { slot: 1, name: 'Camera 1', url: '' },
-    { slot: 2, name: 'Camera 2', url: '' },
-  ];
+  return {
+    cameras: [
+      { slot: 1, name: 'Camera 1', host: '' },
+      { slot: 2, name: 'Camera 2', host: '' },
+    ],
+    tapoHash,
+  };
 }
 
-export const cacheCameras = (cameras: Camera[]) => localStorage.setItem(KEY, JSON.stringify(cameras));
+export function cacheCameras(cameras: Camera[], tapoHash: string | null) {
+  localStorage.setItem(KEY, JSON.stringify(cameras));
+  if (tapoHash) localStorage.setItem(HASH_KEY, tapoHash);
+  else localStorage.removeItem(HASH_KEY);
+}
 
 /**
- * Opens one camera full screen, or both, one above the other. Rejects if any of them has no address. While
- * `childId` is asleep, the player shows for how long over the pictures.
+ * Opens one camera full screen, or both, one above the other. Rejects if any of them has no address, or the Tapo
+ * password isn't set. While `childId` is asleep, the player shows for how long over the pictures.
  */
-export async function playCameras(cams: Camera[], childId: number | null) {
-  if (!cams.length || cams.some((c) => !c.url)) throw new Error('Camera not set up');
-  // `url` is all that APKs from before the second camera understand; `slot` and `criesUrl` are for the crying
-  // sign, which the Android player asks for itself, and `childId` for the sleeping time in the same answer (older APKs
-  // ignore them; ones from before the move to Cloudflare poll it every 3 s).
+export async function playCameras(cams: Camera[], tapoHash: string | null, childId: number | null) {
+  if (!cams.length || cams.some((c) => !c.host) || !tapoHash) throw new Error('Camera not set up');
+  // `slot` and `criesUrl` are for the crying sign, which the Android player asks for itself, and `childId` for the
+  // sleeping time in the same answer.
   await (native ?? laptopPlayer).play({
-    url: cams[0].url,
-    cameras: cams.map((c) => ({ url: c.url, name: c.name, slot: c.slot })),
+    cameras: cams.map((c) => ({ host: c.host, name: c.name, slot: c.slot })),
+    tapoHash,
     criesUrl: new URL('/api/sleep/cries', location.origin).href,
     ...(childId !== null && { childId }),
-    // Older APKs ignore it and play RTSP.
-    ...(native && tapoPassword() && { tapoPassword: tapoPassword() }),
   });
 }

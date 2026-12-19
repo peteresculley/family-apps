@@ -1,11 +1,11 @@
 import { createStore } from '../../shared/store';
 
 /**
- * Watching the cameras in a computer's browser. Browsers can't play RTSP, so this needs the camera relay running on
- * the same computer (`npm run cameras`, laptop-cameras/relay.mjs): it turns each camera's RTSP stream into WebRTC,
- * which the page plays itself in a full-window view (pages/CameraView.tsx).
+ * Watching the cameras in a computer's browser. Browsers can't play the cameras' Tapo protocol, so this needs the
+ * camera relay running on the same computer (`npm run cameras`, laptop-cameras/relay.mjs): it turns each camera's
+ * stream into WebRTC, which the page plays itself in a full-window view (pages/CameraView.tsx).
  *
- * `play()` takes the same options as the Android app's RtspPlayer plugin, so camera.ts can use either.
+ * `play()` takes the same options as the Android app's CameraPlayer plugin, so camera.ts can use either.
  */
 const RELAY = 'http://127.0.0.1:47801';
 /** Set once this browser has found the relay: only then does it look for it on loading (asking for a local
@@ -13,8 +13,9 @@ const RELAY = 'http://127.0.0.1:47801';
 const KEY = 'sleep.laptopCameras';
 
 export interface PlayOptions {
-  url: string;
-  cameras?: { url: string; name: string; slot: number }[];
+  cameras: { host: string; name: string; slot: number }[];
+  /** The Tapo account's password as the cameras check it (SHA-256). */
+  tapoHash: string;
   criesUrl?: string;
   /** Whose sleeping time to show over the pictures. */
   childId?: number;
@@ -48,7 +49,7 @@ export async function findRelay(timeoutMs = 2000): Promise<boolean> {
  * Opens one camera over WebRTC: video and sound, from the relay on 127.0.0.1. The connection has no STUN/TURN
  * servers, since both ends are on this computer.
  */
-export async function connect(cameraUrl: string, video: HTMLVideoElement): Promise<RTCPeerConnection> {
+export async function connect(host: string, tapoHash: string, video: HTMLVideoElement): Promise<RTCPeerConnection> {
   const pc = new RTCPeerConnection();
   try {
     pc.addTransceiver('video', { direction: 'recvonly' });
@@ -62,9 +63,11 @@ export async function connect(cameraUrl: string, video: HTMLVideoElement): Promi
     const res = await fetch(`${RELAY}/play`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: cameraUrl, sdp: pc.localDescription!.sdp }),
+      body: JSON.stringify({ host, hash: tapoHash, sdp: pc.localDescription!.sdp }),
     });
     const body = await res.json().catch(() => ({}));
+    // A relay from before the Tapo protocol only knows rtsp:// addresses.
+    if (res.status === 400 && /rtsp/.test(body.error ?? '')) throw new Error('The camera relay on this computer is out of date: git pull, then restart it.');
     if (!res.ok) throw new Error(body.error ?? `Camera relay: HTTP ${res.status}`);
     await pc.setRemoteDescription({ type: 'answer', sdp: body.sdp });
     return pc;

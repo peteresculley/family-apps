@@ -5,6 +5,8 @@ import { parseAmount, recipeWarnings, renderStep, type Ingredient } from '../../
 import { matchCamera } from '../src/cries.js';
 import { downloadImage } from '../src/recipes.js';
 import { occurrence } from '../src/todoRepeats.js';
+import { MIGRATIONS } from '../src/schema.js';
+import { hostOfRtsp } from '../src/devices.js';
 import { app, connect, gigatron, ids, login, openSocket, sql, srv, TZ, wakeLights, type Who } from './harness.js';
 
 type Parts = ReturnType<typeof localParts>;
@@ -594,25 +596,54 @@ describe('sleep', () => {
     expect(await sql.get('SELECT COUNT(*) AS n FROM sleeps')).toEqual({ n: 0 });
   });
 
-  it('shares the two camera addresses between people, but not with bots', async () => {
+  it('shares the two camera addresses and the Tapo password hash between people, but not with bots', async () => {
     const p = await login('peter');
     const w = await login('wife');
-    const cams = async (h: object) => (await app.inject({ url: '/api/devices/cameras', headers: h })).json().cameras;
-    expect(await cams(w)).toEqual([
-      { slot: 1, name: 'Camera 1', url: '' },
-      { slot: 2, name: 'Camera 2', url: '' },
-    ]);
+    const get = async (h: object) => (await app.inject({ url: '/api/devices/cameras', headers: h })).json();
+    expect(await get(w)).toEqual({
+      cameras: [
+        { slot: 1, name: 'Camera 1', host: '' },
+        { slot: 2, name: 'Camera 2', host: '' },
+      ],
+      tapoHash: null,
+    });
     const put = (slot: number, payload: object) => app.inject({ method: 'PUT', url: `/api/devices/cameras/${slot}`, headers: p, payload });
-    expect((await put(2, { name: ' Ada ', url: 'rtsp://u:pw@192.168.1.20:554/s1 ' })).statusCode).toBe(200);
-    expect((await cams(w))[1]).toEqual({ slot: 2, name: 'Ada', url: 'rtsp://u:pw@192.168.1.20:554/s1' });
-    expect((await put(2, { name: 'Ada', url: 'http://x' })).statusCode).toBe(400);
-    expect((await put(2, { name: '', url: '' })).statusCode).toBe(400);
-    expect((await put(3, { name: 'X', url: '' })).statusCode).toBe(404);
-    expect((await put(2, { name: 'Ada', url: '' })).json().cameras[1]).toEqual({ slot: 2, name: 'Ada', url: '' });
+    expect((await put(2, { name: ' Ada ', host: ' 192.168.1.20 ' })).statusCode).toBe(200);
+    expect((await get(w)).cameras[1]).toEqual({ slot: 2, name: 'Ada', host: '192.168.1.20' });
+    // Only a host: nothing that could add a user, port or path to the camera's address.
+    for (const host of ['rtsp://u:pw@192.168.1.20', '192.168.1.20:554', 'a@b', 'x/y', '-x']) expect((await put(2, { name: 'Ada', host })).statusCode).toBe(400);
+    expect((await put(2, { name: '', host: '' })).statusCode).toBe(400);
+    expect((await put(3, { name: 'X', host: '' })).statusCode).toBe(404);
+    expect((await put(2, { name: 'Ada', host: '' })).json().cameras[1]).toEqual({ slot: 2, name: 'Ada', host: '' });
+
+    const hash = 'ab'.repeat(32);
+    const tapo = (payload: object) => app.inject({ method: 'PUT', url: '/api/devices/tapo', headers: p, payload });
+    expect((await tapo({ hash: 'secret' })).statusCode).toBe(400);
+    expect((await tapo({ hash })).json().tapoHash).toBe(hash.toUpperCase());
+    expect((await get(w)).tapoHash).toBe(hash.toUpperCase());
+    expect((await tapo({ hash: '' })).json().tapoHash).toBe(null);
+
     const bot = { authorization: `Bearer ${await srv.createApiToken(ids.bot, null)}` };
     expect((await app.inject({ url: '/api/devices/cameras', headers: bot })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'PUT', url: '/api/devices/tapo', headers: bot, payload: { hash } })).statusCode).toBe(403);
     // Sleep pages from before the move still read them.
     expect((await app.inject({ url: '/api/sleep/cameras', headers: w })).json().cameras[1].name).toBe('Ada');
+  });
+
+  it('keeps only the host of the old RTSP camera addresses', async () => {
+    // The migration's SQL, and the code for old backups.
+    const expr = MIGRATIONS.join('').match(/SET host = (.*) WHERE url != ''/)![1];
+    const host = async (url: string) => ((await sql.get(`SELECT ${expr} AS h FROM (SELECT ? AS url)`, url)) as { h: string }).h;
+    for (const [url, want] of [
+      ['rtsp://cam:pw@192.168.0.127:554/stream2', '192.168.0.127'],
+      ['rtsp://cam:pw@192.168.0.172/stream1', '192.168.0.172'],
+      ['rtsp://192.168.0.5:554/stream1', '192.168.0.5'],
+      ['rtsp://cam:pw@camera.local', 'camera.local'],
+    ]) {
+      expect(await host(url)).toBe(want);
+      expect(hostOfRtsp(url)).toBe(want);
+    }
+    expect(hostOfRtsp('rtsp://cam:p%40ss@192.168.0.127:554/stream2')).toBe('192.168.0.127');
   });
 
   it('tells the other parent live when something changes', async () => {
@@ -627,8 +658,8 @@ describe('sleep', () => {
 describe('cries', () => {
   async function setup() {
     const p = await login('peter');
-    await app.inject({ method: 'PUT', url: '/api/devices/cameras/1', headers: p, payload: { name: 'Room', url: '' } });
-    await app.inject({ method: 'PUT', url: '/api/devices/cameras/2', headers: p, payload: { name: "Ada's room", url: '' } });
+    await app.inject({ method: 'PUT', url: '/api/devices/cameras/1', headers: p, payload: { name: 'Room', host: '' } });
+    await app.inject({ method: 'PUT', url: '/api/devices/cameras/2', headers: p, payload: { name: "Ada's room", host: '' } });
     const made = await app.inject({ method: 'POST', url: '/api/sleep/cry-token', headers: p });
     expect(made.statusCode).toBe(201);
     const cry = { authorization: `Bearer ${made.json().secret}` };
@@ -878,7 +909,7 @@ describe('AI assistants (OAuth + MCP)', () => {
   it('issues tokens that act as the person, refresh, and can be disconnected', async () => {
     const t = await tokensFor();
     expect((await app.inject({ url: '/api/me', headers: { authorization: `Bearer ${t.access_token}` } })).json().user.username).toBe('peter');
-    // Camera addresses hold the cameras' passwords: not for AI assistants.
+    // The cameras come with the Tapo password hash: not for AI assistants.
     expect((await app.inject({ url: '/api/devices/cameras', headers: { authorization: `Bearer ${t.access_token}` } })).statusCode).toBe(403);
     // Nor can they make a cry token (it would outlive the connection), but they can read the cries.
     expect((await app.inject({ method: 'POST', url: '/api/sleep/cry-token', headers: { authorization: `Bearer ${t.access_token}` } })).statusCode).toBe(403);
@@ -986,11 +1017,12 @@ describe('AI assistants (OAuth + MCP)', () => {
     expect(await call(wife, 'log_woke_up', { minutes_ago: 5 })).toMatchObject({ state: 'awake', for: '5m' });
     const log = await call(peter, 'list_sleeps', { days: 1 });
     expect(log.days[0].sleeps).toEqual([expect.objectContaining({ duration: '25m' })]);
-    await sql.run("INSERT INTO cameras (slot, name, url, updated_at) VALUES (1, 'Nursery', 'rtsp://secret', 0)");
+    await sql.run("INSERT INTO cameras (slot, name, host, updated_at) VALUES (1, 'Nursery', '10.0.0.9', 0)");
+    await sql.run("INSERT INTO tapo_account (id, password_sha256, updated_at) VALUES (1, 'SECRET', 0)");
     await sql.run('INSERT INTO cries (at, camera_slot, created_at) VALUES (?, 1, 0), (?, NULL, 0)', Date.now() - 60_000, Date.now());
     const cries = await call(wife, 'list_cries', { days: 2 });
     expect(cries).toMatchObject({ count: 2, cries: [{ camera: 'Nursery' }, { camera: 'unknown' }] });
-    expect(JSON.stringify(cries)).not.toContain('secret');
+    expect(JSON.stringify(cries)).not.toMatch(/SECRET|10\.0\.0\.9/);
 
     // Messages: find the chat by the other person's name.
     const sent = await call(peter, 'send_message', { chat: 'Wife', text: 'Running late' });

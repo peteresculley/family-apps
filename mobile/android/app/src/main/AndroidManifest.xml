@@ -25,10 +25,10 @@
 
         </activity>
 
-        <!-- Full-screen RTSP camera view, opened from the web page through RtspPlayerPlugin. It can shrink into a
+        <!-- Full-screen camera view (Tapo cameras), opened from the web page through CameraPlayerPlugin. It can shrink into a
              floating picture-in-picture window. Its own task, so the app itself stays usable next to that window. -->
         <activity
-            android:name=".RtspPlayerActivity"
+            android:name=".CameraPlayerActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:theme="@style/CameraTheme"
             android:supportsPictureInPicture="true"
