@@ -1,19 +1,21 @@
 import { authApi, request } from '../../shared/api';
 import type { LightStateLike } from '../../../server/src/lightText';
+import type { Relationship } from '../../../server/src/relationships';
 
-export type MemberKind = 'child' | 'adult';
+export type { Relationship };
 
 export interface Member {
   id: number;
   name: string;
-  kind: MemberKind;
+  /** Seen from our children; 'child' = one of our children, whom Sleep tracks. */
+  relationship: Relationship;
   birthDate: string | null;
-  /** The sign-in of this person (adults), else null. */
+  /** The sign-in of this person, else null. */
   userId: number | null;
   createdAt: number;
 }
 
-export type MemberFields = Pick<Member, 'name' | 'kind' | 'birthDate' | 'userId'>;
+export type MemberFields = Pick<Member, 'name' | 'relationship' | 'birthDate' | 'userId'>;
 
 export interface Camera {
   slot: 1 | 2;

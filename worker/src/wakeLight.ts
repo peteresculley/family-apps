@@ -35,7 +35,7 @@ export function registerWakeLightRoutes(app: App, s: Services, devices: DevicesA
       db
         .prepare(
           `SELECT c.id, c.wake_device_id, c.wake_after_min, c.wake_set_by, d.name FROM family_members c
-           JOIN iot_devices d ON d.id = c.wake_device_id WHERE c.kind = 'child' ORDER BY c.id`,
+           JOIN iot_devices d ON d.id = c.wake_device_id WHERE c.relationship = 'child' ORDER BY c.id`,
         )
         .all() as any[]
     ).map((r) => ({ childId: r.id, deviceId: r.wake_device_id, deviceName: r.name, afterMin: r.wake_after_min, setBy: r.wake_set_by }));
@@ -50,7 +50,7 @@ export function registerWakeLightRoutes(app: App, s: Services, devices: DevicesA
   app.put('/api/sleep/children/:id/wake-light', auth, async (c) => {
     const body = await readBody<{ deviceId?: unknown; afterMin?: unknown }>(c);
     const childId = Number(c.req.param('id'));
-    if (!db.prepare(`SELECT 1 FROM family_members WHERE id = ? AND kind = 'child'`).get(childId)) return notFound(c);
+    if (!db.prepare(`SELECT 1 FROM family_members WHERE id = ? AND relationship = 'child'`).get(childId)) return notFound(c);
     const { deviceId, afterMin } = body;
     if (deviceId === null) {
       db.prepare('UPDATE family_members SET wake_device_id = NULL, wake_set_by = NULL WHERE id = ?').run(childId);

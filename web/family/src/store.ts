@@ -6,7 +6,7 @@ import { api, type Camera, type CameraSetup, type Hub, type Light, type LightCha
 interface State {
   phase: 'loading' | 'ready';
   me: User | null;
-  /** Everyone with a sign-in (not bots), to link adults to. */
+  /** Everyone with a sign-in (not bots), to link family members to. */
   people: User[];
   members: Member[];
   lights: Light[];

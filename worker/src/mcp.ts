@@ -7,6 +7,7 @@ import { resourceMetadataUrl } from './oauth.js';
 import { ingredientLine, renderStep, type Ingredient, type Step } from '../../server/src/recipeText.js';
 import { fromLocal, localDateTime, localParts } from '../../server/src/localTime.js';
 import { COLOURS, describeLight } from '../../server/src/lightText.js';
+import { relationshipLabel } from '../../server/src/relationships.js';
 import { dayStats, isNight, lastDays, windowStart } from '../../server/src/sleepDays.js';
 import type { UserRow } from './store.js';
 
@@ -805,9 +806,19 @@ function buildServer(api: Api, me: UserRow, tz: string) {
 
   server.registerTool(
     'list_family',
-    { title: 'List the family', description: 'The family members (adults and children) in the Family app.', annotations: READ },
+    {
+      title: 'List the family',
+      description:
+        "The family members in the Family app, each with their relationship, seen from the family's children (\"Our child\" = one of the children the Sleep app tracks).",
+      annotations: READ,
+    },
     tool(async () => ({
-      family: ((await api('GET', '/api/family/members')).members as any[]).map((m) => ({ id: m.id, name: m.name, kind: m.kind, birthDate: m.birthDate })),
+      family: ((await api('GET', '/api/family/members')).members as any[]).map((m) => ({
+        id: m.id,
+        name: m.name,
+        relationship: relationshipLabel(m.relationship),
+        birthDate: m.birthDate,
+      })),
     })),
   );
 

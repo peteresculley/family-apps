@@ -540,7 +540,7 @@ describe('sleep', () => {
       method: 'POST',
       url: '/api/family/members',
       headers: p,
-      payload: { name: 'Ada', kind: 'child', birthDate: '2025-03-01' },
+      payload: { name: 'Ada', relationship: 'child', birthDate: '2025-03-01' },
     });
     expect(res.statusCode).toBe(201);
     return { p, child: res.json().member };
@@ -553,7 +553,7 @@ describe('sleep', () => {
     expect((await app.inject({ url: '/api/sleep/children', headers: w })).json().children).toHaveLength(1);
     const token = await srv.createApiToken(ids.bot, null);
     expect((await app.inject({ url: '/api/sleep/children', headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(403);
-    const bad = await app.inject({ method: 'POST', url: '/api/family/members', headers: w, payload: { name: 'X', kind: 'child', birthDate: '1st May' } });
+    const bad = await app.inject({ method: 'POST', url: '/api/family/members', headers: w, payload: { name: 'X', relationship: 'child', birthDate: '1st May' } });
     expect(bad.statusCode).toBe(400);
     expect((await app.inject({ url: '/api/sleep/children/999/sleeps', headers: w })).statusCode).toBe(404);
   });
@@ -701,7 +701,7 @@ describe('cries', () => {
 
   it("tells the camera player since when the chosen child is asleep", async () => {
     const p = await login('peter');
-    const child = (await app.inject({ method: 'POST', url: '/api/family/members', headers: p, payload: { name: 'Ada', kind: 'child' } })).json().member;
+    const child = (await app.inject({ method: 'POST', url: '/api/family/members', headers: p, payload: { name: 'Ada', relationship: 'child' } })).json().member;
     const poll = async (q: string) => (await app.inject({ url: `/api/sleep/cries?since=0${q}`, headers: p })).json();
     expect(await poll('')).not.toHaveProperty('asleepSince');
     expect((await poll(`&child=${child.id}`)).asleepSince).toBe(null);
@@ -1010,7 +1010,7 @@ describe('AI assistants (OAuth + MCP)', () => {
     expect(shop.history).toEqual([{ text: 'coffee', labels: ['Aldi'], times: 2 }]);
 
     // Sleep.
-    await sql.run("INSERT INTO family_members (name, created_at) VALUES ('Ada', 0)");
+    await sql.run("INSERT INTO family_members (name, relationship, created_at) VALUES ('Ada', 'child', 0)");
     const asleep = await call(peter, 'log_fell_asleep', { minutes_ago: 30 });
     expect(asleep).toMatchObject({ child: 'Ada', state: 'asleep', for: '30m' });
     expect((await call(peter, 'log_fell_asleep', {})).error).toMatch(/Already asleep/);

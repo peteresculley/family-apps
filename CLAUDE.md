@@ -81,8 +81,10 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   service (`--install`, with only `SITE` configured) and listens on `127.0.0.1:47811`; the Computers page
   (`web/buttons/src/helper.ts`, only after a tap, like the camera relay) makes a token and POSTs it to `/setup`. The
   helper answers only `Origin` = its `SITE` (+ local dev) and `Host` = 127.0.0.1/localhost; keep both checks.
-- `family.ts`: the family's people (`family_members`, kind `child`/`adult`, an adult optionally linked to a `users` row).
-  It is the old `children` table renamed (ids kept): Sleep's children are its `kind = 'child'` rows, added and edited
+- `family.ts`: the family's people (`family_members`, each with a `relationship` seen from our children, keys and labels
+  in `server/src/relationships.ts`; anyone optionally linked to a `users` row).
+  It is the old `children` table renamed (ids kept): Sleep's children are its `relationship = 'child'` rows (other
+  children, like cousins, aren't in Sleep), added and edited
   only here (`/api/sleep/children` is read-only). Everyone edits; OAuth reads only. Events `family.changed` +
   `sleep.changed`.
 - `devices.ts`: the Family app's Devices. The two `cameras` (moved from sleep.ts; `GET /api/sleep/cameras` stays for
@@ -105,6 +107,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   (`sleeps.wake_pressed_at`), not for night sleeps, not more than 15 min late, retried while the hub is offline.
   (`family_members.wake_button_id` is left over from when it pressed a Buttons button; unused.)
 - `server/src/sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
+- `server/src/relationships.ts`: the Family app's relationships, shared by the server and `web/family`.
 - `server/src/lightText.ts`: colour names and descriptions of a light's state, for the MCP tools and `web/family`.
 - `store.ts`: shared helpers (`HttpError`, `now`, `personIds`), accounts and tokens.
 - `admin.ts`: account administration and backups over `POST /api/admin/<command>` with the `ADMIN_TOKEN` secret, for
@@ -116,7 +119,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 
 ### Old server (`server/`)
 Not used any more; it goes away once the move to Cloudflare has settled. Until then `recipeText.ts`, `sleepDays.ts`,
-`lightText.ts` and `localTime.ts` in `server/src/` are shared with `worker/` and `web/`.
+`lightText.ts`, `relationships.ts` and `localTime.ts` in `server/src/` are shared with `worker/` and `web/`.
 
 ### Frontends (`web/`, React + Vite PWAs)
 - Each app's `vite.config.ts` calls `appConfig()` from `web/shared/vite.ts` with its `base` (= prefix = PWA

@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { Dialog } from '../../shared/Dialog';
-import type { Member, MemberKind } from './api';
+import { RELATIONSHIPS } from '../../../server/src/relationships';
+import type { Member, Relationship } from './api';
 import { removeMember, saveMember, useStore } from './store';
 
 export function MemberDialog({ member, onClose }: { member: Member | null; onClose: () => void }) {
   const people = useStore((s) => s.people);
   const members = useStore((s) => s.members);
   const [name, setName] = useState(member?.name ?? '');
-  const [kind, setKind] = useState<MemberKind>(member?.kind ?? 'child');
+  const [relationship, setRelationship] = useState<Relationship>(member?.relationship ?? 'child');
   const [birthDate, setBirthDate] = useState(member?.birthDate ?? '');
   const [userId, setUserId] = useState(member?.userId ? String(member.userId) : '');
   const [error, setError] = useState<string | null>(null);
@@ -35,9 +36,9 @@ export function MemberDialog({ member, onClose }: { member: Member | null; onClo
           void run(() =>
             saveMember(member?.id ?? null, {
               name: name.trim(),
-              kind,
+              relationship,
               birthDate: birthDate || null,
-              userId: kind === 'adult' && userId ? Number(userId) : null,
+              userId: userId ? Number(userId) : null,
             }),
           );
         }}
@@ -46,34 +47,32 @@ export function MemberDialog({ member, onClose }: { member: Member | null; onClo
           Name
           <input autoFocus={!member} className="text-input" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
         </label>
-        <div className="kind">
-          <label className="check-row">
-            <input type="radio" name="kind" checked={kind === 'child'} onChange={() => setKind('child')} />
-            Child
-          </label>
-          <label className="check-row">
-            <input type="radio" name="kind" checked={kind === 'adult'} onChange={() => setKind('adult')} />
-            Adult
-          </label>
-        </div>
+        <label>
+          Relationship (seen from our children)
+          <select className="text-input" value={relationship} onChange={(e) => setRelationship(e.target.value as Relationship)}>
+            {RELATIONSHIPS.map((r) => (
+              <option key={r.key} value={r.key}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+        </label>
         <label>
           Birth date (optional)
           <input className="text-input" type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} />
         </label>
-        {kind === 'adult' && (
-          <label>
-            Signs in as
-            <select className="text-input" value={userId} onChange={(e) => setUserId(e.target.value)}>
-              <option value="">Nobody (no account)</option>
-              {accounts.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.displayName}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {kind === 'child' && <p className="fineprint">Children show up in the Sleep app.</p>}
+        <label>
+          Signs in as
+          <select className="text-input" value={userId} onChange={(e) => setUserId(e.target.value)}>
+            <option value="">Nobody (no account)</option>
+            {accounts.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.displayName}
+              </option>
+            ))}
+          </select>
+        </label>
+        {relationship === 'child' && <p className="fineprint">Our children show up in the Sleep app.</p>}
         {error && <p className="error">{error}</p>}
         <div className="dialog-actions">
           {member && (
@@ -83,7 +82,7 @@ export function MemberDialog({ member, onClose }: { member: Member | null; onClo
               disabled={busy}
               onClick={() =>
                 confirm(
-                  member.kind === 'child'
+                  member.relationship === 'child'
                     ? `Remove ${member.name} and their whole sleep log, for everyone? This cannot be undone.`
                     : `Remove ${member.name} from the family list?`,
                 ) && void run(() => removeMember(member.id))

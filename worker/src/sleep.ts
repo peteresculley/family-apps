@@ -3,7 +3,7 @@ import type { DB } from './db.js';
 import { notFound, readBody, type App, type Services } from './http.js';
 import { HttpError, now, personIds } from './store.js';
 
-// Sleep tracking, shared by every person (not bots). The children are the Family app's (family.ts) members of kind
+// Sleep tracking, shared by every person (not bots). The children are the Family app's (family.ts) members with relationship
 // 'child'; they are added, changed and removed there. A sleep runs from start_at (fell asleep) to end_at (woke up); end_at is null
 // while the child is asleep. Times are epoch ms; all day-based analysis happens in the browser,
 // in the viewer's time zone.
@@ -43,11 +43,11 @@ const rowToSleep = (r: any): SleepDTO => ({
 
 /** Oldest child first. */
 export function listChildren(db: DB): ChildDTO[] {
-  const rows = db.prepare(`SELECT * FROM family_members WHERE kind = 'child' ORDER BY birth_date IS NULL, birth_date, id`).all() as any[];
+  const rows = db.prepare(`SELECT * FROM family_members WHERE relationship = 'child' ORDER BY birth_date IS NULL, birth_date, id`).all() as any[];
   return rows.map((r) => ({ id: r.id, name: r.name, birthDate: r.birth_date, createdAt: r.created_at }));
 }
 
-const childExists = (db: DB, id: number) => !!db.prepare(`SELECT 1 FROM family_members WHERE id = ? AND kind = 'child'`).get(id);
+const childExists = (db: DB, id: number) => !!db.prepare(`SELECT 1 FROM family_members WHERE id = ? AND relationship = 'child'`).get(id);
 
 /** Sleeps that overlap [from, to), oldest first. An ongoing sleep overlaps everything after its start. */
 export function listSleeps(db: DB, childId: number, from: number, to: number): SleepDTO[] {

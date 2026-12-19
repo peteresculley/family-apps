@@ -26,7 +26,6 @@ code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-si
 .dialog-form { display: flex; flex-direction: column; gap: 12px; }
 .dialog-form label { display: flex; flex-direction: column; gap: 6px; }
 .dialog-form label.check-row { flex-direction: row; }
-.kind { display: flex; gap: 18px; }
 textarea.text-input { resize: vertical; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
 .camera-fields { border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
 .camera-fields legend { color: var(--muted); font-size: 0.85rem; padding: 0 4px; }

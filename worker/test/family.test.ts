@@ -34,30 +34,33 @@ describe('family', () => {
     const members = async (h: object = p) => (await app.inject({ url: '/api/family/members', headers: h })).json().members;
     const children = async () => (await app.inject({ url: '/api/sleep/children', headers: w })).json().children;
 
-    const ada = (await add({ name: ' Ada ', kind: 'child', birthDate: '2025-03-01' })).json().member;
-    expect(ada).toEqual({ id: expect.any(Number), name: 'Ada', kind: 'child', birthDate: '2025-03-01', userId: null, createdAt: expect.any(Number) });
-    const me = (await add({ name: 'Peter', kind: 'adult', userId: ids.peter }, w)).json().member;
+    const ada = (await add({ name: ' Ada ', relationship: 'child', birthDate: '2025-03-01' })).json().member;
+    expect(ada).toEqual({ id: expect.any(Number), name: 'Ada', relationship: 'child', birthDate: '2025-03-01', userId: null, createdAt: expect.any(Number) });
+    const me = (await add({ name: 'Peter', relationship: 'parent', userId: ids.peter }, w)).json().member;
     expect(me.userId).toBe(ids.peter);
-    expect((await add({ name: 'X', kind: 'pet' })).statusCode).toBe(400);
-    expect((await add({ name: '', kind: 'child' })).statusCode).toBe(400);
-    expect((await add({ name: 'X', kind: 'adult', userId: ids.bot })).statusCode).toBe(400);
-    // A child never has an account.
-    expect((await add({ name: 'Bo', kind: 'child', userId: ids.wife })).json().member.userId).toBe(null);
+    expect((await add({ name: 'X', relationship: 'pet' })).statusCode).toBe(400);
+    expect((await add({ name: 'X' })).statusCode).toBe(400);
+    expect((await add({ name: '', relationship: 'child' })).statusCode).toBe(400);
+    expect((await add({ name: 'X', relationship: 'parent', userId: ids.bot })).statusCode).toBe(400);
+    // Other children (a cousin) and grandparents aren't in Sleep; anyone may have an account.
+    const bo = (await add({ name: 'Bo', relationship: 'cousin', birthDate: '2024-01-01', userId: ids.wife })).json().member;
+    expect(bo.userId).toBe(ids.wife);
+    await add({ name: 'Gran', relationship: 'grandparent', birthDate: '1960-01-01' });
 
-    expect((await members()).map((m: any) => m.name)).toEqual(['Peter', 'Ada', 'Bo']);
-    expect(await children()).toEqual([
-      { id: ada.id, name: 'Ada', birthDate: '2025-03-01', createdAt: expect.any(Number) },
-      expect.objectContaining({ name: 'Bo' }),
-    ]);
+    // By relationship, then oldest first.
+    expect((await members()).map((m: any) => m.name)).toEqual(['Peter', 'Ada', 'Gran', 'Bo']);
+    expect(await children()).toEqual([{ id: ada.id, name: 'Ada', birthDate: '2025-03-01', createdAt: expect.any(Number) }]);
 
     const patch = (id: number, payload: object, h: object = p) => app.inject({ method: 'PATCH', url: `/api/family/members/${id}`, headers: h, payload });
     expect((await patch(ada.id, { name: 'Ada Lovelace' })).json().member).toMatchObject({ name: 'Ada Lovelace', birthDate: '2025-03-01' });
     expect((await patch(999, { name: 'X' })).statusCode).toBe(404);
-    // A child with a sleep log stays a child.
+    expect((await patch(bo.id, { relationship: 'aunt' })).statusCode).toBe(400);
+    // One of our children with a sleep log stays one.
     await app.inject({ method: 'POST', url: `/api/sleep/children/${ada.id}/sleeps`, headers: p, payload: { startAt: Date.now() - H, endAt: Date.now() } });
-    expect((await patch(ada.id, { kind: 'adult' })).statusCode).toBe(409);
-    expect((await patch(me.id, { kind: 'child' })).json().member).toMatchObject({ kind: 'child', userId: null });
-    expect((await children()).map((c: any) => c.name)).toEqual(['Ada Lovelace', 'Peter', 'Bo']);
+    expect((await patch(ada.id, { relationship: 'cousin' })).statusCode).toBe(409);
+    expect((await patch(bo.id, { relationship: 'child' })).json().member).toMatchObject({ relationship: 'child', userId: ids.wife });
+    expect((await children()).map((c: any) => c.name)).toEqual(['Bo', 'Ada Lovelace']);
+    expect((await patch(bo.id, { relationship: 'cousin', userId: null })).json().member).toMatchObject({ relationship: 'cousin', userId: null });
 
     // Live: Family and Sleep pages hear about it.
     const { ws, events } = await connect('wife');
@@ -70,9 +73,15 @@ describe('family', () => {
     const bot = { authorization: `Bearer ${await srv.createApiToken(ids.bot, null)}` };
     expect((await app.inject({ url: '/api/family/members', headers: bot })).statusCode).toBe(403);
     const ai = { authorization: `Bearer ${await oauth()}` };
-    expect(await members(ai)).toHaveLength(2);
-    expect((await add({ name: 'Eve', kind: 'child' }, ai)).statusCode).toBe(403);
-    expect(await call(ai.authorization.slice(7), 'list_family')).toEqual({ family: [expect.objectContaining({ name: 'Peter', kind: 'child' }), expect.objectContaining({ name: 'Bo', kind: 'child' })] });
+    expect(await members(ai)).toHaveLength(3);
+    expect((await add({ name: 'Eve', relationship: 'child' }, ai)).statusCode).toBe(403);
+    expect(await call(ai.authorization.slice(7), 'list_family')).toEqual({
+      family: [
+        expect.objectContaining({ name: 'Peter', relationship: 'Parent' }),
+        expect.objectContaining({ name: 'Gran', relationship: 'Grandparent' }),
+        expect.objectContaining({ name: 'Bo', relationship: 'Cousin' }),
+      ],
+    });
   });
 
   it('took over the children with their ids, and sleeps refer to the new table', async () => {
@@ -242,7 +251,7 @@ describe('home devices', () => {
     hub.send({ type: 'devices', devices: [light(off)] });
     await expect.poll(async () => (await lights()).length).toBe(1);
     const [l] = await lights();
-    const child = (await app.inject({ method: 'POST', url: '/api/family/members', headers: p, payload: { name: 'Christina', kind: 'child' } })).json().member;
+    const child = (await app.inject({ method: 'POST', url: '/api/family/members', headers: p, payload: { name: 'Christina', relationship: 'child' } })).json().member;
 
     const wakeLights = async (h: object = w) => (await app.inject({ url: '/api/sleep/wake-lights', headers: h })).json();
     expect((await wakeLights()).devices).toEqual([{ id: l.id, name: 'Nursery', watched: true }]);

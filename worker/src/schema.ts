@@ -384,6 +384,14 @@ export const MIGRATIONS: string[] = [
   -- The Gigatron shop tools are gone, and with them each person's login session at the shop.
   DROP TABLE gigatron_accounts;
   `,
+  `
+  -- Family members have a relationship (server/src/relationships.ts, seen from our children) instead of a kind:
+  -- Sleep tracks the ones whose relationship is 'child'. Adults with a sign-in were parents; other adults need
+  -- setting by hand.
+  ALTER TABLE family_members ADD COLUMN relationship TEXT NOT NULL DEFAULT 'other';
+  UPDATE family_members SET relationship = CASE WHEN kind = 'child' THEN 'child' WHEN user_id IS NOT NULL THEN 'parent' ELSE 'other' END;
+  ALTER TABLE family_members DROP COLUMN kind;
+  `,
 ];
 
 /** Every table with data, each after the tables it refers to (the order to import in). */
