@@ -8,6 +8,7 @@ import { ChildPager } from './ChildPager';
 import { viewer } from './laptopPlayer';
 import { CameraView } from './pages/CameraView';
 import { LaptopCamerasDialog } from './pages/LaptopCamerasDialog';
+import { TapoDialog } from './pages/TapoDialog';
 import { CryAlertsDialog, keepCryAlertsAddress } from './pages/CryAlertsDialog';
 import { Today } from './pages/Today';
 import { Trends } from './pages/Trends';
@@ -45,7 +46,7 @@ function Main() {
   const childId = useStore((s) => s.childId);
   const connected = useStore((s) => s.connected);
   const path = usePath();
-  const [dialog, setDialog] = useState<'wake' | 'cries' | 'laptop' | null>(null);
+  const [dialog, setDialog] = useState<'wake' | 'cries' | 'laptop' | 'tapo' | null>(null);
   const child = children.find((c) => c.id === childId);
   const cameras = useStore((s) => s.cameras);
   const cameraAvailable = useStore((s) => s.cameraAvailable);
@@ -93,7 +94,9 @@ function Main() {
             ...(child ? [{ label: `Wake light for ${child.name}`, onClick: () => setDialog('wake') }] : []),
             { label: 'Children (Family app)', onClick: () => location.assign(FAMILY) },
             { label: 'Crying alerts', onClick: () => setDialog('cries') },
-            ...(isNativeApp ? [] : [{ label: 'Cameras on this computer', onClick: () => setDialog('laptop') }]),
+            ...(isNativeApp
+              ? [{ label: 'Camera connection', onClick: () => setDialog('tapo') }]
+              : [{ label: 'Cameras on this computer', onClick: () => setDialog('laptop') }]),
             { label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() },
           ]}
         />
@@ -127,6 +130,7 @@ function Main() {
       {dialog === 'wake' && child && <WakeLightDialog child={child} onClose={() => setDialog(null)} />}
       {dialog === 'cries' && <CryAlertsDialog onClose={() => setDialog(null)} />}
       {dialog === 'laptop' && <LaptopCamerasDialog onClose={() => setDialog(null)} />}
+      {dialog === 'tapo' && <TapoDialog onClose={() => setDialog(null)} />}
       {watching && <CameraView options={watching} />}
     </div>
   );

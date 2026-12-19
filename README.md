@@ -107,6 +107,9 @@ What they add over the PWAs:
   picture for a few seconds whenever that camera reports crying (see *Crying alerts* below), in case the phone's
   sound is off. If the crying camera isn't the one open, or isn't known, the sign shows on every picture. Needs the
   APK from this version or later.
+  **Tapo protocol (experimental):** if the cameras' RTSP picture stops while the Tapo app still plays, **⋮ → Camera
+  connection** on that phone takes the Tapo account's password (kept on the phone only) and plays the cameras the way
+  the Tapo app does (port 8800) instead. Empty it to go back to RTSP. Needs the APK from this version or later.
 - The app has its own sign-in, separate from the browser: use the emailed code there, not Google.
 
 ### Cameras on a computer (Sleep)

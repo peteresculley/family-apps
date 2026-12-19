@@ -17,6 +17,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  * Optional, for the crying sign: each camera's `slot` (1 or 2) and `criesUrl`, the server's /api/sleep/cries, which
  * the player asks, with the page's sign-in cookie, when the site's live updates say something changed. Older APKs ignore them. Optional `childId`: the
  * player also gets that child's sleep in progress from the same poll, and shows how long over the pictures.
+ * Optional `tapoPassword` (the Tapo account's password): play each camera over the Tapo app's own protocol
+ * (TapoDataSource) instead of RTSP. Older APKs ignore it; `features()` says whether this one can ({tapo: true}).
  */
 @CapacitorPlugin(name = "RtspPlayer")
 public class RtspPlayerPlugin extends Plugin {
@@ -60,9 +62,19 @@ public class RtspPlayerPlugin extends Plugin {
             .putExtra(RtspPlayerActivity.EXTRA_SLOTS, slots);
         String criesUrl = call.getString("criesUrl", "");
         if (criesUrl.startsWith("https://") || criesUrl.startsWith("http://")) intent.putExtra(RtspPlayerActivity.EXTRA_CRIES_URL, criesUrl);
+        String tapoPassword = call.getString("tapoPassword", "");
+        if (!tapoPassword.isEmpty()) intent.putExtra(RtspPlayerActivity.EXTRA_TAPO_PASSWORD, tapoPassword);
         Integer childId = call.getInt("childId");
         if (childId != null) intent.putExtra(RtspPlayerActivity.EXTRA_CHILD_ID, childId.intValue());
         getActivity().startActivity(intent);
         call.resolve();
+    }
+
+    /** What this APK's player can do beyond RTSP, for the page (older APKs reject the call). */
+    @PluginMethod
+    public void features(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("tapo", true);
+        call.resolve(result);
     }
 }

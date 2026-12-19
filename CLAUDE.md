@@ -145,7 +145,10 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
   the signing key on first run, and outputs `mobile/dist/<flavor>.apk`. Phones download them from the home page;
   the server serves `apks/<app>.apk` from R2 (`worker/src/apks.ts`).
 - Native code in `android/app/src/main/java/family/apps/`: `MainActivity` (downloads), `RtspPlayerPlugin` +
-  `RtspPlayerActivity` (Media3 RTSP player, one or two streams stacked). `CryListenerService` + `CryListenerPlugin` (Sleep flavor only, via `@bool/cry_listener`):
+  `RtspPlayerActivity` (Media3 RTSP player, one or two streams stacked). With a `tapoPassword` (the Tapo account's, set per phone in
+  the Sleep app, never on the server) it plays over the Tapo app's own protocol instead: `TapoDataSource` (port 8800,
+  digest login, AES-decrypted MPEG-TS, after go2rtc's pkg/tapo) + `TapoStream` (Tapo's G.711 sound stream types).
+  The laptop relay does the same with `TAPO_PASSWORD` in `laptop-cameras/.env`. `CryListenerService` + `CryListenerPlugin` (Sleep flavor only, via `@bool/cry_listener`):
   reads the Tapo app's crying notifications and POSTs them to `/api/sleep/cries` with the person's cry token. The two camera addresses are stored on the
   server (`/api/devices/cameras`, set in the Family app; not available to OAuth/MCP since they hold passwords) and cached in localStorage. The web side detects the app via `web/shared/native.ts`;
   keep plugin method signatures stable, since installed APKs only change when someone reinstalls.

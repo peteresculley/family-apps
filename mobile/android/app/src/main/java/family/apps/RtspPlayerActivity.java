@@ -65,12 +65,14 @@ import androidx.lifecycle.Lifecycle;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.rtsp.RtspMediaSource;
+import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.ui.PlayerView;
 
 /**
@@ -102,6 +104,11 @@ import androidx.media3.ui.PlayerView;
  * or a sound-only connection could lose the sound), their watchdogs following the sound's progress instead of frames,
  * which may stop being drawn. The players hold a Wi-Fi and CPU lock while playing.
  *
+ * Tapo protocol: with a tapoPassword (the Tapo account's password, set on this phone in the Sleep app), each camera
+ * is played the way the Tapo app plays it (TapoDataSource: port 8800, the host from its rtsp:// address) instead of
+ * over RTSP, for cameras whose RTSP goes to sleep. Same watchdog. That stream can't be paused, so the player
+ * plays a little faster while it is behind, and reconnects if it falls far behind.
+ *
  * Sleeping time: with a childId, the same answer also says since when that child is asleep (asleepSince), and while
  * it is, the time asleep ("42m", "1h 02m", as in the app) shows once, just above the first picture (below the
  * phone's camera hole), not in picture-in-picture.
@@ -120,6 +127,8 @@ public class RtspPlayerActivity extends AppCompatActivity {
     static final String EXTRA_CRIES_URL = "criesUrl";
     /** The child whose sleeping time is shown; -1 for none. */
     static final String EXTRA_CHILD_ID = "childId";
+    /** The Tapo account's password: play over the Tapo protocol instead of RTSP. Older pages don't send it. */
+    static final String EXTRA_TAPO_PASSWORD = "tapoPassword";
     /** From the notification's Stop: closes the cameras. */
     static final String EXTRA_STOP = "stop";
     /** No new frame for this long → the red sign. */
@@ -139,6 +148,12 @@ public class RtspPlayerActivity extends AppCompatActivity {
     private static final long LIVE_PING_MS = 15000;
     private static final long CRY_SHOW_MS = 6000;
     private static final float CRY_ALPHA = 0.55f;
+    /** Tapo streams: more than this buffered ahead plays a bit faster, until under CATCH_UP_DONE_MS. */
+    private static final long CATCH_UP_MS = 800;
+    private static final long CATCH_UP_DONE_MS = 400;
+    private static final float CATCH_UP_SPEED = 1.1f;
+    /** Tapo streams: this far behind, start again instead. */
+    private static final long TOO_FAR_BEHIND_MS = 5000;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::tick;
@@ -149,6 +164,8 @@ public class RtspPlayerActivity extends AppCompatActivity {
     private boolean started;
     private float density;
     private String criesUrl;
+    /** Null: RTSP. */
+    private String tapoPassword;
     /** Talks to the server; null while nothing plays. */
     private ScheduledExecutorService liveThread;
     private OkHttpClient liveClient;
@@ -258,6 +275,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
         String[] names = intent.getStringArrayExtra(EXTRA_NAMES);
         int[] slots = intent.getIntArrayExtra(EXTRA_SLOTS);
         criesUrl = intent.getStringExtra(EXTRA_CRIES_URL);
+        tapoPassword = intent.getStringExtra(EXTRA_TAPO_PASSWORD);
         setChild(intent);
         for (Feed f : feeds) {
             f.stop();
@@ -285,7 +303,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
         }
         if (urlsOf(intent).isEmpty()) return; // the notification: just back to the cameras
         setIntent(intent);
-        if (!urlsOf(intent).equals(currentUrls())) setFeeds(intent);
+        if (!urlsOf(intent).equals(currentUrls()) || !java.util.Objects.equals(intent.getStringExtra(EXTRA_TAPO_PASSWORD), tapoPassword)) setFeeds(intent);
         else {
             criesUrl = intent.getStringExtra(EXTRA_CRIES_URL);
             setChild(intent);
@@ -650,6 +668,9 @@ public class RtspPlayerActivity extends AppCompatActivity {
         private long lastPosition = -1;
         /** RTP over TCP (interleaved on the RTSP connection) or UDP. Flipped after an attempt that shows nothing. */
         private boolean useTcp = true;
+        /** Over the Tapo protocol (this player's), not RTSP. */
+        private boolean tapo;
+        private float speed = 1;
 
         Feed(String url, String name, int slot) {
             this.url = url;
@@ -905,7 +926,22 @@ public class RtspPlayerActivity extends AppCompatActivity {
                 if (!gotFrame) useTcp = !useTcp;
                 restart();
             }
+            if (tapo && player != null && errorAt == 0) catchUp();
             updateAlert(now);
+        }
+
+        /** A Tapo stream arrives as it comes and can't be paused: stay close to live by playing faster while behind. */
+        private void catchUp() {
+            long ahead = player.getTotalBufferedDuration();
+            if (ahead > TOO_FAR_BEHIND_MS) {
+                restart();
+                return;
+            }
+            float want = ahead > CATCH_UP_MS ? CATCH_UP_SPEED : ahead < CATCH_UP_DONE_MS ? 1 : speed;
+            if (want != speed) {
+                speed = want;
+                player.setPlaybackParameters(new PlaybackParameters(speed));
+            }
         }
 
         void updateAlert(long now) {
@@ -937,14 +973,25 @@ public class RtspPlayerActivity extends AppCompatActivity {
             attemptStartedAt = SystemClock.elapsedRealtime();
             errorAt = 0;
             errorName = null;
-            // Small buffers: this is a live view, so being close to real time matters more than smoothness.
-            DefaultLoadControl loadControl = new DefaultLoadControl.Builder().setBufferDurationsMs(500, 2000, 250, 250).build();
+            String password = tapoPassword;
+            tapo = password != null;
+            speed = 1;
+            // Small buffers: this is a live view, so being close to real time matters more than smoothness. A Tapo
+            // stream must never stop being read (the camera would fall behind), so it may buffer more; catchUp() keeps it short.
+            DefaultLoadControl loadControl = new DefaultLoadControl.Builder().setBufferDurationsMs(500, tapo ? 10000 : 2000, 250, 250).build();
             player = new ExoPlayer.Builder(RtspPlayerActivity.this).setLoadControl(loadControl).build();
             // Keeps Wi-Fi and the CPU awake while playing, so the sound goes on with the screen off.
             player.setWakeMode(C.WAKE_MODE_NETWORK);
             lastPosition = -1;
-            // UDP mode switches to TCP by itself if no packets arrive, but only after a long wait, so TCP goes first.
-            player.setMediaSource(new RtspMediaSource.Factory().setForceUseRtpTcp(useTcp).createMediaSource(MediaItem.fromUri(Uri.parse(url))));
+            if (tapo) {
+                player.setMediaSource(
+                    new ProgressiveMediaSource.Factory(() -> new TapoDataSource(password), TapoStream.extractors())
+                        .createMediaSource(MediaItem.fromUri(TapoDataSource.uriFor(url)))
+                );
+            } else {
+                // UDP mode switches to TCP by itself if no packets arrive, but only after a long wait, so TCP goes first.
+                player.setMediaSource(new RtspMediaSource.Factory().setForceUseRtpTcp(useTcp).createMediaSource(MediaItem.fromUri(Uri.parse(url))));
+            }
             // Called on the playback thread for every frame that goes to the screen.
             player.setVideoFrameMetadataListener((presentationTimeUs, releaseTimeNs, format, mediaFormat) -> lastFrameAt = SystemClock.elapsedRealtime());
             player.addListener(
@@ -956,7 +1003,7 @@ public class RtspPlayerActivity extends AppCompatActivity {
 
                     @Override
                     public void onPlayerError(PlaybackException error) {
-                        fail(error.getErrorCodeName());
+                        fail(tapoMessage(error, error.getErrorCodeName()));
                     }
 
                     @Override
@@ -971,6 +1018,14 @@ public class RtspPlayerActivity extends AppCompatActivity {
             playerView.setPlayer(player);
             player.setPlayWhenReady(true);
             player.prepare();
+        }
+
+        /** What the Tapo protocol said went wrong (e.g. the password), if that's the cause. */
+        private String tapoMessage(Throwable error, String otherwise) {
+            for (Throwable t = error; t != null; t = t.getCause()) {
+                if (t instanceof TapoDataSource.TapoException) return t.getMessage();
+            }
+            return otherwise;
         }
 
         private void fail(String name) {
