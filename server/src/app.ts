@@ -7,7 +7,6 @@ import websocket from '@fastify/websocket';
 import { registerApkRoutes } from './apks.js';
 import { registerButtonRoutes } from './buttons.js';
 import { registerCryRoutes } from './cries.js';
-import { registerGigatronRoutes, type Fetch } from './gigatron.js';
 import { credentialValid, originAllowed, resolveUser } from './auth.js';
 import type { Config } from './config.js';
 import type { DB } from './db.js';
@@ -33,7 +32,7 @@ class QuietNotFoundLogs extends LogController {
   }
 }
 
-export async function buildApp(db: DB, config: Config, opts: { logger?: boolean; recipes?: Parameters<typeof registerRecipeRoutes>[4]; gigatronFetch?: Fetch } = {}) {
+export async function buildApp(db: DB, config: Config, opts: { logger?: boolean; recipes?: Parameters<typeof registerRecipeRoutes>[4] } = {}) {
   const app = Fastify({
     logger: opts.logger ?? true,
     trustProxy: process.env.TRUST_PROXY === 'true',
@@ -65,7 +64,6 @@ export async function buildApp(db: DB, config: Config, opts: { logger?: boolean;
   registerSleepRoutes(app, db, hub);
   registerCryRoutes(app, db, hub);
   registerRecipeRoutes(app, db, hub, path.join(config.dataDir, 'recipes'), opts.recipes);
-  registerGigatronRoutes(app, db, { fetch: opts.gigatronFetch });
   const buttons = registerButtonRoutes(app, db, hub);
   registerWakeLightRoutes(app, db, hub, buttons);
   registerUploadRoutes(app, db, path.join(config.dataDir, 'uploads'), config.maxUploadBytes);

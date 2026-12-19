@@ -380,6 +380,10 @@ export const MIGRATIONS: string[] = [
     updated_at INTEGER NOT NULL
   );
   `,
+  `
+  -- The Gigatron shop tools are gone, and with them each person's login session at the shop.
+  DROP TABLE gigatron_accounts;
+  `,
 ];
 
 /** Every table with data, each after the tables it refers to (the order to import in). */
@@ -389,5 +393,5 @@ export const TABLES = [
   'todo_lists', 'todo_repeats', 'todo_items', 'shopping_items',
   'iot_hubs', 'iot_devices', 'family_members', 'sleeps', 'cameras', 'tapo_account', 'cries', 'cry_tokens', 'iot_events', 'iot_commands',
   'oauth_clients', 'oauth_codes', 'oauth_grants', 'oauth_tokens',
-  'recipes', 'recipe_versions', 'gigatron_accounts',
+  'recipes', 'recipe_versions',
 ];

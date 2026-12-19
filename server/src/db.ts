@@ -346,6 +346,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE children ADD COLUMN wake_set_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
   ALTER TABLE sleeps ADD COLUMN wake_pressed_at INTEGER;
   `,
+  `
+  -- The Gigatron shop tools are gone, and with them each person's login session at the shop.
+  DROP TABLE gigatron_accounts;
+  `,
 ];
 
 export function openDb(file: string): DB {

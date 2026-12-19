@@ -139,6 +139,11 @@ export function registerAdminRoutes(app: App, s: Services, buttons: ButtonsApi) 
     if (tables.cameras?.some((r) => 'url' in r)) {
       tables = { ...tables, cameras: tables.cameras.map(({ url, ...r }) => ({ ...r, host: hostOfRtsp(String(url ?? '')) })) };
     }
+    // Backups from before the Gigatron tools were removed have their shop logins, which are dropped.
+    if ('gigatron_accounts' in tables) {
+      tables = { ...tables };
+      delete tables.gigatron_accounts;
+    }
     const unknown = Object.keys(tables).filter((t) => !TABLES.includes(t));
     if (unknown.length) fail(400, `Unknown tables: ${unknown.join(', ')}`);
     if (!replace && listUsers(db).length) fail(409, 'There is data already (pass replace to wipe it first)');

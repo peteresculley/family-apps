@@ -267,13 +267,6 @@ The server is a remote MCP server at `https://<your domain>/mcp`. An AI assistan
 To-do, Sleep, Messages, EatWell and Family as the person who connected it: add items, check things off, log sleeps, read chats,
 send messages, save, find, change and shop for recipes (not delete them), and see, change and look back at the lights at home. Each person connects their own account once.
 
-It can also fill your cart at **gigatron.rs**: say "log me in to Gigatron with <email>" (the shop emails a code;
-tell it the code), then "find a USB-C cable on Gigatron and add it to my cart" or "empty my Gigatron cart". It is the same cart you see
-on the site, and items come with links to their product pages.
-Each answer includes the link to it (gigatron.rs/korpa), where you check out and pay yourself; delivery address and
-payment come from your Gigatron profile. It can never pay or place an order. The shop's login lasts a limited time;
-log in again when it says so.
-
 **Claude** (any plan; Free allows one custom connector):
 1. On claude.ai go to **Customize → Connectors → + Add → Add custom connector**. Give it a name (e.g. "Family") and
    the URL `https://<your domain>/mcp`.

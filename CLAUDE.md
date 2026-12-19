@@ -23,7 +23,6 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 | EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
 | Buttons | `/b/` (`/b/computers`) | `web/buttons/` | `buttons.ts` (+ helper `laptop-buttons/agent.mjs`) | `button_machines`, `buttons`, `button_runs` |
 | Family | `/f/` = people, `/f/devices` (a light's history `/f/devices/<id>`) | `web/family/` | `family.ts`, `devices.ts` (+ helper `laptop-iot/agent.mjs`) | `family_members`, `cameras`, `iot_hubs`, `iot_devices`, `iot_events`, `iot_commands` |
-| Gigatron cart (shop) | `/api/gigatron/*` only (no frontend; used by the MCP tools) | none | `gigatron.ts` | `gigatron_accounts` |
 
 ### Server (`worker/src/`, Cloudflare Worker + Durable Object, Hono)
 - `index.ts` is the Worker: pages of the web apps (`sites.ts`), everything else goes to the one Durable Object (`server.ts`,
@@ -71,12 +70,6 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   person's own sign-in, so assistants can never delete. `server/src/recipeText.ts` (scaling, `{{key}}` step rendering) is imported
   by both the server and `web/recipes`. The `add_recipe` tool description in `mcp.ts` is where the AI is told how to
   write recipes (tokens, metric, step order); change it with care.
-- `gigatron.ts`: a person's cart at gigatron.rs (an electronics shop on VTEX), for the `gigatron_*` MCP tools. It
-  calls the shop's own web APIs (`secure.gigatron.rs` and the site's `/api/*`; not official, so they can change).
-  Login is by an emailed code (no password stored; the shop's login cookies are, and expire), then the browser's
-  hand-off to gigatron.rs. The cart is the account's own cart on the site (`/api/cart/saved`). Delivery address and
-  payment are left to the person's Gigatron profile. It never pays or places an order: every cart result has `link`
-  (gigatron.rs/korpa), where the person checks out and pays. Tests use a fake shop (`fakeGigatron` in the test file).
 - `buttons.ts`: a press runs a script on the owner's computer. The computer runs `laptop-buttons/agent.mjs`
   (`npm run buttons`), which connects out to the WebSocket `/api/buttons/agent` with that computer's token (`pmb_…`,
   sent in a `hello` message, valid nowhere else) and reports the script file names in its folder. The server only

@@ -7,7 +7,6 @@ import { registerButtonRoutes } from './buttons.js';
 import { registerCryRoutes } from './cries.js';
 import { registerDeviceRoutes } from './devices.js';
 import { registerFamilyRoutes } from './family.js';
-import { registerGigatronRoutes } from './gigatron.js';
 import type { AppEnv, Services } from './http.js';
 import { Hub } from './hub.js';
 import { registerMcp } from './mcp.js';
@@ -53,7 +52,6 @@ export function buildApp(s: Services) {
   registerSleepRoutes(app, s);
   registerCryRoutes(app, s);
   registerRecipeRoutes(app, s);
-  registerGigatronRoutes(app, s);
   const buttons = registerButtonRoutes(app, s);
   const wakeLight = registerWakeLightRoutes(app, s, devices);
   registerUploadRoutes(app, s);

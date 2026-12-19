@@ -7,7 +7,6 @@ import * as store from '../src/store.js';
 import * as repeats from '../src/todoRepeats.js';
 import * as unknownRoutes from '../src/unknownRoutes.js';
 import type { DB } from '../src/db.js';
-import { fakeGigatron } from './fakeGigatron.js';
 
 // The whole Worker, with its Durable Object and file bucket, in the Workers runtime. Every test starts empty. What would go
 // out to the internet (Access's keys, picture links, webhooks, the shop) is answered here: see `web`.
@@ -19,7 +18,6 @@ const worker = (exports as unknown as { default: Fetcher }).default;
 
 export type Who = 'peter' | 'wife' | 'stranger';
 export let ids: { peter: number; wife: number; stranger: number; bot: number; us: number; botChat: number };
-export let gigatron: ReturnType<typeof fakeGigatron>;
 /** Who answers requests to each host. */
 export let web: Map<string, (url: URL, init: RequestInit) => Response | Promise<Response>>;
 
@@ -115,13 +113,10 @@ export const picture = (kind: 'png' | 'webp', size = 64) => {
 const realFetch = globalThis.fetch;
 
 export async function start() {
-  gigatron = fakeGigatron();
   const jwks = { keys: [{ ...(await exportJWK(keys.publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' }] };
   web = new Map<string, (url: URL, init: RequestInit) => Response | Promise<Response>>([
     ['test-team.cloudflareaccess.com', () => Response.json(jwks)],
     ['img.example', (url) => (url.pathname.endsWith('missing.png') ? new Response('', { status: 404 }) : new Response(picture('png')))],
-    ['gigatron.rs', (url, init) => gigatron.fetch(url, init)],
-    ['secure.gigatron.rs', (url, init) => gigatron.fetch(url, init)],
   ]);
   globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(input instanceof Request ? input.url : String(input));

@@ -136,7 +136,7 @@ function buildServer(api: Api, me: UserRow, tz: string) {
       jsonSchemaValidator: noElicitation,
       instructions:
         `Family apps for ${me.display_name}: Messages (family chat), To-do (the family shopping list, plus shared and ` +
-        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes), Family (the family members and the smart lights at home) and Gigatron (the person's cart at the gigatron.rs electronics shop). You act as ${me.display_name}. Times are local (${tz}); every result ` +
+        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes) and Family (the family members and the smart lights at home). You act as ${me.display_name}. Times are local (${tz}); every result ` +
         `includes "now". Lists, items, children and chats can be named instead of using ids.`,
     },
   );
@@ -1213,119 +1213,6 @@ function buildServer(api: Api, me: UserRow, tz: string) {
       const keys = (r.ingredients as Ingredient[]).filter((i) => i.amount !== null && i.scalable && !skipped(i)).map((i) => i.key);
       const { added } = await api('POST', `/api/recipes/${r.id}/shopping`, { servings, keys });
       return { recipe: r.title, servings: servings ?? r.servings, added };
-    }),
-  );
-
-  // ----- Gigatron (gigatron.rs, an electronics shop) -----
-
-  const SHOP = { readOnlyHint: false, destructiveHint: false, openWorldHint: true } as const;
-  const gigatronStatus = (st: any) => ({
-    loggedIn: st.loggedIn,
-    ...(st.email && { email: st.email }),
-    ...(st.loginExpiresAt && { loginExpires: fmt(st.loginExpiresAt) }),
-  });
-
-  const CART_RESULT =
-    'Show every item as a link to its productPage, with quantity and price. Every result has `link`, their cart on ' +
-    'gigatron.rs: always give it with the total. There they check out (delivery and payment as set in their ' +
-    'Gigatron profile) and pay. You cannot pay or place the order.';
-
-  server.registerTool(
-    'gigatron_login',
-    {
-      title: 'Log in to Gigatron',
-      description:
-        `Log ${me.display_name} in to their gigatron.rs account, in two steps: first with \`email\` (Gigatron emails ` +
-        'them a code), then with `code` once they tell you the code. Needed before using the cart, and again when the ' +
-        'login expires. Their password is never needed.',
-      inputSchema: {
-        email: z.string().max(200).optional().describe('Step 1: the email address of their Gigatron account'),
-        code: z.string().max(20).optional().describe('Step 2: the code from the email'),
-      },
-      annotations: SHOP,
-    },
-    tool(async ({ email, code }: { email?: string; code?: string }) => {
-      if (code) return { ...gigatronStatus(await api('POST', '/api/gigatron/login/code', { code })), next: 'Logged in.' };
-      if (!email) throw new ToolError('Give the email address first (then the code from the email).');
-      await api('POST', '/api/gigatron/login', { email });
-      return { codeSentTo: email, next: 'Ask for the code from the email, then call gigatron_login with it.' };
-    }),
-  );
-
-  server.registerTool(
-    'gigatron_search',
-    {
-      title: 'Search Gigatron',
-      description:
-        'Search products at gigatron.rs (an electronics shop in Serbia). Search words work best in Serbian or as ' +
-        'brand/model names. Prices are in RSD. Show each product as a link to its productPage. Use the sku to add one to the cart.',
-      inputSchema: { query: z.string().min(1).max(200).describe('e.g. "usb c kabl", "LG 55UA75006LA"') },
-      annotations: { ...READ, openWorldHint: true },
-    },
-    tool(async ({ query }: { query: string }) => api('GET', `/api/gigatron/search?q=${encodeURIComponent(query)}`)),
-  );
-
-  server.registerTool(
-    'gigatron_cart',
-    {
-      title: 'Show the Gigatron cart',
-      description:
-        `${me.display_name}'s cart at gigatron.rs: items and totals. ` +
-        CART_RESULT,
-      annotations: { ...READ, openWorldHint: true },
-    },
-    tool(async () => {
-      const r = await api('GET', '/api/gigatron/cart');
-      return { ...gigatronStatus(r), cart: r.cart };
-    }),
-  );
-
-  server.registerTool(
-    'gigatron_add_to_cart',
-    {
-      title: 'Add to the Gigatron cart',
-      description:
-        'Add a product (its sku, from gigatron_search) to the cart. Adding one already in the cart adds to its quantity. ' +
-        CART_RESULT,
-      inputSchema: {
-        sku: z.string().regex(/^\d+$/).describe('From gigatron_search'),
-        quantity: z.number().int().min(1).max(99).default(1),
-      },
-      annotations: SHOP,
-    },
-    tool(async ({ sku, quantity }: { sku: string; quantity: number }) => api('POST', '/api/gigatron/cart/items', { sku, quantity })),
-  );
-
-  server.registerTool(
-    'gigatron_set_cart_quantity',
-    {
-      title: 'Change the Gigatron cart',
-      description: 'Set how many of a product are in the cart; 0 removes it. ' + CART_RESULT,
-      inputSchema: {
-        sku: z.string().regex(/^\d+$/).describe('From gigatron_cart'),
-        quantity: z.number().int().min(0).max(99),
-      },
-      annotations: SHOP,
-    },
-    tool(async ({ sku, quantity }: { sku: string; quantity: number }) => api('POST', `/api/gigatron/cart/items/${sku}`, { quantity })),
-  );
-
-  server.registerTool(
-    'gigatron_remove_from_cart',
-    {
-      title: 'Remove from the Gigatron cart',
-      description:
-        'Remove one or more products from the cart (their skus, from gigatron_cart), or everything with all: true ' +
-        '(empties the cart). ' + CART_RESULT,
-      inputSchema: {
-        skus: z.array(z.string().regex(/^\d+$/)).max(100).optional().describe('Products to remove'),
-        all: z.boolean().default(false).describe('Remove everything'),
-      },
-      annotations: { ...SHOP, destructiveHint: true },
-    },
-    tool(async ({ skus, all }: { skus?: string[]; all: boolean }) => {
-      if (!all && !skus?.length) throw new ToolError('Give the skus to remove, or all: true to empty the cart.');
-      return api('POST', '/api/gigatron/cart/remove', all ? { all: true } : { skus });
     }),
   );
 
