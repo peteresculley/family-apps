@@ -6,6 +6,7 @@
 //   /r/   recipes (EatWell), with /r/<id>, /r/<id>/cook, /r/<id>/edit and /r/new
 //   /b/   buttons that run scripts on a person's computer, with /b/computers
 //   /f/   family: the people at /f/, home devices at /f/devices (a light's history at /f/devices/<id>)
+//   /h/   health: the daily list (vitamins, exercise) at /h/
 // Each app is built with its prefix as Vite's base, so its assets, manifest and service worker
 // live under that prefix too; that's what lets each one install as its own PWA.
 //
@@ -20,6 +21,7 @@ const APPS = [
   { prefix: '/r/', clientRoutes: /^\/r\/(new|\d+(\/(cook|edit))?)?$/ },
   { prefix: '/b/', clientRoutes: /^\/b\/(computers)?$/ },
   { prefix: '/f/', clientRoutes: /^\/f\/(devices(\/\d+)?)?$/ },
+  { prefix: '/h/', clientRoutes: /^\/h\/$/ },
 ];
 
 /** The answer for a page of one of the apps; null when the address isn't one. */
@@ -28,7 +30,7 @@ export async function serveSite(req: Request, assets: Fetcher): Promise<Response
   const url = new URL(req.url);
   if (url.pathname === '/sw.js') return new Response(RETIRED_ROOT_SW, { headers: { 'content-type': 'text/javascript', 'cache-control': 'no-cache' } });
   // An app's own address without the trailing slash.
-  if (/^\/[ctsrbf]$/.test(url.pathname)) return new Response(null, { status: 302, headers: { location: `${url.pathname}/` } });
+  if (/^\/[ctsrbfh]$/.test(url.pathname)) return new Response(null, { status: 302, headers: { location: `${url.pathname}/` } });
   const app = APPS.find((a) => a.clientRoutes.test(url.pathname));
   if (!app) return null;
   const res = await assets.fetch(new Request(new URL(`${app.prefix}index.html`, url), { method: req.method, headers: req.headers }));

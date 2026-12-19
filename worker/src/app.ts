@@ -5,6 +5,7 @@ import { registerApkRoutes } from './apks.js';
 import { originAllowed, resolveUser } from './auth.js';
 import { registerButtonRoutes } from './buttons.js';
 import { registerCryRoutes } from './cries.js';
+import { registerDailyRoutes } from './daily.js';
 import { registerDeviceRoutes } from './devices.js';
 import { registerFamilyRoutes } from './family.js';
 import type { AppEnv, Services } from './http.js';
@@ -52,6 +53,7 @@ export function buildApp(s: Services) {
   registerSleepRoutes(app, s);
   registerCryRoutes(app, s);
   registerRecipeRoutes(app, s);
+  registerDailyRoutes(app, s);
   const buttons = registerButtonRoutes(app, s);
   const wakeLight = registerWakeLightRoutes(app, s, devices);
   registerUploadRoutes(app, s);

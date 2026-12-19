@@ -137,7 +137,7 @@ function buildServer(api: Api, me: UserRow, tz: string) {
       jsonSchemaValidator: noElicitation,
       instructions:
         `Family apps for ${me.display_name}: Messages (family chat), To-do (the family shopping list, plus shared and ` +
-        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes) and Family (the family members and the smart lights at home). You act as ${me.display_name}. Times are local (${tz}); every result ` +
+        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes), Family (the family members and the smart lights at home) and Health (each person's daily vitamins and habits). You act as ${me.display_name}. Times are local (${tz}); every result ` +
         `includes "now". Lists, items, children and chats can be named instead of using ids.`,
     },
   );
@@ -894,6 +894,90 @@ function buildServer(api: Api, me: UserRow, tz: string) {
         atStart: before ? what(before) : 'unknown',
         changes: (events as any[]).map((e) => ({ at: fmt(e.at), now: what(e), ...(e.kind === 'state' && { by: by(e) }) })),
       };
+    }),
+  );
+
+  // ----- Health: the daily list -----
+
+  const familyList = async () => (await api('GET', '/api/family/members')).members as any[];
+  const findMember = async (q: string) => {
+    const all = await familyList();
+    if (/^(me|myself|i)$/i.test(q.trim())) {
+      const mine = all.find((m) => m.userId === me.id);
+      if (mine) return mine;
+    }
+    return pick(all, q, (m) => m.id, (m) => [m.name], 'family member');
+  };
+  async function findDaily(item: string, who: string | undefined) {
+    const { items } = await api('GET', '/api/daily');
+    const member = who === undefined ? undefined : await findMember(who);
+    const all = (items as any[]).filter((i) => !member || i.memberId === member.id);
+    const names = new Map((await familyList()).map((m) => [m.id, m.name]));
+    return pick(all, item, (i) => i.id, (i) => [i.name, `${names.get(i.memberId)} ${i.name}`], 'daily item');
+  }
+
+  server.registerTool(
+    'get_daily',
+    {
+      title: 'Daily list',
+      description:
+        "The Health app's daily list: what each family member takes or does every day (vitamins, exercise), whether " +
+        "it's checked off today, and on how many of the last 7 days it was. The list starts fresh at local midnight.",
+      annotations: READ,
+    },
+    tool(async () => {
+      const [daily, members, users] = await Promise.all([api('GET', '/api/daily'), familyList(), people()]);
+      return {
+        now: nowLine(),
+        people: members
+          .map((m) => ({
+            name: m.name,
+            items: (daily.items as any[])
+              .filter((i) => i.memberId === m.id)
+              .map((i) => ({
+                id: i.id,
+                name: i.name,
+                doneToday: i.done ? `${fmt(i.done.at)} by ${nameOf(users, i.done.by)}` : false,
+                last7Days: `${i.doneDates.length} of ${(daily.days as string[]).filter((d) => d >= i.since).length} days`,
+              })),
+          }))
+          .filter((p) => p.items.length),
+      };
+    }),
+  );
+
+  server.registerTool(
+    'check_daily_item',
+    {
+      title: 'Check off a daily item',
+      description: 'Check off (or un-check) an item on the daily list for today, or for one of the last 7 days.',
+      inputSchema: {
+        item: z.string().describe('Item name or id'),
+        person: z.string().optional().describe('Whose item, if the name alone is ambiguous ("me" for me)'),
+        done: z.boolean().default(true),
+        date: z.string().optional().describe('YYYY-MM-DD, default today'),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { item: string; person?: string; done: boolean; date?: string }) => {
+      const i = await findDaily(a.item, a.person);
+      const { item } = await api('PUT', `/api/daily/items/${i.id}/done`, { done: a.done, ...(a.date && { date: a.date }) });
+      return { now: nowLine(), name: item.name, doneToday: !!item.done, doneDates: item.doneDates };
+    }),
+  );
+
+  server.registerTool(
+    'add_daily_item',
+    {
+      title: 'Add to the daily list',
+      description: 'Add something a family member takes or does every day, e.g. "Vitamin D 1000 IU". The amount goes in the name.',
+      inputSchema: { person: z.string().describe('Family member name or id ("me" for me)'), name: z.string() },
+      annotations: WRITE,
+    },
+    tool(async ({ person: who, name }: { person: string; name: string }) => {
+      const m = await findMember(who);
+      const { item } = await api('POST', '/api/daily/items', { memberId: m.id, name });
+      return { id: item.id, person: m.name, name: item.name };
     }),
   );
 

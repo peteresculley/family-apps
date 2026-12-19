@@ -9,6 +9,7 @@ const APPS = [
   { href: '/r/', name: 'EatWell', blurb: 'Our recipes', icon: '/r/favicon.svg' },
   { href: '/b/', name: 'Buttons', blurb: 'Run scripts on your computer', icon: '/b/favicon.svg' },
   { href: '/f/', name: 'Family', blurb: 'The family, and the devices at home', icon: '/f/favicon.svg' },
+  { href: '/h/', name: 'Health', blurb: 'Daily vitamins and habits', icon: '/h/favicon.svg' },
 ];
 
 export function Home() {

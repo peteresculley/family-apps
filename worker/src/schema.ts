@@ -392,6 +392,26 @@ export const MIGRATIONS: string[] = [
   UPDATE family_members SET relationship = CASE WHEN kind = 'child' THEN 'child' WHEN user_id IS NOT NULL THEN 'parent' ELSE 'other' END;
   ALTER TABLE family_members DROP COLUMN kind;
   `,
+  `
+  -- The Health app's Daily tab: what each family member does every day (vitamins, exercise). Removed items are
+  -- archived, not deleted, so their record stays. A check is for one local date (YYYY-MM-DD): each day starts fresh.
+  CREATE TABLE daily_items (
+    id INTEGER PRIMARY KEY,
+    member_id INTEGER NOT NULL REFERENCES family_members(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL,
+    archived_at INTEGER
+  );
+  CREATE TABLE daily_checks (
+    item_id INTEGER NOT NULL REFERENCES daily_items(id) ON DELETE CASCADE,
+    date TEXT NOT NULL,
+    checked_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    checked_at INTEGER NOT NULL,
+    PRIMARY KEY (item_id, date)
+  );
+  CREATE INDEX daily_checks_date ON daily_checks(date);
+  `,
 ];
 
 /** Every table with data, each after the tables it refers to (the order to import in). */
@@ -402,4 +422,5 @@ export const TABLES = [
   'iot_hubs', 'iot_devices', 'family_members', 'sleeps', 'cameras', 'tapo_account', 'cries', 'cry_tokens', 'iot_events', 'iot_commands',
   'oauth_clients', 'oauth_codes', 'oauth_grants', 'oauth_tokens',
   'recipes', 'recipe_versions',
+  'daily_items', 'daily_checks',
 ];
