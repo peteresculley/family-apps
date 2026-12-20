@@ -59,6 +59,67 @@ export function dailyList(db: DB, tz: string, t = now()) {
   return { today, days, nextDayAt: fromLocal(p.year, p.month, p.day + 1, 0, 0, 0, tz), items };
 }
 
+export interface HistoryItemDTO {
+  id: number;
+  memberId: number;
+  name: string;
+  /** First and last day it was on the list (local dates); until is null while it still is. */
+  since: string;
+  until: string | null;
+  /** The days of the range it was checked off. */
+  doneDates: string[];
+  /** Days in a row it was checked off up to today (or yesterday, while today is still open); 0 once removed. */
+  streak: number;
+  /** The longest run of days in a row, ever. */
+  bestStreak: number;
+}
+
+export const HISTORY_MAX_DAYS = 366;
+
+/** The last `count` days (ending today) of every item that was on the list then, removed ones too. */
+export function dailyHistory(db: DB, tz: string, count: number, t = now()) {
+  const today = localDate(t, tz);
+  const yesterday = addDays(today, -1, tz);
+  const days = Array.from({ length: count }, (_, i) => addDays(today, i - count + 1, tz));
+  const checks = db.prepare('SELECT item_id, date FROM daily_checks ORDER BY date').all() as { item_id: number; date: string }[];
+  const items: HistoryItemDTO[] = [];
+  for (const r of db.prepare('SELECT * FROM daily_items ORDER BY id').all() as any[]) {
+    const since = localDate(r.created_at, tz);
+    // Removed on a day: on the list until the day before, unless it was checked off that day.
+    const dates = checks.filter((c) => c.item_id === r.id).map((c) => c.date);
+    let until: string | null = null;
+    if (r.archived_at !== null) {
+      const removed = localDate(r.archived_at, tz);
+      until = dates.includes(removed) ? removed : addDays(removed, -1, tz);
+    }
+    if (since > today || (until !== null && (until < since || until < days[0]))) continue;
+    let best = 0;
+    let run = 0;
+    let prev = '';
+    for (const d of dates) {
+      run = prev && addDays(prev, 1, tz) === d ? run + 1 : 1;
+      best = Math.max(best, run);
+      prev = d;
+    }
+    let streak = 0;
+    if (until === null) {
+      const set = new Set(dates);
+      for (let d = set.has(today) ? today : yesterday; set.has(d); d = addDays(d, -1, tz)) streak++;
+    }
+    items.push({
+      id: r.id,
+      memberId: r.member_id,
+      name: r.name,
+      since,
+      until,
+      doneDates: dates.filter((d) => d >= days[0] && d <= today),
+      streak,
+      bestStreak: best,
+    });
+  }
+  return { today, days, items };
+}
+
 function parseName(v: unknown): string {
   const s = typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
   if (!s) throw new HttpError(400, 'Name is empty');
@@ -80,6 +141,12 @@ export function registerDailyRoutes(app: App, s: Services) {
   const itemOut = (id: number) => dailyList(db, tz).items.find((i) => i.id === id)!;
 
   app.get('/api/daily', person, (c) => c.json(dailyList(db, tz)));
+
+  app.get('/api/daily/history', person, (c) => {
+    const days = Number(c.req.query('days') ?? 30);
+    if (!Number.isInteger(days) || days < 1 || days > HISTORY_MAX_DAYS) throw new HttpError(400, `days must be 1 to ${HISTORY_MAX_DAYS}`);
+    return c.json(dailyHistory(db, tz, days));
+  });
 
   app.post('/api/daily/items', person, async (c) => {
     const b = await readBody<{ memberId?: unknown; name?: unknown }>(c);

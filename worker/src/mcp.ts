@@ -947,6 +947,45 @@ function buildServer(api: Api, me: UserRow, tz: string) {
   );
 
   server.registerTool(
+    'daily_history',
+    {
+      title: 'Daily list history',
+      description:
+        "How well each family member kept up with their daily list (vitamins, exercise) over the last days: for each " +
+        'item the days checked off out of the days it was on the list, the current streak and the best ever.',
+      inputSchema: { days: z.number().int().min(1).max(366).default(30) },
+      annotations: READ,
+    },
+    tool(async ({ days }: { days: number }) => {
+      const [h, members] = await Promise.all([api('GET', `/api/daily/history?days=${days}`), familyList()]);
+      const onList = (i: any) => (h.days as string[]).filter((d) => d >= i.since && (i.until === null || d <= i.until) && d !== h.today);
+      return {
+        now: nowLine(),
+        from: h.days[0],
+        note: 'Today is left out of the counts while it is still going.',
+        people: members
+          .map((m) => ({
+            name: m.name,
+            items: (h.items as any[])
+              .filter((i) => i.memberId === m.id)
+              .map((i) => {
+                const counted = onList(i);
+                return {
+                  name: i.name,
+                  ...(i.until !== null && { removedAfter: i.until }),
+                  done: `${i.doneDates.filter((d: string) => counted.includes(d)).length} of ${counted.length} days`,
+                  doneToday: i.doneDates.includes(h.today),
+                  streak: i.streak,
+                  bestStreak: i.bestStreak,
+                };
+              }),
+          }))
+          .filter((p) => p.items.length),
+      };
+    }),
+  );
+
+  server.registerTool(
     'check_daily_item',
     {
       title: 'Check off a daily item',

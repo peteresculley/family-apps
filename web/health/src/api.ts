@@ -32,6 +32,27 @@ export interface Daily {
   items: DailyItem[];
 }
 
+export interface HistoryItem {
+  id: number;
+  memberId: number;
+  name: string;
+  /** First and last day it was on the list; until is null while it still is. */
+  since: string;
+  until: string | null;
+  /** The days of the range it was checked off. */
+  doneDates: string[];
+  /** Days in a row up to today (or yesterday, while today is open); 0 once removed. */
+  streak: number;
+  bestStreak: number;
+}
+
+export interface History {
+  today: string;
+  /** The range, oldest first, ending today. */
+  days: string[];
+  items: HistoryItem[];
+}
+
 export const api = {
   ...authApi,
   members: () => request<{ members: Member[] }>('GET', '/api/family/members'),
@@ -39,5 +60,6 @@ export const api = {
   addItem: (memberId: number, name: string) => request<{ item: DailyItem }>('POST', '/api/daily/items', { memberId, name }),
   updateItem: (id: number, f: { memberId?: number; name?: string }) => request<{ item: DailyItem }>('PATCH', `/api/daily/items/${id}`, f),
   setDone: (id: number, done: boolean, date?: string) => request<{ item: DailyItem }>('PUT', `/api/daily/items/${id}/done`, { done, date }),
+  history: (days: number) => request<History>('GET', `/api/daily/history?days=${days}`),
   removeItem: (id: number) => request('DELETE', `/api/daily/items/${id}`),
 };

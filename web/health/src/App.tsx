@@ -1,14 +1,17 @@
 import { useEffect } from 'react';
 import { Menu } from '../../shared/Menu';
+import { navigate, usePath } from '../../shared/router';
 import { DailyPage } from './pages/Daily';
+import { HistoryPage } from './pages/History';
 import { clearError, logout, useStore } from './store';
 
-// The Health app. Its one tab for now is Daily (/h/): vitamins and the like, for everyone in the family.
+// The Health app: Daily (/h/), vitamins and the like for everyone in the family, and its History (/h/history).
 
 export function App() {
   const phase = useStore((s) => s.phase);
   const error = useStore((s) => s.error);
   const connected = useStore((s) => s.connected);
+  const history = usePath() === '/h/history';
 
   useEffect(() => {
     if (!error) return;
@@ -26,9 +29,14 @@ export function App() {
         <Menu items={[{ label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() }]} />
       </header>
       <nav className="tabs">
-        <button className="active">Daily</button>
+        <button className={history ? '' : 'active'} onClick={() => navigate('/h/', true)}>
+          Daily
+        </button>
+        <button className={history ? 'active' : ''} onClick={() => navigate('/h/history', true)}>
+          History
+        </button>
       </nav>
-      <DailyPage />
+      {history ? <HistoryPage /> : <DailyPage />}
       {error && (
         <div className="bottom-stack">
           <div className="toast" onClick={clearError}>

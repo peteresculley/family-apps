@@ -23,7 +23,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 | EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
 | Buttons | `/b/` (`/b/computers`) | `web/buttons/` | `buttons.ts` (+ helper `laptop-buttons/agent.mjs`) | `button_machines`, `buttons`, `button_runs` |
 | Family | `/f/` = people, `/f/devices` (a light's history `/f/devices/<id>`) | `web/family/` | `family.ts`, `devices.ts` (+ helper `laptop-iot/agent.mjs`) | `family_members`, `cameras`, `iot_hubs`, `iot_devices`, `iot_events`, `iot_commands` |
-| Health | `/h/` = Daily (the only tab so far) | `web/health/` | `daily.ts` | `daily_items`, `daily_checks` |
+| Health | `/h/` = Daily, `/h/history` | `web/health/` | `daily.ts` | `daily_items`, `daily_checks` |
 
 ### Server (`worker/src/`, Cloudflare Worker + Durable Object, Hono)
 - `index.ts` is the Worker: pages of the web apps (`sites.ts`), everything else goes to the one Durable Object (`server.ts`,
@@ -106,7 +106,9 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 - `daily.ts`: the Health app's Daily tab. Items belong to a family member (`daily_items.member_id`, deleted with them);
   a check is one row per item per local date (`daily_checks`), so each day starts fresh at local midnight with no job
   to run, and the old days are the record. Removing an item archives it (`archived_at`) to keep its record. The page
-  reloads at `nextDayAt`. Everyone sees and checks everything; OAuth may do all but remove. MCP: `get_daily`,
+  reloads at `nextDayAt`. `GET /api/daily/history?days=` (History tab, `web/health/src/stats.ts`) includes removed
+  items with their last day (`until`); streaks are counted over all checks. Today counts in a rate only once done.
+  Everyone sees and checks everything; OAuth may do all but remove. MCP: `get_daily`, `daily_history`,
   `check_daily_item`, `add_daily_item`. (`/api/health` is the server's own health check, not this app: its API is `/api/daily`.)
 - `wakeLight.ts`: a child's wake light. The alarm sends a light (`sendLight` returned by `registerDeviceRoutes`)
   `WAKE_COLOUR` once a nap has lasted `wake_after_min` (`family_members.wake_device_id`); once per sleep

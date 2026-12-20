@@ -10,11 +10,13 @@ interface State {
   people: User[];
   members: Member[];
   daily: Daily | null;
+  /** Goes up with every change someone makes, so the History tab knows to reload. */
+  changes: number;
   connected: boolean;
   error: string | null;
 }
 
-export const store = createStore<State>({ phase: 'loading', me: null, people: [], members: [], daily: null, connected: false, error: null });
+export const store = createStore<State>({ phase: 'loading', me: null, people: [], members: [], daily: null, changes: 0, connected: false, error: null });
 export const useStore = store.use;
 const set = store.set;
 
@@ -31,8 +33,12 @@ export async function boot() {
       onEvent: (evt) => {
         if (evt.type === 'daily.changed') void loadDaily().catch(() => {});
         if (evt.type === 'family.changed') void Promise.all([loadMembers(), loadDaily()]).catch(() => {});
+        if (evt.type === 'daily.changed' || evt.type === 'family.changed') set((s) => ({ changes: s.changes + 1 }));
       },
-      onReconnect: () => void Promise.all([loadMembers(), loadDaily()]).catch(() => {}),
+      onReconnect: () => {
+        void Promise.all([loadMembers(), loadDaily()]).catch(() => {});
+        set((s) => ({ changes: s.changes + 1 }));
+      },
       onStatus: (connected) => set({ connected }),
       onUnauthorized: () => void boot(),
     });

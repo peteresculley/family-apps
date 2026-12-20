@@ -94,4 +94,54 @@ describe('daily list', () => {
     await app.inject({ method: 'DELETE', url: `/api/family/members/${wife.id}`, headers: p });
     expect((await daily()).items.map((i: any) => i.name)).toEqual(['Omega 3']);
   });
+
+  it('keeps the history: rates and streaks, removed items included', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const at = (day: number, hour = 9) => vi.setSystemTime(fromLocal(2027, 1, day, hour, 0, 0, TZ));
+    at(1);
+    const p = await login('peter');
+    const peter = (await app.inject({ method: 'POST', url: '/api/family/members', headers: p, payload: { name: 'Peter', relationship: 'parent', userId: ids.peter } })).json().member;
+    const add = async (name: string) => (await app.inject({ method: 'POST', url: '/api/daily/items', headers: p, payload: { memberId: peter.id, name } })).json().item;
+    const done = (id: number) => app.inject({ method: 'PUT', url: `/api/daily/items/${id}/done`, headers: p, payload: { done: true } });
+    const history = async (days?: number) => (await app.inject({ url: `/api/daily/history${days ? `?days=${days}` : ''}`, headers: p })).json();
+
+    const d = await add('Vitamin D');
+    const zinc = await add('Zinc');
+    // Vitamin D: Jan 1–3, then 5–6 (today, the 6th, done). Zinc: Jan 1–2, removed on the 4th.
+    for (const day of [1, 2, 3, 5, 6]) {
+      at(day);
+      await done(d.id);
+      if (day <= 2) await done(zinc.id);
+    }
+    at(4);
+    expect((await app.inject({ method: 'DELETE', url: `/api/daily/items/${zinc.id}`, headers: p })).statusCode).toBe(200);
+    const omega = await add('Omega 3'); // added the 4th, never done
+    at(6);
+
+    const h = await history(7);
+    expect(h.today).toBe('2027-01-06');
+    expect(h.days).toEqual(['2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04', '2027-01-05', '2027-01-06']);
+    expect(h.items).toEqual([
+      { id: d.id, memberId: peter.id, name: 'Vitamin D', since: '2027-01-01', until: null, doneDates: ['2027-01-01', '2027-01-02', '2027-01-03', '2027-01-05', '2027-01-06'], streak: 2, bestStreak: 3 },
+      { id: zinc.id, memberId: peter.id, name: 'Zinc', since: '2027-01-01', until: '2027-01-03', doneDates: ['2027-01-01', '2027-01-02'], streak: 0, bestStreak: 2 },
+      { id: omega.id, memberId: peter.id, name: 'Omega 3', since: '2027-01-04', until: null, doneDates: [], streak: 0, bestStreak: 0 },
+    ]);
+    // While today is still open, the streak counts up to yesterday.
+    at(7);
+    expect((await history(1)).items.map((i: any) => [i.name, i.streak])).toEqual([['Vitamin D', 2], ['Omega 3', 0]]); // Zinc: gone before the range
+    expect((await history()).days).toHaveLength(30);
+    expect((await app.inject({ url: '/api/daily/history?days=0', headers: p })).statusCode).toBe(400);
+    expect((await app.inject({ url: '/api/daily/history?days=400', headers: p })).statusCode).toBe(400);
+
+    expect((await call(await oauth(), 'daily_history', { days: 7 })).people).toEqual([
+      {
+        name: 'Peter',
+        items: [
+          { name: 'Vitamin D', done: '5 of 6 days', doneToday: false, streak: 2, bestStreak: 3 },
+          { name: 'Zinc', removedAfter: '2027-01-03', done: '2 of 3 days', doneToday: false, streak: 0, bestStreak: 2 },
+          { name: 'Omega 3', done: '0 of 3 days', doneToday: false, streak: 0, bestStreak: 0 },
+        ],
+      },
+    ]);
+  });
 });
