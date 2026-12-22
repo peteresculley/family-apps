@@ -2,7 +2,9 @@ apply plugin: 'com.android.application'
 
 // Build with mobile/build.mjs, which writes each flavor's src/<flavor>/ (server URL, icon, colour) and
 // passes the version. Each flavor is its own app with its own sign-in. Only apps that need something a browser
-// can't do get one (see CLAUDE.md): today just Sleep (Tapo cameras, crying notifications).
+// can't do get one (see CLAUDE.md): Sleep (Tapo cameras, crying notifications) and Family (sharing the phone's
+// location in the background). The Family app's location code is in src/location/ (its own manifest with the
+// location permissions, Play services and Firebase), so the Sleep app has none of it.
 
 def keystoreProps = new Properties()
 def keystoreFile = rootProject.file('../keystore.properties')
@@ -34,6 +36,19 @@ android {
             resValue 'string', 'app_name', 'Sleep'
             // Only the Sleep app reads the cameras' notifications (CryListenerService).
             resValue 'bool', 'cry_listener', 'true'
+        }
+        family {
+            dimension 'app'
+            applicationId 'family.apps.family'
+            resValue 'string', 'app_name', 'Family'
+            resValue 'bool', 'cry_listener', 'false'
+        }
+    }
+
+    sourceSets {
+        family {
+            java.srcDir 'src/location/java'
+            manifest.srcFile 'src/location/AndroidManifest.xml'
         }
     }
 
@@ -71,6 +86,9 @@ dependencies {
     implementation "androidx.media3:media3-exoplayer:$media3Version"
     implementation "androidx.media3:media3-ui:$media3Version"
     implementation "com.squareup.okhttp3:okhttp:$okhttpVersion"
+    familyImplementation "com.google.android.gms:play-services-location:$playServicesLocationVersion"
+    familyImplementation "com.google.firebase:firebase-messaging:$firebaseMessagingVersion"
+    familyImplementation "androidx.work:work-runtime:$workVersion"
     implementation project(':capacitor-android')
     implementation project(':capacitor-cordova-android-plugins')
 }

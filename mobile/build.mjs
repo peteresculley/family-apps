@@ -1,5 +1,5 @@
 // Builds the Android apps into mobile/dist/<app>.apk. Only apps that need something a browser can't do get one
-// (see CLAUDE.md): today just Sleep. Messages, To-do and EatWell are installed as PWAs.
+// (see CLAUDE.md): Sleep (cameras, crying alerts) and Family (sharing the phone's location). The rest are PWAs.
 //
 // Each app is a thin Capacitor shell around the live web app on the server, so a normal server deploy updates
 // what the apps show. A new APK is only needed when the Android side changes (this folder).
@@ -10,6 +10,9 @@
 // Settings come from the environment or mobile/.env:
 //   SERVER_URL=https://chat.example.com     required: where the apps load from
 //   ANDROID_HOME=~/Android/Sdk               default
+//
+// mobile/google-services.json (from the Firebase console, not in git) gives the Family app its pushes: someone
+// opening the map asks the other phone for a fresh location. Without it the Family app works, just without that.
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -24,6 +27,7 @@ const distDir = path.join(here, 'dist');
 
 const APPS = [
   { flavor: 'sleep', name: 'Sleep', prefix: '/s/', web: 'sleep' },
+  { flavor: 'family', name: 'Family', prefix: '/f/', web: 'family', firebase: true },
 ];
 
 if (fs.existsSync(path.join(here, '.env'))) process.loadEnvFile(path.join(here, '.env'));
@@ -69,7 +73,7 @@ async function build() {
 }
 
 /** android/app/src/<flavor>/: where the app loads from, its icon and its colour. */
-async function writeFlavor({ flavor, name, prefix, web }, serverUrl) {
+async function writeFlavor({ flavor, name, prefix, web, firebase }, serverUrl) {
   const dir = path.join(androidDir, 'app/src', flavor);
   fs.rmSync(dir, { recursive: true, force: true });
   const write = (rel, data) => {
@@ -97,6 +101,40 @@ async function writeFlavor({ flavor, name, prefix, web }, serverUrl) {
   const { data } = await sharp(icon).extract({ left: 0, top: 0, width: 1, height: 1 }).raw().toBuffer({ resolveWithObject: true });
   const color = '#' + [...data.subarray(0, 3)].map((b) => b.toString(16).padStart(2, '0')).join('');
   write('res/values/app.xml', `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="app_color">${color}</color>\n</resources>\n`);
+  if (firebase) {
+    const values = firebaseValues(`family.apps.${flavor}`);
+    if (values) {
+      const strings = Object.entries(values).map(([k, v]) => `    <string name="${k}" translatable="false">${v}</string>`);
+      write('res/values/firebase.xml', `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n${strings.join('\n')}\n</resources>\n`);
+    }
+  }
+}
+
+/**
+ * The strings Firebase starts from (what Google's Gradle plugin would make from google-services.json), for one app.
+ * Without the file, or without that app in it: null, and the app has no pushes.
+ */
+function firebaseValues(packageName) {
+  const file = path.join(here, 'google-services.json');
+  if (!fs.existsSync(file)) {
+    console.warn(`No mobile/google-services.json: ${packageName} is built without pushes (no fresh location on opening the map).`);
+    return null;
+  }
+  const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const client = json.client?.find((c) => c.client_info?.android_client_info?.package_name === packageName);
+  if (!client) fail(`mobile/google-services.json has no Android app ${packageName}: add it in the Firebase console and download the file again.`);
+  const escape = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/'/g, "\\'");
+  return Object.fromEntries(
+    Object.entries({
+      google_app_id: client.client_info.mobilesdk_app_id,
+      google_api_key: client.api_key?.[0]?.current_key,
+      gcm_defaultSenderId: json.project_info.project_number,
+      project_id: json.project_info.project_id,
+      google_storage_bucket: json.project_info.storage_bucket,
+    })
+      .filter(([, v]) => v)
+      .map(([k, v]) => [k, escape(v)]),
+  );
 }
 
 /** The key every release is signed with. Android only installs an update signed with the same key. */

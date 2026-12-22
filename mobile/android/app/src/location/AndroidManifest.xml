@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Family app only (build.gradle: the family flavor's source set): sharing this phone's location (worker/src/location.ts).
+     No foreground service: while still nothing runs; while moving Android hands over fixes a few times an hour. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- "Allow all the time": fixes, the geofence and pushes with the app closed. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <!-- Moving/still detection (Activity Recognition Transition API), to stop asking for fixes while still. -->
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <!-- Starting again after a restart: Android forgets the geofence and activity updates. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- The setup screen's "Battery: unrestricted" (asks the person; the app can't grant it itself). -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <application>
+        <!-- Fixes, activity transitions and the geofence, delivered by Play services through PendingIntents. -->
+        <receiver android:name=".location.LocationReceiver" android:exported="false" />
+
+        <receiver android:name=".location.BootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- FCM: "refresh" (someone opened the map), "pause", "resume". No location is ever in a push. -->
+        <service android:name=".location.PushService" android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

@@ -1,6 +1,6 @@
 # Family apps
 
-Six small private apps for a few people, running on Cloudflare: one Worker, one database, one hostname and one set of accounts.
+Seven small private apps for a few people, running on Cloudflare: one Worker, one database, one hostname and one set of accounts.
 Each installs on Android as its own PWA and works in any laptop browser.
 
 | Path | |
@@ -11,7 +11,7 @@ Each installs on Android as its own PWA and works in any laptop browser.
 | `/s/` | **Sleep**: log when each child falls asleep and wakes up, with daily totals, night vs naps, average bedtime / wake-up, average wake window and charts over 7, 14 or 30 days (`/s/trends`). Every person sees every child; the children are the ones in Family |
 | `/r/` | **EatWell**: the family recipes, mostly saved by Claude or ChatGPT ("add this recipe to EatWell"). Search by title, ingredient or tag; each recipe records who added it. Steps reference ingredients as `{{key}}`, so they show their own amounts, scaled to the servings you pick. **Cook** shows one big step at a time and keeps the screen on. **Add to shopping list** puts the ingredients on the To-do shopping list at the chosen servings. Every edit keeps the previous version (**History** in the recipe menu, with Restore). Pictures are stored on the server (from a link an assistant passes, or a photo you add), and recipes and pictures stay readable offline. Recipes can only be deleted in the app, not by an assistant |
 | `/b/` | **Buttons**: big buttons on your phone that run scripts on your own computer (below). Each has a name, icon and colour, can ask before running, and shows how its last run went and what the script printed. Yours only, unless you share one: then everyone can see and press it, and only you can change it. Computers and their scripts at `/b/computers` |
-| `/f/` | **Family**: the family's people, each with their relationship (Sleep tracks the ones marked "Our child"; anyone can be linked to their sign-in). **Devices** (`/f/devices`): the smart lights at home (on/off, brightness, colour, for everyone) with each light's history at `/f/devices/<id>`, the two baby cameras' addresses, and the computer at home that watches the devices (below) |
+| `/f/` | **Family**: the family's people, each with their relationship (Sleep tracks the ones marked "Our child"; anyone can be linked to their sign-in). **Map** (`/f/map`, only for the people who share their location, below): where each of them is, as their phone last said. **Devices** (`/f/devices`): the smart lights at home (on/off, brightness, colour, for everyone) with each light's history at `/f/devices/<id>`, the two baby cameras' addresses, and the computer at home that watches the devices (below) |
 | `/h/` | **Health**, with one tab for now, **Daily**: what each person in Family takes or does every day (vitamins, exercise), amount and all in one line. Everyone sees and checks off everyone's; checked items stay ticked until midnight, when the list starts fresh. Each item shows the last 7 days as dots, and removing an item keeps its record. **History** (`/h/history`): over 7, 30 or 90 days, each person's share done, a calendar of the days (green: all done, red: none) and per item its rate, current streak and best streak |
 
 Cloudflare Access signs people in (e.g. with Google), once for all the apps; who you are here goes by your email. An app
@@ -58,6 +58,7 @@ It is meant to fit the free plan. `server/` is the old Node server, kept only un
    /mcp   /oauth/token   /oauth/register                       AI assistants (/oauth/authorize, the approval, stays guarded)
    /.well-known/oauth-protected-resource   /.well-known/oauth-protected-resource/mcp   /.well-known/oauth-authorization-server
    /api/sleep/cries                                            crying alerts
+   /api/location/report                                        the Family Android app's location reports
    /api/buttons/agent                                          the Buttons helper
    /api/devices/agent                                          the home devices helper
    /api/admin/*                                                npm run admin
@@ -68,7 +69,8 @@ It is meant to fit the free plan. `server/` is the old Node server, kept only un
    method. If you add a second hostname, turn off **Eager redirect cookie**: it sends people through every hostname after signing
    in, which throws the Sleep Android app out to the browser.
 5. Give the Worker its secrets, each with `npx wrangler secret put <name>` in `worker/`: `ACCESS_TEAM` (the Zero Trust team name),
-   `ACCESS_AUD` (the application's audience tag), `ADMIN_TOKEN` (a long random text).
+   `ACCESS_AUD` (the application's audience tag), `ADMIN_TOKEN` (a long random text). Optional: `FCM_SERVICE_ACCOUNT`, for
+   the Family app's pushes (see *Location sharing*).
 6. Put `SITE=https://<hostname>` and the same `ADMIN_TOKEN=` in `worker/.admin.env` (not in git), and make the accounts with
    `npm run admin -- --live user-add …` as above. `npm run admin` lists all its commands (`users`, `link`, `disable`, `delete`,
    `convos`, tokens, …). Someone who signs in with an email nobody has sees "Not linked yet" and shows up in `users`;
@@ -83,8 +85,8 @@ For a copy of your own: `npm run admin -- --live backup family.json` (the databa
 
 ## Android apps (and the baby camera)
 
-`mobile/` builds an Android app only for an app that needs something a browser can't do; today that is just Sleep
-(the Tapo baby cameras and the crying notifications). Messages, To-do and EatWell are installed as PWAs. The app is a
+`mobile/` builds an Android app only for an app that needs something a browser can't do: Sleep (the Tapo baby cameras
+and the crying notifications) and Family (sharing your location in the background). The others are installed as PWAs. The app is a
 thin [Capacitor](https://capacitorjs.com) shell that shows the live web app from your server. Deploying the server
 as usual updates it too. A new APK is only needed when something in `mobile/` changes.
 
@@ -187,12 +189,47 @@ Each cry appears in the Sleep log and as a tick on the Trends timeline (tap one 
 and AI assistants can list them (`list_cries`). If both phones pass on the same cry, it's kept once (one per camera
 every 2 minutes). To test, play a crying sound near a camera.
 
+### Location sharing (Family)
+
+Two people (us) see each other on the Family app's **Map** (`/f/map`): a pin with the accuracy circle, how long ago,
+moving or still, and the phone's battery. A pin turns grey when it's stale (on the move with a location over 20 minutes
+old) or the phone is offline (not heard from for 90 minutes). Only the Family Android app sends locations; the map
+works in any browser. Each of us has a **Share my location** switch on the map: pausing deletes your location at once
+and stops your phone. Only the latest location is kept, no history, and it isn't in backups. Bots and AI assistants
+can't see any of it.
+
+Who may share is set only from a computer, never in the apps:
+```bash
+npm run admin -- --live location-allow <user>     # and location, location-remove <user>
+```
+Then, on each phone: install the Family APK, open **Map → This phone** and go through the steps (precise location,
+*Allow all the time*, physical activity, battery unrestricted, **Turn on**). The page also counts what the phone did
+each day (fixes, uploads, heartbeats, pushes, time spent moving, battery) for checking its battery use.
+
+How it saves battery: while the phone lies still it asks for no location at all; Android's activity recognition, or
+leaving a 150 m geofence, wakes it when it moves. While moving it asks every 3 minutes (after 50 m) at *balanced*
+power (Wi-Fi and cell towers, rarely GPS) and uploads at most every 5 minutes; Android itself hands background fixes
+over only a few times an hour. A heartbeat every 45 minutes tells "still" from "offline". Opening the map asks the
+other phone for one fresh fix with a Firebase push (the push carries no location). There's no foreground service,
+so no permanent notification. If the pins are too stale while moving, that's the next step (a notification only
+while moving).
+
+**Firebase** (for the fresh fix on opening the map; without it everything else works): make a project in the
+[Firebase console](https://console.firebase.google.com), add an Android app with package name `family.apps.family`,
+and save its `google-services.json` as `mobile/google-services.json` (not in git; `mobile/build.mjs` reads it). Then
+under Project settings → Service accounts → *Generate new private key*, and in `worker/`:
+`npx wrangler secret put FCM_SERVICE_ACCOUNT < the-key.json` (then delete the file).
+
+Who sees what: Cloudflare hosts it all. Google's location services work out where the phone is (with *Google
+Location Accuracy* on, from Wi-Fi and cell scans) and Firebase sees when a push goes to a phone, not what's in it.
+OpenStreetMap's tile servers see which part of the map you look at, and from where.
+
 **Build** (on a laptop; needs Node 22, JDK 21 and the Android SDK, by default at `~/Android/Sdk`):
 ```bash
 cd mobile && npm install
 echo 'SERVER_URL=https://chat.example.com' > .env
-npm run build      # → mobile/dist/sleep.apk
-npm run upload     # put it in the R2 bucket, as apks/sleep.apk
+npm run build      # → mobile/dist/sleep.apk, mobile/dist/family.apk
+npm run upload     # put them in the R2 bucket, as apks/<app>.apk
 ```
 The first build creates the signing key, `mobile/release.jks` + `mobile/keystore.properties`. **Back both up.**
 Android only installs an update signed with the same key. Without it, you'd have to uninstall the apps and sign in
@@ -321,10 +358,10 @@ web/todo/      React + Vite PWA: shopping list + to-do lists
 web/sleep/     React + Vite PWA: sleep tracking
 web/recipes/   React + Vite PWA: EatWell recipes
 web/buttons/   React + Vite PWA: buttons that run scripts on a computer
-web/family/    React + Vite PWA: the family list, and the devices at home
+web/family/    React + Vite PWA: the family list, the map (location sharing) and the devices at home
 web/health/    React + Vite PWA: health, starting with the daily list (vitamins)
 web/shared/    API client, live updates, dialogs, base styles and Vite config used by the apps
-mobile/        Android apps: Capacitor shells around the web apps, plus the Tapo camera player
+mobile/        Android apps: Capacitor shells around the web apps, plus the Tapo camera player and location sharing
 laptop-cameras/  camera relay (go2rtc) so a computer's browser can watch the cameras: npm run cameras
 laptop-buttons/  the helper that runs a computer's scripts for the Buttons app: npm run buttons
 laptop-iot/      the helper that watches and controls the home's smart lights for the Family app: npm run iot

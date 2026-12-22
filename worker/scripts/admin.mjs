@@ -26,6 +26,10 @@ const USAGE = `npm run admin -- [--live] <command>
   assistants <user>                  connected AI assistants
   assistant-revoke <user> [id]
 
+  location                           who shares their location on the Family app's Map (only these can see it)
+  location-allow <user>              let this person share and see locations
+  location-remove <user>
+
   tapo-hash [password]               the Tapo account's password the cameras are played with (asked if not
                                      given; only its SHA-256 is sent); "none" removes it
   unknown-routes [days]              requests that matched nothing
@@ -152,6 +156,17 @@ switch (command) {
     const hash = password === 'none' ? '' : crypto.createHash('sha256').update(password).digest('hex').toUpperCase();
     if (password !== 'none' && !password) fail('No password');
     console.log((await call('tapo-hash', { hash })).set ? 'Saved: the cameras play with this password.' : 'Removed.');
+    break;
+  }
+  case 'location':
+    console.table((await call('location')).people.map((p) => ({ ...p, phoneUsedAt: when(p.phoneUsedAt) })));
+    break;
+  case 'location-allow':
+  case 'location-remove': {
+    need(1);
+    const r = await call(command, { user: rest[0] });
+    if (r.removed === false) console.log(`${rest[0]} wasn't sharing.`);
+    console.table(r.people.map((p) => ({ ...p, phoneUsedAt: when(p.phoneUsedAt) })));
     break;
   }
   case 'unknown-routes':

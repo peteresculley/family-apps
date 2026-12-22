@@ -10,6 +10,7 @@ import { registerDeviceRoutes } from './devices.js';
 import { registerFamilyRoutes } from './family.js';
 import type { AppEnv, Services } from './http.js';
 import { Hub } from './hub.js';
+import { registerLocationRoutes } from './location.js';
 import { registerMcp } from './mcp.js';
 import { registerOAuthRoutes } from './oauth.js';
 import { registerRecipeRoutes } from './recipes.js';
@@ -54,6 +55,7 @@ export function buildApp(s: Services) {
   registerCryRoutes(app, s);
   registerRecipeRoutes(app, s);
   registerDailyRoutes(app, s);
+  registerLocationRoutes(app, s);
   const buttons = registerButtonRoutes(app, s);
   const wakeLight = registerWakeLightRoutes(app, s, devices);
   registerUploadRoutes(app, s);

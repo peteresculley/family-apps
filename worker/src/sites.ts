@@ -5,7 +5,8 @@
 //   /s/   sleep, with /s/trends
 //   /r/   recipes (EatWell), with /r/<id>, /r/<id>/cook, /r/<id>/edit and /r/new
 //   /b/   buttons that run scripts on a person's computer, with /b/computers
-//   /f/   family: the people at /f/, home devices at /f/devices (a light's history at /f/devices/<id>)
+//   /f/   family: the people at /f/, home devices at /f/devices (a light's history at /f/devices/<id>), the Map at
+//         /f/map (this phone's sharing at /f/map/phone)
 //   /h/   health: the daily list (vitamins, exercise) at /h/, its history and statistics at /h/history
 // Each app is built with its prefix as Vite's base, so its assets, manifest and service worker
 // live under that prefix too; that's what lets each one install as its own PWA.
@@ -20,7 +21,7 @@ const APPS = [
   { prefix: '/s/', clientRoutes: /^\/s\/(trends)?$/ },
   { prefix: '/r/', clientRoutes: /^\/r\/(new|\d+(\/(cook|edit))?)?$/ },
   { prefix: '/b/', clientRoutes: /^\/b\/(computers)?$/ },
-  { prefix: '/f/', clientRoutes: /^\/f\/(devices(\/\d+)?)?$/ },
+  { prefix: '/f/', clientRoutes: /^\/f\/(devices(\/\d+)?|map(\/phone)?)?$/ },
   { prefix: '/h/', clientRoutes: /^\/h\/(history)?$/ },
 ];
 

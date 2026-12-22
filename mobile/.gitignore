@@ -4,3 +4,5 @@ dist/
 # The signing key. Back these two up somewhere safe: without them, phones can't update the apps.
 keystore.properties
 *.jks
+# From the Firebase console (mobile/build.mjs reads it for the Family app's pushes).
+google-services.json

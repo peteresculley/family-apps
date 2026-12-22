@@ -9,6 +9,7 @@ import android.webkit.URLUtil;
 import android.widget.Toast;
 import androidx.core.splashscreen.SplashScreen;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.Plugin;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
@@ -17,6 +18,7 @@ import java.util.regex.Pattern;
 /**
  * The whole app is the web page at server.url (see mobile/build.mjs), shown in Capacitor's WebView.
  * This adds what a browser would do that a bare WebView doesn't: saving downloads (Messages attachments).
+ * Its plugins: the camera player and crying alerts (Sleep), location sharing (Family).
  */
 public class MainActivity extends BridgeActivity {
 
@@ -25,8 +27,19 @@ public class MainActivity extends BridgeActivity {
         SplashScreen.installSplashScreen(this);
         registerPlugin(CameraPlayerPlugin.class);
         registerPlugin(CryListenerPlugin.class);
+        registerFlavorPlugin("family.apps.location.LocationPlugin");
         super.onCreate(savedInstanceState);
         getBridge().getWebView().setDownloadListener(this::download);
+    }
+
+    /** A plugin only some apps have (the Family app's location sharing is in src/location/, built into it alone). */
+    @SuppressWarnings("unchecked")
+    private void registerFlavorPlugin(String className) {
+        try {
+            registerPlugin((Class<? extends Plugin>) Class.forName(className));
+        } catch (ClassNotFoundException e) {
+            // Not in this app.
+        }
     }
 
     private void download(String url, String userAgent, String contentDisposition, String mimeType, long length) {

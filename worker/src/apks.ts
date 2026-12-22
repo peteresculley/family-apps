@@ -7,7 +7,7 @@ import { notFound, type App, type Services } from './http.js';
 // need a new APK.
 
 // Only apps that need something a browser can't do have an APK (see CLAUDE.md).
-const APPS = ['sleep'] as const;
+const APPS = ['sleep', 'family'] as const;
 
 export function registerApkRoutes(app: App, s: Services) {
   const auth = requirePerson(s);

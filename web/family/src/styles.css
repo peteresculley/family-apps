@@ -103,3 +103,36 @@ textarea.text-input { resize: vertical; font-family: ui-monospace, 'SF Mono', Me
 .swatch-dot.unknown { background: transparent; border-style: dashed; }
 .what { min-width: 0; }
 .day { margin-bottom: 6px; }
+
+/* ---------- map ---------- */
+.page.map-layout { height: 100dvh; min-height: 0; }
+.map-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.map-page > .content { flex: 0 0 auto; max-height: 45dvh; overflow-y: auto; padding-top: 10px; }
+.map { flex: 1; min-height: 240px; background: var(--panel-2); z-index: 0; }
+.share-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--border); }
+.pin {
+  width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center; font-weight: 700; font-size: 0.85rem;
+  background: var(--accent); color: var(--accent-text); border: 3px solid #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
+}
+.pin.stale, .pin.offline, .pin.waiting { background: #9ca3af; color: #fff; opacity: 0.85; }
+.pin.paused, .pin.no-phone { background: var(--panel-2); color: var(--muted); }
+.person { cursor: pointer; }
+.person .card-name small { line-height: 1.35; }
+.warn { color: #d97706; font-weight: 600; }
+.person.offline .warn { color: #dc2626; }
+.leaflet-container { font: inherit; }
+
+/* ---------- this phone ---------- */
+.steps .row { cursor: default; }
+.steps .row:hover { background: none; }
+.steps .row-text { flex: 1; }
+.step-mark {
+  width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center; font-weight: 700;
+  background: color-mix(in srgb, #d97706 20%, var(--panel)); color: #d97706;
+}
+.step-mark.done { background: color-mix(in srgb, var(--ok) 20%, var(--panel)); color: var(--ok); }
+.stats-scroll { overflow-x: auto; }
+.stats { border-collapse: collapse; width: 100%; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.stats th, .stats td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.stats th:first-child, .stats td:first-child { text-align: left; }
+.stats th { color: var(--muted); font-weight: 600; }

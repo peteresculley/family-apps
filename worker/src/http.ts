@@ -2,6 +2,7 @@ import type { Context, Hono, MiddlewareHandler } from 'hono';
 import type { VerifyAccess } from './access.js';
 import type { AuthMethod } from './auth.js';
 import type { DB } from './db.js';
+import type { Fcm } from './fcm.js';
 import type { Hub } from './hub.js';
 import { HttpError, type UserRow } from './store.js';
 
@@ -21,6 +22,8 @@ export interface Services {
   /** Local development only: everyone on localhost is this person. */
   devEmail: string | null;
   adminToken: string | null;
+  /** Pushes to the Family app's phones; null without the FCM_SERVICE_ACCOUNT secret. */
+  fcm: Fcm | null;
   ctx: DurableObjectState;
 }
 

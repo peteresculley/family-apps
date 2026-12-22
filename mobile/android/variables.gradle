@@ -15,4 +15,7 @@ ext {
     cordovaAndroidVersion = '14.0.1'
     okhttpVersion = '4.12.0'
     media3Version = '1.11.1'
+    playServicesLocationVersion = '21.4.0'
+    firebaseMessagingVersion = '26.0.3'
+    workVersion = '2.12.0'
 }

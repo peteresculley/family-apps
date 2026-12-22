@@ -4,6 +4,7 @@ import { buildApp } from './app.js';
 import { openDb, type DB } from './db.js';
 import { fromLocal, localDate, localParts } from '../../server/src/localTime.js';
 import type { Services } from './http.js';
+import { fcmSender } from './fcm.js';
 import { Hub } from './hub.js';
 import { pruneOAuth } from './store.js';
 import { pruneUnknownRoutes } from './unknownRoutes.js';
@@ -19,6 +20,8 @@ export interface Env {
   ACCESS_AUD?: string;
   /** Secret: lets scripts/admin.mjs in. */
   ADMIN_TOKEN?: string;
+  /** Secret: the Firebase service account's JSON key, for pushes to the Family app (fcm.ts). */
+  FCM_SERVICE_ACCOUNT?: string;
   /** Only in .dev.vars: who you are on localhost, where there is no Access. */
   DEV_AUTH_EMAIL?: string;
 }
@@ -46,6 +49,7 @@ export class FamilyServer extends DurableObject<Env> {
       verifyAccess: accessVerifier(env.ACCESS_TEAM, env.ACCESS_AUD),
       devEmail: env.DEV_AUTH_EMAIL || null,
       adminToken: env.ADMIN_TOKEN || null,
+      fcm: fcmSender(env.FCM_SERVICE_ACCOUNT),
       ctx,
     };
     this.parts = buildApp(this.services);

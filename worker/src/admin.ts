@@ -23,6 +23,7 @@ import {
 } from './store.js';
 import { listUnknownRoutes } from './unknownRoutes.js';
 import { hostOfRtsp, setTapoHash, tapoHash } from './devices.js';
+import { locationAdmin } from './location.js';
 
 // Account administration, for scripts/admin.mjs (`npm run admin`) with the ADMIN_TOKEN secret. One POST per command,
 // with its arguments as JSON. Without the secret these routes don't exist.
@@ -116,6 +117,10 @@ export function registerAdminRoutes(app: App, s: Services, buttons: ButtonsApi) 
     },
     /** The Tapo account's password hash the cameras are played with ('' removes it). */
     'tapo-hash': (a) => (setTapoHash(db, a.hash ?? ''), { set: tapoHash(db) !== null }),
+    /** Who shares their location on the Family app's Map (never where they are). */
+    location: () => ({ people: locationAdmin.list(db) }),
+    'location-allow': (a) => (locationAdmin.allow(db, need(a).id), { people: locationAdmin.list(db) }),
+    'location-remove': (a) => ({ removed: locationAdmin.remove(db, need(a).id), people: locationAdmin.list(db) }),
     'unknown-routes': (a) => ({ routes: listUnknownRoutes(db, Number(a.days) || 7, s.tz) }),
     /** Rows per table, to compare with where an import came from. */
     counts: () => Object.fromEntries(TABLES.map((t) => [t, (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n])),
@@ -148,6 +153,7 @@ export function registerAdminRoutes(app: App, s: Services, buttons: ButtonsApi) 
     if (unknown.length) fail(400, `Unknown tables: ${unknown.join(', ')}`);
     if (!replace && listUsers(db).length) fail(409, 'There is data already (pass replace to wipe it first)');
     db.transaction(() => {
+      db.prepare('DELETE FROM location_latest').run(); // not in backups
       for (const t of [...TABLES].reverse()) db.prepare(`DELETE FROM ${t}`).run();
       for (const t of TABLES) {
         const columns = new Set((db.prepare(`SELECT name FROM pragma_table_info('${t}')`).all() as { name: string }[]).map((r) => r.name));

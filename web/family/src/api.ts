@@ -71,6 +71,27 @@ export interface Hub {
   createdAt: number;
 }
 
+/** One person on the Map, as their phone last said (worker/src/location.ts). */
+export interface PersonLocation {
+  userId: number;
+  name: string;
+  paused: boolean;
+  /** The Family app on a phone reports for them. */
+  phone: boolean;
+  /** Their phone can be asked for a fresh fix. */
+  askable: boolean;
+  /** When their phone last reported anything (fix or heartbeat). */
+  contactAt: number | null;
+  fix: { lat: number; lng: number; accuracy: number; at: number } | null;
+  battery: number | null;
+  charging: boolean | null;
+  moving: boolean | null;
+}
+
+export type LocationView =
+  | { allowed: false }
+  | { allowed: true; now: number; people: PersonLocation[]; myPhone: { createdAt: number; lastUsedAt: number | null } | null };
+
 export const api = {
   ...authApi,
   members: () => request<{ members: Member[] }>('GET', '/api/family/members'),
@@ -91,4 +112,9 @@ export const api = {
   renameHub: (id: number, name: string) => request<{ hub: Hub }>('PATCH', `/api/devices/hubs/${id}`, { name }),
   newHubToken: (id: number) => request<{ hub: Hub; token: string }>('POST', `/api/devices/hubs/${id}/token`),
   removeHub: (id: number) => request('DELETE', `/api/devices/hubs/${id}`),
+  location: () => request<LocationView>('GET', '/api/location'),
+  pauseLocation: (paused: boolean) => request<{ people: PersonLocation[] }>('POST', '/api/location/pause', { paused }),
+  refreshLocation: () => request<{ asked: number }>('POST', '/api/location/refresh'),
+  newPhone: () => request<{ secret: string }>('POST', '/api/location/phone'),
+  removePhone: () => request('DELETE', '/api/location/phone'),
 };

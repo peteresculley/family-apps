@@ -1,7 +1,8 @@
 import { ApiError, goToLogin, signOut, type User } from '../../shared/api';
 import { startLive } from '../../shared/live';
 import { createStore } from '../../shared/store';
-import { api, type Camera, type CameraSetup, type Hub, type Light, type LightChange, type Member, type MemberFields } from './api';
+import { api, type Camera, type CameraSetup, type Hub, type Light, type LightChange, type LocationView, type Member, type MemberFields } from './api';
+import { keepReportAddress, locationPlugin } from './phone';
 
 interface State {
   phase: 'loading' | 'ready';
@@ -16,6 +17,8 @@ interface State {
   tapoSet: boolean;
   /** Lights waiting for their helper's answer. */
   busy: number[];
+  /** The Map; { allowed: false } for people who don't share locations (no Map tab). */
+  location: LocationView | null;
   connected: boolean;
   error: string | null;
 }
@@ -30,6 +33,7 @@ export const store = createStore<State>({
   cameras: [],
   tapoSet: false,
   busy: [],
+  location: null,
   connected: false,
   error: null,
 });
@@ -41,7 +45,8 @@ let stopLive: (() => void) | null = null;
 export async function boot() {
   try {
     const { user } = await api.me();
-    const [{ users }] = await Promise.all([api.users(), loadMembers(), loadDevices(), loadCameras()]);
+    const [{ users }] = await Promise.all([api.users(), loadMembers(), loadDevices(), loadCameras(), loadLocation()]);
+    void keepReportAddress();
     set({ phase: 'ready', me: user, people: users.filter((u) => !u.isBot) });
     stopLive?.();
     stopLive = startLive({
@@ -49,8 +54,9 @@ export async function boot() {
         if (evt.type === 'family.changed') void loadMembers().catch(() => {});
         if (evt.type === 'devices.changed') void loadDevices().catch(() => {});
         if (evt.type === 'cameras.changed') void loadCameras().catch(() => {});
+        if (evt.type === 'location.changed') void loadLocation().catch(() => {});
       },
-      onReconnect: () => void Promise.all([loadMembers(), loadDevices(), loadCameras()]).catch(() => {}),
+      onReconnect: () => void Promise.all([loadMembers(), loadDevices(), loadCameras(), loadLocation()]).catch(() => {}),
       onStatus: (connected) => set({ connected }),
       onUnauthorized: () => void boot(),
     });
@@ -80,6 +86,17 @@ export async function loadDevices() {
 
 export async function loadCameras() {
   setCameras(await api.cameras());
+}
+
+export async function loadLocation() {
+  set({ location: await api.location() });
+}
+
+/** Pauses or resumes sharing my location, on the server (which tells my phone) and on this phone at once. */
+export async function setSharingPaused(paused: boolean) {
+  const { people } = await api.pauseLocation(paused);
+  set((s) => (s.location?.allowed ? { location: { ...s.location, people } } : {}));
+  await locationPlugin?.setPaused({ paused }).catch(() => {});
 }
 
 export async function saveMember(id: number | null, f: MemberFields) {

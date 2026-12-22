@@ -4,8 +4,8 @@ Seven small private family apps (Messages, To-do, Sleep, EatWell recipes, Button
 Durable Object with one SQLite database, one hostname, one set of accounts**. User-facing docs, deploy steps and the bot API are in `README.md`.
 
 **Design rule: web first, native only when a browser can't do it.** Every app is a PWA. An app gets an Android APK
-only when it needs a feature from outside the browser (today only Sleep: Tapo cameras, reading the Tapo app's
-crying notifications). Don't add an APK (a `mobile/` flavor, `mobile/build.mjs` `APPS`, `worker/src/apks.ts` `APPS`)
+only when it needs a feature from outside the browser (today Sleep: Tapo cameras, reading the Tapo app's
+crying notifications; and Family: sharing the phone's location in the background). Don't add an APK (a `mobile/` flavor, `mobile/build.mjs` `APPS`, `worker/src/apks.ts` `APPS`)
 for convenience, looks or "feels more like an app"; if the web can do it, do it in the web app. Messages and To-do had
 APKs once and were dropped for this reason.
 
@@ -22,7 +22,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 | Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts`, `cries.ts`, `wakeLight.ts` | `sleeps`, `cries`, `cry_tokens` (children: `family_members`, + wake light columns) |
 | EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
 | Buttons | `/b/` (`/b/computers`) | `web/buttons/` | `buttons.ts` (+ helper `laptop-buttons/agent.mjs`) | `button_machines`, `buttons`, `button_runs` |
-| Family | `/f/` = people, `/f/devices` (a light's history `/f/devices/<id>`) | `web/family/` | `family.ts`, `devices.ts` (+ helper `laptop-iot/agent.mjs`) | `family_members`, `cameras`, `iot_hubs`, `iot_devices`, `iot_events`, `iot_commands` |
+| Family | `/f/` = people, `/f/map` (this phone `/f/map/phone`), `/f/devices` (a light's history `/f/devices/<id>`) | `web/family/` | `family.ts`, `devices.ts` (+ helper `laptop-iot/agent.mjs`), `location.ts`, `fcm.ts` | `family_members`, `cameras`, `iot_hubs`, `iot_devices`, `iot_events`, `iot_commands`, `location_people`, `location_latest` |
 | Health | `/h/` = Daily, `/h/history` | `web/health/` | `daily.ts` | `daily_items`, `daily_checks` |
 
 ### Server (`worker/src/`, Cloudflare Worker + Durable Object, Hono)
@@ -103,6 +103,17 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   `set_light`, `light_history`), hubs and cameras are not. The Tapo account and bulb addresses never reach the
   server: the Devices page posts them to the helper's local port (`/tapo`), like the token (`/setup`); same Origin/Host
   checks as the Buttons helper (port 47812). `laptop-iot/tapo.mjs` is the Tapo local KLAP protocol.
+- `location.ts`: the Family app's Map, location sharing between the people in `location_people`, who are added
+  only with `npm run admin -- location-allow` (never from the apps). Every route checks that list; `requireHuman`, so
+  no bots or AI assistants, and deliberately **no MCP tools**. `location_latest` holds only each person's latest
+  location (overwritten, no history) and is **not in `TABLES`** (not in backups; `import` clears it). Pausing deletes
+  it. Locations travel only in request bodies; never log them or put them in URLs. The Family APK reports to
+  `POST /api/location/report` (public path in Access) with its phone token (`pml_…`, one phone per person, valid
+  nowhere else): a fix and/or battery, moving, FCM token; an empty report is a heartbeat; the answer says whether
+  sharing is paused. `location.changed` goes only to the sharers. Opening the map calls `/api/location/refresh`,
+  which sends the other phones an FCM push `{type: 'refresh'}` (also `pause`/`resume`), at most once a minute each;
+  pushes never carry a location. `fcm.ts` sends FCM HTTP v1 with the `FCM_SERVICE_ACCOUNT` secret (null without it;
+  the tests make up one in `vitest.config.ts` and play Google in `location.test.ts`).
 - `daily.ts`: the Health app's Daily tab. Items belong to a family member (`daily_items.member_id`, deleted with them);
   a check is one row per item per local date (`daily_checks`), so each day starts fresh at local midnight with no job
   to run, and the old days are the record. Removing an item archives it (`archived_at`) to keep its record. The page
@@ -143,8 +154,8 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
   `position: fixed` dialogs.
 
 ### Android apps (`mobile/`, Capacitor 8, not an npm workspace)
-- One Gradle project with a product flavor per app that needs native features (see the design rule above); today only
-  `sleep` (`family.apps.sleep`). It loads the live site via Capacitor `server.url` (`https://<host>/s/`), so web
+- One Gradle project with a product flavor per app that needs native features (see the design rule above): `sleep`
+  (`family.apps.sleep`) and `family` (`family.apps.family`). It loads the live site via Capacitor `server.url` (`https://<host>/s/`), so web
   changes need no new APK.
 - `mobile/build.mjs` (`npm run build` in `mobile/`) writes the gitignored `android/app/src/<flavor>/` (capacitor
   config with `SERVER_URL` from `mobile/.env`, icon from `web/<app>/public/icon-maskable-512.png`, colour), creates
@@ -159,6 +170,15 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
   reads the Tapo app's crying notifications and POSTs them to `/api/sleep/cries` with the person's cry token. The two camera addresses are stored on the
   server (`/api/devices/cameras`, set in the Family app; not available to OAuth/MCP, with the Tapo hash) and cached in localStorage. The web side detects the app via `web/shared/native.ts`;
   keep plugin method signatures stable, since installed APKs only change when someone reinstalls.
+- Location sharing (Family flavor only) is in `android/app/src/location/` (Java, its own manifest with the location
+  permissions, Play services location, Firebase Messaging, WorkManager; added to the `family` source set in
+  `build.gradle`, so Sleep has none of it; `MainActivity` registers `LocationPlugin` by name when it exists). `Tracker`:
+  still = no location updates, woken by an activity transition or leaving a geofence; moving = fused balanced power,
+  3 min / 50 m, batched, back to still on `STILL` or after 12 min without a fix. Only the newest fix is kept and
+  uploaded (`UploadWorker`, at most every 5 min), plus a 45-min heartbeat. `PushService` handles the FCM pushes.
+  No foreground service (deliberately: no permanent notification). Per-day counters for the debug screen in `Stats`.
+  The web side is `web/family/src/phone.ts` + `pages/PhonePage.tsx`. `mobile/build.mjs` writes Firebase's strings
+  from `mobile/google-services.json` (gitignored) into the family flavor; without it there are no pushes.
 
 ### Cameras in a computer's browser (`laptop-cameras/`, not an npm workspace)
 - `npm run cameras` runs `relay.mjs` on the person's own computer: it downloads a pinned go2rtc (SHA-256 checked) and

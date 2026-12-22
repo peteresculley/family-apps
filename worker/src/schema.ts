@@ -412,9 +412,38 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX daily_checks_date ON daily_checks(date);
   `,
+  `
+  -- The Family app's Map (location.ts): the people who share their location with each other (added only with
+  -- npm run admin), their phone (token, FCM push token) and whether they paused. location_latest holds only each
+  -- one's latest location, overwritten every time: no history, and not in backups (not in TABLES).
+  CREATE TABLE location_people (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    paused_at INTEGER,
+    token_hash TEXT UNIQUE,
+    fcm_token TEXT,
+    phone_created_at INTEGER,
+    phone_used_at INTEGER,
+    refresh_asked_at INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE location_latest (
+    user_id INTEGER PRIMARY KEY REFERENCES location_people(user_id) ON DELETE CASCADE,
+    lat REAL,
+    lng REAL,
+    accuracy REAL,
+    fix_at INTEGER,
+    battery INTEGER,
+    charging INTEGER,
+    moving INTEGER,
+    contact_at INTEGER NOT NULL
+  );
+  `,
 ];
 
-/** Every table with data, each after the tables it refers to (the order to import in). */
+/**
+ * Every table with data, each after the tables it refers to (the order to import in). Not location_latest: where
+ * someone is stays out of backups.
+ */
 export const TABLES = [
   'users', 'api_tokens', 'conversations', 'members', 'attachments', 'messages',
   'button_machines', 'buttons', 'button_runs',
@@ -423,4 +452,5 @@ export const TABLES = [
   'oauth_clients', 'oauth_codes', 'oauth_grants', 'oauth_tokens',
   'recipes', 'recipe_versions',
   'daily_items', 'daily_checks',
+  'location_people',
 ];
