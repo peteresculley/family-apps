@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fromLocal } from '../../server/src/localTime.js';
 import { app, connect, ids, login, sql, srv, TZ } from './harness.js';
 
-// The Health app's Daily tab: things each family member does every day, checked off per local date.
+// The Today app's Daily tab: things each family member does every day, checked off per local date.
 
 async function oauth(who: 'peter' | 'wife' = 'peter') {
   await sql.run(`INSERT OR IGNORE INTO oauth_clients (id, name, redirect_uris, created_at) VALUES ('c1', 'Claude', '[]', 0)`);

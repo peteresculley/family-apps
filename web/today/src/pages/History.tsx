@@ -4,7 +4,7 @@ import { counted, dayLabel, onList, percent, tally, weekday } from '../stats';
 import { showError, useStore } from '../store';
 
 const RANGES = [7, 30, 90];
-const RANGE_KEY = 'health.historyDays';
+const RANGE_KEY = 'today.historyDays';
 
 /** How everyone kept up with their daily list: per person a calendar of the days, per item its rate and streaks. */
 export function HistoryPage() {

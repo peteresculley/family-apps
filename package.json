@@ -11,7 +11,7 @@
     "web/recipes",
     "web/buttons",
     "web/family",
-    "web/health"
+    "web/today"
   ],
   "scripts": {
     "dev:server": "npm run dev -w worker",
@@ -22,8 +22,8 @@
     "dev:recipes": "npm run dev -w web/recipes",
     "dev:buttons": "npm run dev -w web/buttons",
     "dev:family": "npm run dev -w web/family",
-    "dev:health": "npm run dev -w web/health",
-    "build": "npm run build -w web/home -w web/messages -w web/todo -w web/sleep -w web/recipes -w web/buttons -w web/family -w web/health && npm run assets -w worker",
+    "dev:today": "npm run dev -w web/today",
+    "build": "npm run build -w web/home -w web/messages -w web/todo -w web/sleep -w web/recipes -w web/buttons -w web/family -w web/today && npm run assets -w worker",
     "test": "npm test -w worker",
     "admin": "npm run admin -w worker --",
     "cameras": "node laptop-cameras/relay.mjs",

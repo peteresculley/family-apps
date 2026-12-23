@@ -137,7 +137,7 @@ function buildServer(api: Api, me: UserRow, tz: string) {
       jsonSchemaValidator: noElicitation,
       instructions:
         `Family apps for ${me.display_name}: Messages (family chat), To-do (the family shopping list, plus shared and ` +
-        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes), Family (the family members and the smart lights at home) and Health (each person's daily vitamins and habits). You act as ${me.display_name}. Times are local (${tz}); every result ` +
+        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes), Family (the family members and the smart lights at home) and Today (each person's daily tasks: exercise, vitamins, habits). You act as ${me.display_name}. Times are local (${tz}); every result ` +
         `includes "now". Lists, items, children and chats can be named instead of using ids.`,
     },
   );
@@ -897,7 +897,7 @@ function buildServer(api: Api, me: UserRow, tz: string) {
     }),
   );
 
-  // ----- Health: the daily list -----
+  // ----- Today: the daily list -----
 
   const familyList = async () => (await api('GET', '/api/family/members')).members as any[];
   const findMember = async (q: string) => {
@@ -921,7 +921,7 @@ function buildServer(api: Api, me: UserRow, tz: string) {
     {
       title: 'Daily list',
       description:
-        "The Health app's daily list: what each family member takes or does every day (vitamins, exercise), whether " +
+        "The Today app's daily list: what each family member takes or does every day (vitamins, exercise), whether " +
         "it's checked off today, and on how many of the last 7 days it was. The list starts fresh at local midnight.",
       annotations: READ,
     },

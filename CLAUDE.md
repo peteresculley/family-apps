@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Seven small private family apps (Messages, To-do, Sleep, EatWell recipes, Buttons, Family, Health) on **one Cloudflare Worker, one
+Seven small private family apps (Messages, To-do, Sleep, EatWell recipes, Buttons, Family, Today) on **one Cloudflare Worker, one
 Durable Object with one SQLite database, one hostname, one set of accounts**. User-facing docs, deploy steps and the bot API are in `README.md`.
 
 **Design rule: web first, native only when a browser can't do it.** Every app is a PWA. An app gets an Android APK
@@ -11,7 +11,7 @@ APKs once and were dropped for this reason.
 
 ## Structure
 
-npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused; see *Old server*), `web/home`, `web/messages`, `web/todo`, `web/sleep`, `web/recipes`, `web/buttons`, `web/family`, `web/health`. Node 22.
+npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused; see *Old server*), `web/home`, `web/messages`, `web/todo`, `web/sleep`, `web/recipes`, `web/buttons`, `web/family`, `web/today`. Node 22.
 
 | App | URL prefix | Frontend | Server routes | DB tables |
 |---|---|---|---|---|
@@ -23,7 +23,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 | EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
 | Buttons | `/b/` (`/b/computers`) | `web/buttons/` | `buttons.ts` (+ helper `laptop-buttons/agent.mjs`) | `button_machines`, `buttons`, `button_runs` |
 | Family | `/f/` = people, `/f/map` (this phone `/f/map/phone`), `/f/devices` (a light's history `/f/devices/<id>`) | `web/family/` | `family.ts`, `devices.ts` (+ helper `laptop-iot/agent.mjs`), `location.ts`, `fcm.ts` | `family_members`, `cameras`, `iot_hubs`, `iot_devices`, `iot_events`, `iot_commands`, `location_people`, `location_latest` |
-| Health | `/h/` = Daily, `/h/history` | `web/health/` | `daily.ts` | `daily_items`, `daily_checks` |
+| Today | `/d/` = Daily, `/d/history` (was Health at `/h/`, which redirects) | `web/today/` | `daily.ts` | `daily_items`, `daily_checks` |
 
 ### Server (`worker/src/`, Cloudflare Worker + Durable Object, Hono)
 - `index.ts` is the Worker: pages of the web apps (`sites.ts`), everything else goes to the one Durable Object (`server.ts`,
@@ -114,10 +114,10 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   which sends the other phones an FCM push `{type: 'refresh'}` (also `pause`/`resume`), at most once a minute each;
   pushes never carry a location. `fcm.ts` sends FCM HTTP v1 with the `FCM_SERVICE_ACCOUNT` secret (null without it;
   the tests make up one in `vitest.config.ts` and play Google in `location.test.ts`).
-- `daily.ts`: the Health app's Daily tab. Items belong to a family member (`daily_items.member_id`, deleted with them);
+- `daily.ts`: the Today app's Daily tab. Items belong to a family member (`daily_items.member_id`, deleted with them);
   a check is one row per item per local date (`daily_checks`), so each day starts fresh at local midnight with no job
   to run, and the old days are the record. Removing an item archives it (`archived_at`) to keep its record. The page
-  reloads at `nextDayAt`. `GET /api/daily/history?days=` (History tab, `web/health/src/stats.ts`) includes removed
+  reloads at `nextDayAt`. `GET /api/daily/history?days=` (History tab, `web/today/src/stats.ts`) includes removed
   items with their last day (`until`); streaks are counted over all checks. Today counts in a rate only once done.
   Everyone sees and checks everything; OAuth may do all but remove. MCP: `get_daily`, `daily_history`,
   `check_daily_item`, `add_daily_item`. (`/api/health` is the server's own health check, not this app: its API is `/api/daily`.)
@@ -134,7 +134,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.
 - Tests: `worker/test/` (vitest in the Workers runtime; `harness.ts` has the fakes for everything on the internet), and
   `helper.node.test.ts`, which runs the real Buttons and home devices helpers (the latter against a fake Tapo bulb)
-  against a local copy. Family and Devices tests are in `family.test.ts`, Health's in `daily.test.ts`. Run with `npm test` from the root.
+  against a local copy. Family and Devices tests are in `family.test.ts`, Today's in `daily.test.ts`. Run with `npm test` from the root.
 
 ### Old server (`server/`)
 Not used any more; it goes away once the move to Cloudflare has settled. Until then `recipeText.ts`, `sleepDays.ts`,
@@ -142,7 +142,7 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
 
 ### Frontends (`web/`, React + Vite PWAs)
 - Each app's `vite.config.ts` calls `appConfig()` from `web/shared/vite.ts` with its `base` (= prefix = PWA
-  scope, so each installs as its own PWA) and dev port: messages 5173, todo 5174, sleep 5175, recipes 5176, buttons 5177, family 5178, health 5179.
+  scope, so each installs as its own PWA) and dev port: messages 5173, todo 5174, sleep 5175, recipes 5176, buttons 5177, family 5178, today 5179.
 - `web/shared/`: API client + sign-in redirect (`api.ts`), shrinking pictures (`pictures.ts`), WebSocket live updates (`live.ts`), tiny router and
   store, `Dialog`/`Menu` components, `base.css`.
 - Each app has `src/api.ts`, `src/store.ts`, `src/App.tsx` and `src/pages/`.

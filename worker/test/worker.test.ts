@@ -195,6 +195,7 @@ describe('web app routes', () => {
       '/s/': ['/s/', '/s/trends'],
       '/r/': ['/r/', '/r/new', '/r/7', '/r/7/cook', '/r/7/edit'],
       '/b/': ['/b/', '/b/computers'],
+      '/d/': ['/d/', '/d/history'],
     };
     for (const [prefix, paths] of Object.entries(cases))
       for (const path of paths) {
@@ -202,9 +203,11 @@ describe('web app routes', () => {
         expect(res?.headers.get('cache-control'), path).toBe('no-cache');
         expect(asked.pop()).toBe(`${prefix}index.html`);
       }
-    for (const p of ['/c', '/t', '/s', '/r', '/b']) expect((await get(p))?.headers.get('location')).toBe(`${p}/`);
-    expect(await (await get('/sw.js'))?.text()).toContain('registration.unregister()');
-    for (const p of ['/key.json', '/c/abc', '/c/12/x', '/t/x', '/s/foo', '/r/7/x', '/r/abc', '/b/x', '/b/1', '/x/', '/c/assets/missing.js', '/login', '/api/me'])
+    for (const p of ['/c', '/t', '/s', '/r', '/b', '/d']) expect((await get(p))?.headers.get('location')).toBe(`${p}/`);
+    // Today was Health at /h/.
+    for (const [from, to] of [['/h', '/d/'], ['/h/', '/d/'], ['/h/history', '/d/history']]) expect((await get(from))?.headers.get('location')).toBe(to);
+    for (const p of ['/sw.js', '/h/sw.js']) expect(await (await get(p))?.text()).toContain('registration.unregister()');
+    for (const p of ['/key.json', '/c/abc', '/c/12/x', '/t/x', '/s/foo', '/r/7/x', '/r/abc', '/b/x', '/b/1', '/d/x', '/h/x', '/x/', '/c/assets/missing.js', '/login', '/api/me'])
       expect(await get(p), p).toBeNull();
     expect(await get('/', 'POST')).toBeNull();
   });

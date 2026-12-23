@@ -5,13 +5,13 @@ import { DailyPage } from './pages/Daily';
 import { HistoryPage } from './pages/History';
 import { clearError, logout, useStore } from './store';
 
-// The Health app: Daily (/h/), vitamins and the like for everyone in the family, and its History (/h/history).
+// The Today app: Daily (/d/), vitamins and the like for everyone in the family, and its History (/d/history).
 
 export function App() {
   const phase = useStore((s) => s.phase);
   const error = useStore((s) => s.error);
   const connected = useStore((s) => s.connected);
-  const history = usePath() === '/h/history';
+  const history = usePath() === '/d/history';
 
   useEffect(() => {
     if (!error) return;
@@ -23,16 +23,16 @@ export function App() {
   return (
     <div className="page">
       <header className="bar">
-        <h1>Health</h1>
+        <h1>Today</h1>
         <span className="spacer" />
         {!connected && <span className="status">connecting…</span>}
         <Menu items={[{ label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() }]} />
       </header>
       <nav className="tabs">
-        <button className={history ? '' : 'active'} onClick={() => navigate('/h/', true)}>
+        <button className={history ? '' : 'active'} onClick={() => navigate('/d/', true)}>
           Daily
         </button>
-        <button className={history ? 'active' : ''} onClick={() => navigate('/h/history', true)}>
+        <button className={history ? 'active' : ''} onClick={() => navigate('/d/history', true)}>
           History
         </button>
       </nav>
