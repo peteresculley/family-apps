@@ -184,9 +184,19 @@ public class SleepWidget extends AppWidgetProvider {
         row.setViewVisibility(R.id.text, counts ? View.GONE : View.VISIBLE);
         row.setTextViewText(R.id.text, since > 0 ? "24h+" : "–");
         if (counts) {
-            long minutes = (since / MINUTE) % (24 * 60); // UTC time of day
-            row.setString(R.id.clock, "setTimeZone", String.format(Locale.ROOT, "GMT-%02d:%02d", minutes / 60, minutes % 60));
+            row.setString(R.id.clock, "setTimeZone", zone(since));
         }
         return row;
+    }
+
+    /**
+     * The time zone in which it was 0:00 at `since`. Never more than 12 hours from UTC (the date doesn't matter): TextClock
+     * ignores zones over 18 hours away and shows the local time instead.
+     */
+    private static String zone(long since) {
+        long minutes = (since / MINUTE) % (24 * 60); // UTC time of day
+        boolean ahead = minutes > 12 * 60;
+        long offset = ahead ? 24 * 60 - minutes : minutes;
+        return String.format(Locale.ROOT, "GMT%s%02d:%02d", ahead ? "+" : "-", offset / 60, offset % 60);
     }
 }
