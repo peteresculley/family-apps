@@ -57,6 +57,25 @@
             </intent-filter>
         </service>
 
+        <!-- Sleep app only (@bool/sleep_widget): the home screen widget with how long the children have been awake or asleep. -->
+        <receiver
+            android:name=".SleepWidget"
+            android:label="@string/sleep_widget_name"
+            android:enabled="@bool/sleep_widget"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/sleep_widget_info" />
+        </receiver>
+        <service
+            android:name=".SleepWidget$Refresh"
+            android:enabled="@bool/sleep_widget"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -1,8 +1,11 @@
 package family.apps;
 
 import android.app.Notification;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -51,6 +54,26 @@ public class CryListenerService extends NotificationListenerService {
             if (me.equals(ComponentName.unflattenFromString(s))) return true;
         }
         return false;
+    }
+
+    /** Android keeps this service running, so it can also bring the home screen widget up to date when the phone is unlocked. */
+    private final BroadcastReceiver unlocked = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context ctx, Intent intent) {
+            SleepWidget.refresh(ctx, 0, null);
+        }
+    };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        registerReceiver(unlocked, new IntentFilter(Intent.ACTION_USER_PRESENT));
+    }
+
+    @Override
+    public void onDestroy() {
+        unregisterReceiver(unlocked);
+        super.onDestroy();
     }
 
     @Override

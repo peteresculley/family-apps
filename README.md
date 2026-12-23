@@ -85,8 +85,8 @@ For a copy of your own: `npm run admin -- --live backup family.json` (the databa
 
 ## Android apps (and the baby camera)
 
-`mobile/` builds an Android app only for an app that needs something a browser can't do: Sleep (the Tapo baby cameras
-and the crying notifications) and Family (sharing your location in the background). The others are installed as PWAs. The app is a
+`mobile/` builds an Android app only for an app that needs something a browser can't do: Sleep (the Tapo baby cameras,
+the crying notifications, and a home screen widget) and Family (sharing your location in the background). The others are installed as PWAs. The app is a
 thin [Capacitor](https://capacitorjs.com) shell that shows the live web app from your server. Deploying the server
 as usual updates it too. A new APK is only needed when something in `mobile/` changes.
 
@@ -169,6 +169,13 @@ by its address; go2rtc's own API stays private to it.
 - **Windows** (Task Scheduler → Create Task): trigger **At log on**; action: program `node`, arguments
   `laptop-cameras\relay.mjs`, *Start in* this folder; tick *Run whether user is logged on or not* (no console window)
   and, under Settings, *If the task fails, restart every 1 minute*; untick *Stop the task if it runs longer than*.
+
+### Home screen widget (Sleep)
+
+How long each child has been awake (black on white) or asleep (white on black), one above the other, the youngest on top.
+Hold a finger on the home screen → **Widgets** → **Sleep**. Tapping it opens the app. The time counts on by itself; what someone
+else logged shows up within about 15 minutes, or as soon as you unlock the phone if crying alerts are turned on (below).
+Grey numbers mean the server couldn't be reached for over an hour.
 
 ### Crying alerts (Sleep)
 

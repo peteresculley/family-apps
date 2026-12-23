@@ -4,4 +4,6 @@
     <string name="title_activity_main">@string/app_name</string>
     <string name="package_name">family.apps</string>
     <string name="custom_url_scheme">family.apps</string>
+    <string name="sleep_widget_name">Awake / asleep</string>
+    <string name="sleep_widget_description">How long each child has been awake (white) or asleep (black)</string>
 </resources>

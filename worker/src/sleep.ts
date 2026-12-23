@@ -104,6 +104,17 @@ export function registerSleepRoutes(app: App, s: Services) {
 
   app.get('/api/sleep/children', auth, (c) => c.json({ children: listChildren(db) }));
 
+  // Each child now, for the Android app's home screen widget (SleepWidget.java): asleep or awake, since when (null = nothing logged).
+  app.get('/api/sleep/status', auth, (c) => {
+    const last = db.prepare('SELECT start_at, end_at FROM sleeps WHERE child_id = ? ORDER BY end_at IS NULL DESC, end_at DESC LIMIT 1');
+    const children = listChildren(db).map(({ id, name }) => {
+      const s = last.get(id) as { start_at: number; end_at: number | null } | undefined;
+      const asleep = !!s && s.end_at === null;
+      return { id, name, asleep, since: s ? (s.end_at ?? s.start_at) : null };
+    });
+    return c.json({ children });
+  });
+
   app.get(
     '/api/sleep/children/:id/sleeps',
     auth,

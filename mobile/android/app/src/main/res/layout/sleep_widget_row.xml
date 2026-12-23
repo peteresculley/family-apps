@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One child in the sleep widget: a running time (clock), or a fixed text when there is nothing to count. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/row"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
+    android:background="#FFFFFF">
+
+    <TextClock
+        android:id="@+id/clock"
+        style="@style/SleepWidgetTime"
+        android:format12Hour="H'h' mm'm'"
+        android:format24Hour="H'h' mm'm'" />
+
+    <TextView
+        android:id="@+id/text"
+        style="@style/SleepWidgetTime"
+        android:visibility="gone" />
+
+    <!-- Keeps two rows of the same colour apart. (A plain View isn't allowed in a widget.) -->
+    <TextView
+        android:id="@+id/divider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#808080" />
+</FrameLayout>

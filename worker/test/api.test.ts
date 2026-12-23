@@ -546,6 +546,21 @@ describe('sleep', () => {
     return { p, child: res.json().member };
   }
 
+  it('says for the home screen widget who is asleep or awake, and since when', async () => {
+    const { p, child } = await setup();
+    const status = async () => (await app.inject({ url: '/api/sleep/status', headers: p })).json().children;
+    expect(await status()).toEqual([{ id: child.id, name: 'Ada', asleep: false, since: null }]);
+    const t = Date.now();
+    const log = (startAt: number, endAt: number | null) =>
+      app.inject({ method: 'POST', url: `/api/sleep/children/${child.id}/sleeps`, headers: p, payload: { startAt, endAt } });
+    await log(t - 3 * H, t - 2 * H);
+    await log(t - 8 * H, t - 7 * H);
+    expect(await status()).toMatchObject([{ asleep: false, since: t - 2 * H }]);
+    await log(t - H, null);
+    expect(await status()).toMatchObject([{ asleep: true, since: t - H }]);
+    expect((await app.inject({ url: '/api/sleep/status' })).statusCode).toBe(401);
+  });
+
   it('shows every child to every person, but not to bots', async () => {
     const { child } = await setup();
     expect(child).toMatchObject({ name: 'Ada', birthDate: '2025-03-01' });

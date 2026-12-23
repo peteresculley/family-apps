@@ -5,7 +5,7 @@ Durable Object with one SQLite database, one hostname, one set of accounts**. Us
 
 **Design rule: web first, native only when a browser can't do it.** Every app is a PWA. An app gets an Android APK
 only when it needs a feature from outside the browser (today Sleep: Tapo cameras, reading the Tapo app's
-crying notifications; and Family: sharing the phone's location in the background). Don't add an APK (a `mobile/` flavor, `mobile/build.mjs` `APPS`, `worker/src/apks.ts` `APPS`)
+crying notifications, a home screen widget; and Family: sharing the phone's location in the background). Don't add an APK (a `mobile/` flavor, `mobile/build.mjs` `APPS`, `worker/src/apks.ts` `APPS`)
 for convenience, looks or "feels more like an app"; if the web can do it, do it in the web app. Messages and To-do had
 APKs once and were dropped for this reason.
 
@@ -170,6 +170,10 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
   reads the Tapo app's crying notifications and POSTs them to `/api/sleep/cries` with the person's cry token. The two camera addresses are stored on the
   server (`/api/devices/cameras`, set in the Family app; not available to OAuth/MCP, with the Tapo hash) and cached in localStorage. The web side detects the app via `web/shared/native.ts`;
   keep plugin method signatures stable, since installed APKs only change when someone reinstalls.
+- `SleepWidget` (Sleep flavor only, via `@bool/sleep_widget`): home screen widget, a row per child, youngest on top, white =
+  awake, black = asleep. Asks `GET /api/sleep/status` with the WebView's Access cookie: every 15 min (JobScheduler), on
+  leaving the app, and on unlocking the phone if `CryListenerService` runs. The minutes count by themselves: a `TextClock` in
+  a made-up time zone in which the child fell asleep or woke up at 0:00.
 - Location sharing (Family flavor only) is in `android/app/src/location/` (Java, its own manifest with the location
   permissions, Play services location, Firebase Messaging, WorkManager; added to the `family` source set in
   `build.gradle`, so Sleep has none of it; `MainActivity` registers `LocationPlugin` by name when it exists). `Tracker`:
