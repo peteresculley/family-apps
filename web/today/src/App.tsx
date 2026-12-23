@@ -5,7 +5,7 @@ import { DailyPage } from './pages/Daily';
 import { HistoryPage } from './pages/History';
 import { clearError, logout, useStore } from './store';
 
-// The Today app: Daily (/d/), vitamins and the like for everyone in the family, and its History (/d/history).
+// The Today app: Today (/d/), vitamins and the like for everyone in the family, and its History (/d/history).
 
 export function App() {
   const phase = useStore((s) => s.phase);
@@ -30,7 +30,7 @@ export function App() {
       </header>
       <nav className="tabs">
         <button className={history ? '' : 'active'} onClick={() => navigate('/d/', true)}>
-          Daily
+          Today
         </button>
         <button className={history ? 'active' : ''} onClick={() => navigate('/d/history', true)}>
           History

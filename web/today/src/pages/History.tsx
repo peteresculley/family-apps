@@ -46,7 +46,7 @@ export function HistoryPage() {
       </div>
       {history && history.days.length === range && (
         <>
-          {history.items.length === 0 && <p className="hint">Nothing yet: check things off on the Daily tab and how it went shows up here.</p>}
+          {history.items.length === 0 && <p className="hint">Nothing yet: check things off on the Today tab and how it went shows up here.</p>}
           {order.map((m) => {
             const items = history.items.filter((i) => i.memberId === m.id);
             if (!items.length) return null;

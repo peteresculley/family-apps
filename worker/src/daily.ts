@@ -4,7 +4,7 @@ import { notFound, readBody, type App, type Services } from './http.js';
 import { HttpError, now, personIds } from './store.js';
 import { fromLocal, localDate, localParts } from '../../server/src/localTime.js';
 
-// The Today app's Daily tab: things each family member does every day (vitamins, exercise), checked off by anyone.
+// The Today app's Today tab: things each family member does every day (vitamins, exercise), checked off by anyone.
 // A check belongs to a local date, so each day starts with a fresh list and the old days stay as the record.
 // Removing an item archives it (archived_at) so its record stays. Everyone sees and changes everything; AI
 // assistants may read, add, rename and check off, but not remove.

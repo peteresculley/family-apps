@@ -23,7 +23,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 | EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
 | Buttons | `/b/` (`/b/computers`) | `web/buttons/` | `buttons.ts` (+ helper `laptop-buttons/agent.mjs`) | `button_machines`, `buttons`, `button_runs` |
 | Family | `/f/` = people, `/f/map` (this phone `/f/map/phone`), `/f/devices` (a light's history `/f/devices/<id>`) | `web/family/` | `family.ts`, `devices.ts` (+ helper `laptop-iot/agent.mjs`), `location.ts`, `fcm.ts` | `family_members`, `cameras`, `iot_hubs`, `iot_devices`, `iot_events`, `iot_commands`, `location_people`, `location_latest` |
-| Today | `/d/` = Daily, `/d/history` (was Health at `/h/`, which redirects) | `web/today/` | `daily.ts` | `daily_items`, `daily_checks` |
+| Today | `/d/` = Today, `/d/history` (was Health at `/h/`, which redirects) | `web/today/` | `daily.ts` | `daily_items`, `daily_checks` |
 
 ### Server (`worker/src/`, Cloudflare Worker + Durable Object, Hono)
 - `index.ts` is the Worker: pages of the web apps (`sites.ts`), everything else goes to the one Durable Object (`server.ts`,
@@ -114,7 +114,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   which sends the other phones an FCM push `{type: 'refresh'}` (also `pause`/`resume`), at most once a minute each;
   pushes never carry a location. `fcm.ts` sends FCM HTTP v1 with the `FCM_SERVICE_ACCOUNT` secret (null without it;
   the tests make up one in `vitest.config.ts` and play Google in `location.test.ts`).
-- `daily.ts`: the Today app's Daily tab. Items belong to a family member (`daily_items.member_id`, deleted with them);
+- `daily.ts`: the Today app's Today tab. Items belong to a family member (`daily_items.member_id`, deleted with them);
   a check is one row per item per local date (`daily_checks`), so each day starts fresh at local midnight with no job
   to run, and the old days are the record. Removing an item archives it (`archived_at`) to keep its record. The page
   reloads at `nextDayAt`. `GET /api/daily/history?days=` (History tab, `web/today/src/stats.ts`) includes removed
