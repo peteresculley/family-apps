@@ -4,7 +4,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:description="@string/sleep_widget_description"
     android:initialLayout="@layout/sleep_widget"
-    android:minHeight="110dp"
+    android:minHeight="40dp"
     android:minResizeHeight="40dp"
     android:minResizeWidth="40dp"
     android:minWidth="110dp"
@@ -12,7 +12,7 @@
     android:previewLayout="@layout/sleep_widget_preview"
     android:resizeMode="horizontal|vertical"
     android:targetCellWidth="2"
-    android:targetCellHeight="2"
+    android:targetCellHeight="1"
     android:updatePeriodMillis="0"
     android:widgetCategory="home_screen"
     tools:targetApi="31" />
