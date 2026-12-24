@@ -22,7 +22,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 | Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts`, `cries.ts`, `wakeLight.ts` | `sleeps`, `cries`, `cry_tokens` (children: `family_members`, + wake light columns) |
 | EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
 | Buttons | `/b/` (`/b/computers`) | `web/buttons/` | `buttons.ts` (+ helper `laptop-buttons/agent.mjs`) | `button_machines`, `buttons`, `button_runs` |
-| Family | `/f/` = people, `/f/map` (this phone `/f/map/phone`), `/f/devices` (a light's history `/f/devices/<id>`) | `web/family/` | `family.ts`, `devices.ts` (+ helper `laptop-iot/agent.mjs`), `location.ts`, `fcm.ts` | `family_members`, `cameras`, `iot_hubs`, `iot_devices`, `iot_events`, `iot_commands`, `location_people`, `location_latest` |
+| Family | `/f/` = Music, `/f/map` (this phone `/f/map/phone`), `/f/people`, `/f/devices` (a light's history `/f/devices/<id>`) | `web/family/` | `music.ts` (+ helper `laptop-music/agent.mjs`), `family.ts`, `devices.ts` (+ helper `laptop-iot/agent.mjs`), `location.ts`, `fcm.ts` | `family_members`, `cameras`, `iot_hubs`, `iot_devices`, `iot_events`, `iot_commands`, `location_people`, `location_latest`, `music_players` |
 | Today | `/d/` = Today, `/d/history` (was Health at `/h/`, which redirects) | `web/today/` | `daily.ts` | `daily_items`, `daily_checks` |
 
 ### Server (`worker/src/`, Cloudflare Worker + Durable Object, Hono)
@@ -103,6 +103,16 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   `set_light`, `light_history`), hubs and cameras are not. The Tapo account and bulb addresses never reach the
   server: the Devices page posts them to the helper's local port (`/tapo`), like the token (`/setup`); same Origin/Host
   checks as the Buttons helper (port 47812). `laptop-iot/tapo.mjs` is the Tapo local KLAP protocol.
+- `music.ts`: the Family app's Music tab. A player (`music_players`) is a computer running `laptop-music/agent.mjs`
+  (`npm run music`, Linux), which connects out to the WebSocket `/api/music/agent` (tag `music`) with its token
+  (`pmm_…`, valid nowhere else) and reports its `songs` (names and made-up ids, never files or paths) and `state` when
+  they change; the seconds are counted from `state_at`, not reported. The server only ever sends `{type:'do', cmdId,
+  action}` with play (a song id + queue of ids)/pause/resume/next/previous/seek/volume, and waits up to 10 s for `done`;
+  the helper re-checks everything. Keep it that way. The queue lives in the helper. **It plays only on the computer's own
+  speakers** (`speakers()`: the PCI sound card's speaker port, never the default output): it switches the port back from
+  headphones, moves the stream back, and pauses with an error when they are gone. ffmpeg decodes into `pacat` (ffmpeg's
+  own Pulse output cuts off the end of songs). Volume is the speakers' volume. People only, no MCP tools. Its local
+  setup port is 47813, with the same Origin/Host checks as the Buttons helper.
 - `location.ts`: the Family app's Map, location sharing between the people in `location_people`, who are added
   only with `npm run admin -- location-allow` (never from the apps). Every route checks that list; `requireHuman`, so
   no bots or AI assistants, and deliberately **no MCP tools**. `location_latest` holds only each person's latest
@@ -133,8 +143,8 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   `scripts/admin.mjs` (`npm run admin`; `--live` for the real site, settings in `worker/.admin.env`).
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.
 - Tests: `worker/test/` (vitest in the Workers runtime; `harness.ts` has the fakes for everything on the internet), and
-  `helper.node.test.ts`, which runs the real Buttons and home devices helpers (the latter against a fake Tapo bulb)
-  against a local copy. Family and Devices tests are in `family.test.ts`, Today's in `daily.test.ts`. Run with `npm test` from the root.
+  `helper.node.test.ts`, which runs the real Buttons, home devices (against a fake Tapo bulb) and music helpers (with fake sound programs)
+  against a local copy. Family and Devices tests are in `family.test.ts`, Music's in `music.test.ts`, Today's in `daily.test.ts`. Run with `npm test` from the root.
 
 ### Old server (`server/`)
 Not used any more; it goes away once the move to Cloudflare has settled. Until then `recipeText.ts`, `sleepDays.ts`,

@@ -12,6 +12,7 @@ import type { AppEnv, Services } from './http.js';
 import { Hub } from './hub.js';
 import { registerLocationRoutes } from './location.js';
 import { registerMcp } from './mcp.js';
+import { registerMusicRoutes } from './music.js';
 import { registerOAuthRoutes } from './oauth.js';
 import { registerRecipeRoutes } from './recipes.js';
 import { registerRoutes } from './routes.js';
@@ -25,7 +26,7 @@ import { recordUnknownRoute } from './unknownRoutes.js';
 import { registerUploadRoutes } from './uploads.js';
 import { registerWakeLightRoutes } from './wakeLight.js';
 
-/** Every route that isn't a static file, plus what server.ts drives: timed jobs and the helpers' sockets (Buttons, home devices). */
+/** Every route that isn't a static file, plus what server.ts drives: timed jobs and the helpers' sockets (Buttons, home devices, music). */
 export function buildApp(s: Services) {
   const app = new Hono<AppEnv>();
 
@@ -56,6 +57,7 @@ export function buildApp(s: Services) {
   registerRecipeRoutes(app, s);
   registerDailyRoutes(app, s);
   registerLocationRoutes(app, s);
+  const music = registerMusicRoutes(app, s);
   const buttons = registerButtonRoutes(app, s);
   const wakeLight = registerWakeLightRoutes(app, s, devices);
   registerUploadRoutes(app, s);
@@ -73,5 +75,5 @@ export function buildApp(s: Services) {
     return s.hub.accept({ userId: r.user.id, method: r.method, expiresAt: r.expiresAt });
   });
 
-  return { app, buttons, devices, repeats, wakeLight };
+  return { app, buttons, devices, music, repeats, wakeLight };
 }

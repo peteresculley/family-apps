@@ -5,7 +5,7 @@
 //   /s/   sleep, with /s/trends
 //   /r/   recipes (EatWell), with /r/<id>, /r/<id>/cook, /r/<id>/edit and /r/new
 //   /b/   buttons that run scripts on a person's computer, with /b/computers
-//   /f/   family: the people at /f/, home devices at /f/devices (a light's history at /f/devices/<id>), the Map at
+//   /f/   family: music at /f/, the people at /f/people, home devices at /f/devices (a light's history at /f/devices/<id>), the Map at
 //         /f/map (this phone's sharing at /f/map/phone)
 //   /d/   today: the daily list (vitamins, exercise) at /d/, its history and statistics at /d/history
 //         (it was called Health, at /h/, which now leads here)
@@ -22,7 +22,7 @@ const APPS = [
   { prefix: '/s/', clientRoutes: /^\/s\/(trends)?$/ },
   { prefix: '/r/', clientRoutes: /^\/r\/(new|\d+(\/(cook|edit))?)?$/ },
   { prefix: '/b/', clientRoutes: /^\/b\/(computers)?$/ },
-  { prefix: '/f/', clientRoutes: /^\/f\/(devices(\/\d+)?|map(\/phone)?)?$/ },
+  { prefix: '/f/', clientRoutes: /^\/f\/(people|devices(\/\d+)?|map(\/phone)?)?$/ },
   { prefix: '/d/', clientRoutes: /^\/d\/(history)?$/ },
 ];
 

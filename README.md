@@ -11,7 +11,7 @@ Each installs on Android as its own PWA and works in any laptop browser.
 | `/s/` | **Sleep**: log when each child falls asleep and wakes up, with daily totals, night vs naps, average bedtime / wake-up, average wake window and charts over 7, 14 or 30 days (`/s/trends`). Every person sees every child; the children are the ones in Family |
 | `/r/` | **EatWell**: the family recipes, mostly saved by Claude or ChatGPT ("add this recipe to EatWell"). Search by title, ingredient or tag; each recipe records who added it. Steps reference ingredients as `{{key}}`, so they show their own amounts, scaled to the servings you pick. **Cook** shows one big step at a time and keeps the screen on. **Add to shopping list** puts the ingredients on the To-do shopping list at the chosen servings. Every edit keeps the previous version (**History** in the recipe menu, with Restore). Pictures are stored on the server (from a link an assistant passes, or a photo you add), and recipes and pictures stay readable offline. Recipes can only be deleted in the app, not by an assistant |
 | `/b/` | **Buttons**: big buttons on your phone that run scripts on your own computer (below). Each has a name, icon and colour, can ask before running, and shows how its last run went and what the script printed. Yours only, unless you share one: then everyone can see and press it, and only you can change it. Computers and their scripts at `/b/computers` |
-| `/f/` | **Family**: the family's people, each with their relationship (Sleep tracks the ones marked "Our child"; anyone can be linked to their sign-in). **Map** (`/f/map`, only for the people who share their location, below): where each of them is, as their phone last said. **Devices** (`/f/devices`): the smart lights at home (on/off, brightness, colour, for everyone) with each light's history at `/f/devices/<id>`, the two baby cameras' addresses, and the computer at home that watches the devices (below) |
+| `/f/` | **Family**, in four tabs. **Music** (`/f/`): pick a device, then play its songs, with the place in the song and the volume; several devices can play at once (below). **Family** (`/f/people`): the family's people, each with their relationship (Sleep tracks the ones marked "Our child"; anyone can be linked to their sign-in). **Map** (`/f/map`, only for the people who share their location, below): where each of them is, as their phone last said. **Devices** (`/f/devices`): the smart lights at home (on/off, brightness, colour, for everyone) with each light's history at `/f/devices/<id>`, the two baby cameras' addresses, and the computer at home that watches the devices (below) |
 | `/d/` | **Today**, the daily tasks. **Today** tab (`/d/`): what each person in Family takes or does every day (vitamins, exercise), amount and all in one line. Everyone sees and checks off everyone's; checked items stay ticked until midnight, when the list starts fresh. Each item shows the last 7 days as dots, and removing an item keeps its record. **History** (`/d/history`): over 7, 30 or 90 days, each person's share done, a calendar of the days (green: all done, red: none) and per item its rate, current streak and best streak |
 
 Cloudflare Access signs people in (e.g. with Google), once for all the apps; who you are here goes by your email. An app
@@ -61,6 +61,7 @@ It is meant to fit the free plan. `server/` is the old Node server, kept only un
    /api/location/report                                        the Family Android app's location reports
    /api/buttons/agent                                          the Buttons helper
    /api/devices/agent                                          the home devices helper
+   /api/music/agent                                            the music helper
    /api/admin/*                                                npm run admin
    /api/health   /favicon.svg   /*/favicon.svg   /*/manifest.webmanifest   /*/icon-*.png   /*/apple-touch-icon.png
    ```
@@ -298,6 +299,23 @@ to on/off, this brightness, this colour"; the helper checks both again, so nothi
 computer has its own token (`pmi_…`); **Disconnect** in its menu cuts it off. Its local port answers only the site's
 pages, like the Buttons helper's.
 
+### Music (Family)
+
+A computer plays the songs in its music folder, and everyone controls it from their phone. For now that is a Linux
+computer with PulseAudio or PipeWire; it needs `ffmpeg` and `pulseaudio-utils`.
+
+1. On that computer, in its checkout of this repo (Node 22): `npm run music -- --install`. It asks for the site's address
+   (unless `mobile/.env` has it) and installs the helper as a service (`journalctl --user -u family-music -f` for its
+   log, `systemctl --user disable --now family-music` to stop).
+2. On that computer, open **Family → Music → Connect this computer**.
+
+It uses `~/music` or `~/Music` with its subfolders (`MUSIC_DIR` in `laptop-music/.env` for another one), and notices new
+songs within a minute. The sound always comes from the computer's own speakers, even with headphones or a headset
+connected; if they aren't there, it pauses. Tapping a song plays it and then the rest of the list as shown (so search
+first to play only those). The volume is that of the computer's speakers. The songs themselves never leave the computer:
+the site knows their names, and can only ask for one of them to be played, paused, skipped, and so on. For signed-in
+people only, not AI assistants.
+
 ### Wake light (Sleep + Family)
 
 A light in the child's room that turns light blue when a nap has lasted long enough, to show they can get up. In
@@ -365,13 +383,14 @@ web/todo/      React + Vite PWA: shopping list + to-do lists
 web/sleep/     React + Vite PWA: sleep tracking
 web/recipes/   React + Vite PWA: EatWell recipes
 web/buttons/   React + Vite PWA: buttons that run scripts on a computer
-web/family/    React + Vite PWA: the family list, the map (location sharing) and the devices at home
+web/family/    React + Vite PWA: music, the family list, the map (location sharing) and the devices at home
 web/today/     React + Vite PWA: daily tasks (exercise, vitamins) and their history
 web/shared/    API client, live updates, dialogs, base styles and Vite config used by the apps
 mobile/        Android apps: Capacitor shells around the web apps, plus the Tapo camera player and location sharing
 laptop-cameras/  camera relay (go2rtc) so a computer's browser can watch the cameras: npm run cameras
 laptop-buttons/  the helper that runs a computer's scripts for the Buttons app: npm run buttons
 laptop-iot/      the helper that watches and controls the home's smart lights for the Family app: npm run iot
+laptop-music/    the helper that plays a computer's songs for the Family app: npm run music
 deploy/   deploy script (the rest belongs to the old server)
 examples/ echo bot
 ```

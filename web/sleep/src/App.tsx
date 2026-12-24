@@ -15,7 +15,7 @@ import { WakeLightDialog } from './pages/WakeLightDialog';
 import { clearError, logout, selectChild, useStore } from './store';
 
 /** Children and cameras are set up in the Family app. */
-const FAMILY = '/f/';
+const FAMILY = '/f/people';
 const DEVICES = '/f/devices';
 
 export function App() {

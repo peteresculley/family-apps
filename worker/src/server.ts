@@ -71,6 +71,7 @@ export class FamilyServer extends DurableObject<Env> {
     const tags = this.ctx.getTags(ws);
     if (tags.includes('agent')) this.parts.buttons.onMessage(ws, data);
     else if (tags.includes('iot')) this.parts.devices.onMessage(ws, data);
+    else if (tags.includes('music')) this.parts.music.onMessage(ws, data);
     else return;
     await this.schedule();
   }
@@ -84,6 +85,7 @@ export class FamilyServer extends DurableObject<Env> {
     const tags = this.ctx.getTags(ws);
     if (tags.includes('agent')) this.parts.buttons.onClose(ws);
     else if (tags.includes('iot')) this.parts.devices.onClose(ws);
+    else if (tags.includes('music')) this.parts.music.onClose(ws);
     else return;
     await this.schedule();
   }
@@ -99,6 +101,7 @@ export class FamilyServer extends DurableObject<Env> {
       'sign-ins': () => this.services.hub.closeExpired(t),
       buttons: () => this.parts.buttons.tick(t),
       devices: () => this.parts.devices.tick(t),
+      music: () => this.parts.music.tick(t),
       'wake light': () => this.parts.wakeLight.tick(t),
       daily: () => this.daily(t),
     };
@@ -130,7 +133,7 @@ export class FamilyServer extends DurableObject<Env> {
       // A failed daily run is tried again in a while, not only tomorrow.
       const midnight = fromLocal(p.year, p.month, p.day + 1, 0, 0, 2, this.services.tz);
       const daily = this.db.getMeta('daily') === localDate(t, this.services.tz) ? midnight : t + 60_000;
-      at = Math.min(daily, this.services.hub.nextExpiry(), this.parts.buttons.next(), this.parts.devices.next(), this.parts.wakeLight.next(t));
+      at = Math.min(daily, this.services.hub.nextExpiry(), this.parts.buttons.next(), this.parts.devices.next(), this.parts.music.next(), this.parts.wakeLight.next(t));
     }
     if (at === this.alarmAt) return;
     this.alarmAt = at;

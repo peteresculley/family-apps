@@ -29,6 +29,7 @@
     "cameras": "node laptop-cameras/relay.mjs",
     "buttons": "node laptop-buttons/agent.mjs",
     "iot": "node laptop-iot/agent.mjs",
+    "music": "node laptop-music/agent.mjs",
     "old:build": "npm run build -w server",
     "old:test": "npm test -w server",
     "old:start": "npm start -w server"

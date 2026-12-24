@@ -92,6 +92,41 @@ export type LocationView =
   | { allowed: false }
   | { allowed: true; now: number; people: PersonLocation[]; myPhone: { createdAt: number; lastUsedAt: number | null } | null };
 
+export interface Song {
+  id: string;
+  title: string;
+  artist: string;
+  /** Where it is in the device's music folder, '' at the top. */
+  folder: string;
+  /** Seconds; 0 when unknown. */
+  duration: number;
+}
+
+/** A device that plays its own songs (worker/src/music.ts). */
+export interface Player {
+  id: number;
+  name: string;
+  online: boolean;
+  lastSeenAt: number | null;
+  songs: number;
+  /** When its songs last changed. */
+  songsAt: number | null;
+  /** The song playing or paused. */
+  song: Song | null;
+  playing: boolean;
+  /** Seconds into the song when the server answered. */
+  position: number;
+  /** 0–100 */
+  volume: number | null;
+  error: string | null;
+}
+
+export type PlayerCommand =
+  | { action: 'play'; song: string; queue: string[] }
+  | { action: 'pause' | 'resume' | 'next' | 'previous' }
+  | { action: 'seek'; position: number }
+  | { action: 'volume'; volume: number };
+
 export const api = {
   ...authApi,
   members: () => request<{ members: Member[] }>('GET', '/api/family/members'),
@@ -112,6 +147,13 @@ export const api = {
   renameHub: (id: number, name: string) => request<{ hub: Hub }>('PATCH', `/api/devices/hubs/${id}`, { name }),
   newHubToken: (id: number) => request<{ hub: Hub; token: string }>('POST', `/api/devices/hubs/${id}/token`),
   removeHub: (id: number) => request('DELETE', `/api/devices/hubs/${id}`),
+  players: () => request<{ players: Player[] }>('GET', '/api/music/players'),
+  songs: (id: number) => request<{ songs: Song[]; songsAt: number | null }>('GET', `/api/music/players/${id}/songs`),
+  control: (id: number, command: PlayerCommand) => request<{ player: Player }>('POST', `/api/music/players/${id}/do`, command),
+  addPlayer: (name: string) => request<{ player: Player; token: string }>('POST', '/api/music/players', { name }),
+  renamePlayer: (id: number, name: string) => request<{ player: Player }>('PATCH', `/api/music/players/${id}`, { name }),
+  newPlayerToken: (id: number) => request<{ player: Player; token: string }>('POST', `/api/music/players/${id}/token`),
+  removePlayer: (id: number) => request('DELETE', `/api/music/players/${id}`),
   location: () => request<LocationView>('GET', '/api/location'),
   pauseLocation: (paused: boolean) => request<{ people: PersonLocation[] }>('POST', '/api/location/pause', { paused }),
   refreshLocation: () => request<{ asked: number }>('POST', '/api/location/refresh'),

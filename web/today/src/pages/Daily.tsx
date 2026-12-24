@@ -24,7 +24,7 @@ export function DailyPage() {
       <p className="today">{new Date(`${daily.today}T12:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</p>
       {members.length === 0 ? (
         <p className="hint">
-          Add the family in the <a href="/f/">Family app</a> first, then add each person's daily vitamins here.
+          Add the family in the <a href="/f/people">Family app</a> first, then add each person's daily vitamins here.
         </p>
       ) : (
         groups.length === 0 && <p className="hint">Add the vitamins (or anything else) someone takes every day. Everyone sees and checks off everyone's.</p>

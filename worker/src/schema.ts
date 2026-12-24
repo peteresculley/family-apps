@@ -438,6 +438,22 @@ export const MIGRATIONS: string[] = [
     contact_at INTEGER NOT NULL
   );
   `,
+  `
+  -- The Family app's Music (music.ts): the computers that play music, with the songs each has (JSON, as its helper
+  -- reported them) and what it was doing (JSON) at state_at.
+  CREATE TABLE music_players (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL,
+    last_seen_at INTEGER,
+    songs TEXT NOT NULL DEFAULT '[]',
+    songs_at INTEGER,
+    state TEXT,
+    state_at INTEGER
+  );
+  `,
 ];
 
 /**
@@ -453,4 +469,5 @@ export const TABLES = [
   'recipes', 'recipe_versions',
   'daily_items', 'daily_checks',
   'location_people',
+  'music_players',
 ];

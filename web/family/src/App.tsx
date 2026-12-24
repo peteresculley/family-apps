@@ -5,11 +5,12 @@ import { Devices } from './pages/Devices';
 import { FamilyList } from './pages/FamilyList';
 import { LightHistory } from './pages/LightHistory';
 import { MapPage } from './pages/MapPage';
+import { MusicPage } from './pages/MusicPage';
 import { PhonePage } from './pages/PhonePage';
 import { clearError, logout, useStore } from './store';
 
-// The family at /f/, the devices at home at /f/devices, and a light's history at /f/devices/<id>. For the people who
-// share their location: the Map at /f/map, and setting up sharing from this phone at /f/map/phone.
+// Music at /f/, the family at /f/people, the devices at home at /f/devices, and a light's history at /f/devices/<id>. For
+// the people who share their location: the Map at /f/map, and setting up sharing from this phone at /f/map/phone.
 
 export function App() {
   const phase = useStore((s) => s.phase);
@@ -26,7 +27,7 @@ export function App() {
 
   if (phase === 'loading') return <div className="splash" />;
   const history = path.match(/^\/f\/devices\/(\d+)$/);
-  const tab = path === '/f/devices' ? 'devices' : path === '/f/map' && mapAllowed ? 'map' : 'family';
+  const tab = path === '/f/devices' ? 'devices' : path === '/f/map' && mapAllowed ? 'map' : path === '/f/people' ? 'family' : 'music';
   const tabButton = (name: typeof tab, label: string, to: string) => (
     <button className={tab === name ? 'active' : ''} onClick={() => navigate(to, true)}>
       {label}
@@ -47,11 +48,12 @@ export function App() {
             <Menu items={[{ label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() }]} />
           </header>
           <nav className="tabs">
-            {tabButton('family', 'Family', '/f/')}
+            {tabButton('music', 'Music', '/f/')}
             {mapAllowed && tabButton('map', 'Map', '/f/map')}
+            {tabButton('family', 'Family', '/f/people')}
             {tabButton('devices', 'Devices', '/f/devices')}
           </nav>
-          {tab === 'devices' ? <Devices /> : tab === 'map' ? <MapPage /> : <FamilyList />}
+          {tab === 'devices' ? <Devices /> : tab === 'map' ? <MapPage /> : tab === 'family' ? <FamilyList /> : <MusicPage />}
         </>
       )}
       {error && (

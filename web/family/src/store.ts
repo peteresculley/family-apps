@@ -1,7 +1,7 @@
 import { ApiError, goToLogin, signOut, type User } from '../../shared/api';
 import { startLive } from '../../shared/live';
 import { createStore } from '../../shared/store';
-import { api, type Camera, type CameraSetup, type Hub, type Light, type LightChange, type LocationView, type Member, type MemberFields } from './api';
+import { api, type Camera, type CameraSetup, type Hub, type Light, type LightChange, type LocationView, type Member, type MemberFields, type Player, type PlayerCommand } from './api';
 import { keepReportAddress, locationPlugin } from './phone';
 
 interface State {
@@ -19,6 +19,9 @@ interface State {
   busy: number[];
   /** The Map; { allowed: false } for people who don't share locations (no Map tab). */
   location: LocationView | null;
+  /** The devices that play music, as they were at playersAt (performance.now()), from which the seconds count on. */
+  players: Player[];
+  playersAt: number;
   connected: boolean;
   error: string | null;
 }
@@ -34,6 +37,8 @@ export const store = createStore<State>({
   tapoSet: false,
   busy: [],
   location: null,
+  players: [],
+  playersAt: 0,
   connected: false,
   error: null,
 });
@@ -45,7 +50,7 @@ let stopLive: (() => void) | null = null;
 export async function boot() {
   try {
     const { user } = await api.me();
-    const [{ users }] = await Promise.all([api.users(), loadMembers(), loadDevices(), loadCameras(), loadLocation()]);
+    const [{ users }] = await Promise.all([api.users(), loadMembers(), loadDevices(), loadCameras(), loadLocation(), loadPlayers()]);
     void keepReportAddress();
     set({ phase: 'ready', me: user, people: users.filter((u) => !u.isBot) });
     stopLive?.();
@@ -54,9 +59,10 @@ export async function boot() {
         if (evt.type === 'family.changed') void loadMembers().catch(() => {});
         if (evt.type === 'devices.changed') void loadDevices().catch(() => {});
         if (evt.type === 'cameras.changed') void loadCameras().catch(() => {});
+        if (evt.type === 'music.changed') void loadPlayers().catch(() => {});
         if (evt.type === 'location.changed') void loadLocation().catch(() => {});
       },
-      onReconnect: () => void Promise.all([loadMembers(), loadDevices(), loadCameras(), loadLocation()]).catch(() => {}),
+      onReconnect: () => void Promise.all([loadMembers(), loadDevices(), loadCameras(), loadLocation(), loadPlayers()]).catch(() => {}),
       onStatus: (connected) => set({ connected }),
       onUnauthorized: () => void boot(),
     });
@@ -90,6 +96,24 @@ export async function loadCameras() {
 
 export async function loadLocation() {
   set({ location: await api.location() });
+}
+
+let playersAsked = 0;
+export async function loadPlayers() {
+  const n = ++playersAsked;
+  const { players } = await api.players();
+  // Several can be on their way at once; only the latest one asked for counts.
+  if (n === playersAsked) set({ players, playersAt: performance.now() });
+}
+
+/** Has a music device do something; what it does then comes back at once, and to everyone else as an event. */
+export async function control(id: number, command: PlayerCommand) {
+  try {
+    await api.control(id, command);
+  } catch (e) {
+    showError(e);
+  }
+  await loadPlayers().catch(() => {});
 }
 
 /** Pauses or resumes sharing my location, on the server (which tells my phone) and on this phone at once. */

@@ -270,3 +270,110 @@ describe('home devices', () => {
     }
   });
 });
+
+// The helper is for Linux. Its programs (pactl, ffprobe, ffmpeg, pacat) are played by scripts, so no sound is needed or made.
+describe.skipIf(process.platform !== 'linux')('music', () => {
+  it('works with the real helper (laptop-music/agent.mjs): plays its songs, only on the speakers', async () => {
+    const port = await freePort();
+    const helperPort = await freePort();
+    const site = `http://127.0.0.1:${port}`;
+    const api = async (method: string, url: string, body?: object) =>
+      (await fetch(site + url, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) })).json() as any;
+    const stop = await startSite(port);
+
+    const music = path.join(dir, 'music');
+    fs.mkdirSync(path.join(music, 'Rock'), { recursive: true });
+    for (const f of ['Rock/one.mp3', 'Rock/two.flac', 'three.ogg', 'cover.jpg', '.hidden.mp3']) fs.writeFileSync(path.join(music, f), 'x');
+    // Speakers with headphones plugged in, and a USB headset that everything else goes to.
+    const sound = path.join(dir, 'sound.json');
+    const port_ = (name: string, type: string) => ({ name, type });
+    const usual = {
+      sinks: [
+        { index: 3, name: 'usb-headset', mute: false, volume: { l: { value_percent: '30%' } }, properties: { 'device.bus': 'usb' }, ports: [port_('analog-output-speaker', 'Speaker')], active_port: 'analog-output-speaker' },
+        { index: 2, name: 'built-in', mute: true, volume: { l: { value_percent: '70%' } }, properties: { 'device.bus': 'pci' }, ports: [port_('analog-output-speaker', 'Speaker'), port_('analog-output-headphones', 'Headphones')], active_port: 'analog-output-headphones' },
+      ],
+      inputs: [] as any[],
+    };
+    const save = (s: object) => { fs.writeFileSync(`${sound}.new`, JSON.stringify(s)); fs.renameSync(`${sound}.new`, sound); };
+    const load = () => JSON.parse(fs.readFileSync(sound, 'utf8'));
+    save(usual);
+    const bin = path.join(dir, 'bin');
+    fs.mkdirSync(bin);
+    const program = (name: string, code: string) =>
+      fs.writeFileSync(path.join(bin, name), `#!${process.execPath}\nconst fs = require('fs'), file = ${JSON.stringify(sound)}, a = process.argv.slice(2);\nconst s = JSON.parse(fs.readFileSync(file));\nconst save = () => { fs.writeFileSync(file + process.pid, JSON.stringify(s)); fs.renameSync(file + process.pid, file); };\n${code}`, { mode: 0o755 });
+    program('pactl', `
+      if (a[0] === '-f') return console.log(JSON.stringify(a[3] === 'sinks' ? s.sinks : s.inputs));
+      const sink = s.sinks.find((x) => x.name === (a[0] === 'move-sink-input' ? a[2] : a[1]));
+      if (a[0] === 'set-sink-port') sink.active_port = a[2];
+      if (a[0] === 'set-sink-mute') sink.mute = a[2] === '1';
+      if (a[0] === 'set-sink-volume') sink.volume.l.value_percent = a[2];
+      if (a[0] === 'move-sink-input') s.inputs.find((i) => i.index === Number(a[1])).sink = sink.index;
+      save();`);
+    program('ffprobe', `console.log(JSON.stringify({ format: { duration: '100.0', tags: a.at(-1).includes('one') ? { title: 'First', artist: 'Ann' } : {} } }));`);
+    program('ffmpeg', `console.log(JSON.stringify({ song: a[a.indexOf('-i') + 1], from: Number(a[a.indexOf('-ss') + 1]) }));`);
+    // Plays until killed, or a moment when the song is nearly over.
+    program('pacat', `
+      process.stdin.once('data', (d) => {
+        const sound = JSON.parse(d);
+        const device = a.find((x) => x.startsWith('--device=')).slice(9);
+        s.inputs = [{ index: process.pid, sink: s.sinks.find((x) => x.name === device).index, ...sound, properties: { 'application.process.id': String(process.pid) } }];
+        save();
+        setTimeout(() => process.exit(0), sound.from > 90 ? 300 : 60000);
+      });`);
+
+    const envFile = path.join(dir, 'music.env');
+    fs.writeFileSync(envFile, `SITE=${site}\n`);
+    const env: NodeJS.ProcessEnv = { ...process.env, MUSIC_ENV: envFile, MUSIC_PORT: String(helperPort), MUSIC_POLL_MS: '200', MUSIC_DIR: music, PATH: `${bin}:${process.env.PATH}` };
+    for (const k of ['SITE', 'MUSIC_TOKEN', 'MUSIC_SINK']) delete env[k];
+    const helper = spawn(process.execPath, [path.join(root, '../laptop-music/agent.mjs')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const local = localTo(helperPort);
+    try {
+      await expect.poll(() => local('GET', '/', { origin: site }).then((r) => r.body?.state).catch(() => null)).toBe('waiting');
+      const { player, token } = await api('POST', '/api/music/players', { name: 'Laptop' });
+      expect((await local('POST', '/setup', { origin: 'https://evil.example', body: { token } })).status).toBe(403);
+      expect((await local('GET', '/')).status).toBe(403);
+      expect((await local('POST', '/setup', { origin: site, body: { token } })).body).toMatchObject({ app: 'family-music', state: 'connected', player: { id: player.id } });
+      expect(fs.readFileSync(envFile, 'utf8')).toBe(`SITE=${site}\nMUSIC_TOKEN=${token}\n`);
+
+      const now = async () => (await api('GET', '/api/music/players')).players[0];
+      const act = async (body: object) => api('POST', `/api/music/players/${player.id}/do`, body);
+      await expect.poll(async () => (await now()).songs, { timeout: 15_000 }).toBe(3);
+      const { songs } = await api('GET', `/api/music/players/${player.id}/songs`);
+      expect(songs.map((s: any) => [s.folder, s.title, s.artist, s.duration])).toEqual([['', 'three', '', 100], ['Rock', 'First', 'Ann', 100], ['Rock', 'two', '', 100]]);
+      const [three, one, two] = songs;
+
+      // On the speakers, though headphones are plugged in and the sound was off.
+      expect((await act({ action: 'play', song: one.id, queue: [one.id, two.id] })).player).toMatchObject({ playing: true, song: { title: 'First' }, volume: 70 });
+      await expect.poll(() => load().inputs[0]).toMatchObject({ song: path.join(music, 'Rock/one.mp3'), sink: 2, from: 0 });
+      expect(load().sinks[1]).toMatchObject({ mute: false, active_port: 'analog-output-speaker' });
+      // Moved to the headset by the computer: it goes back.
+      const s = load();
+      s.inputs[0].sink = 3;
+      save(s);
+      await expect.poll(() => load().inputs[0].sink, { timeout: 5000 }).toBe(2);
+
+      expect((await act({ action: 'volume', volume: 40 })).player.volume).toBe(40);
+      expect(load().sinks.map((x: any) => x.volume.l.value_percent)).toEqual(['30%', '40%']);
+      expect((await act({ action: 'pause' })).player).toMatchObject({ playing: false, song: { title: 'First' } });
+      expect((await act({ action: 'seek', position: 50 })).player).toMatchObject({ playing: false, position: 50 });
+      expect((await act({ action: 'resume' })).player.playing).toBe(true);
+      await expect.poll(() => load().inputs[0].from).toBe(50);
+
+      // Near its end: the next one of the queue follows by itself, and then nothing.
+      await act({ action: 'seek', position: 95 });
+      await expect.poll(async () => (await now()).song?.title, { timeout: 5000 }).toBe('two');
+      expect((await act({ action: 'next' })).player).toMatchObject({ song: null, playing: false });
+      expect((await act({ action: 'play', song: 'f'.repeat(16) })).error).toMatch(/not on this computer/);
+
+      // No speakers: it stops, rather than play somewhere else.
+      await act({ action: 'play', song: three.id });
+      await expect.poll(() => load().inputs[0].song).toBe(path.join(music, 'three.ogg'));
+      save({ ...load(), sinks: usual.sinks.slice(0, 1) });
+      await expect.poll(now, { timeout: 5000 }).toMatchObject({ playing: false, error: expect.stringMatching(/speakers/) });
+      expect((await act({ action: 'resume' })).error).toMatch(/speakers/);
+    } finally {
+      helper.kill();
+      await stop();
+    }
+  });
+});

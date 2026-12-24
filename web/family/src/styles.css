@@ -136,3 +136,29 @@ textarea.text-input { resize: vertical; font-family: ui-monospace, 'SF Mono', Me
 .stats th, .stats td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
 .stats th:first-child, .stats td:first-child { text-align: left; }
 .stats th { color: var(--muted); font-weight: 600; }
+
+/* ---------- music ---------- */
+.content.music { padding-bottom: 0; display: flex; flex-direction: column; }
+.player-pick { display: flex; align-items: center; margin: 6px 0; }
+.player-pick select { font-weight: 600; max-width: 75%; text-overflow: ellipsis; }
+.player-pick .spacer, .song .spacer { flex: 1; }
+.song-search { width: 100%; }
+.songs { flex: 1; padding-bottom: 16px; }
+.song:disabled { opacity: 0.6; cursor: default; }
+.song.current .song-title { color: var(--accent); font-weight: 700; }
+.song-title { overflow-wrap: anywhere; }
+.song .time { font-variant-numeric: tabular-nums; }
+.now-playing {
+  position: sticky; bottom: 0; z-index: 4; margin: 0 -14px; padding: 10px 16px max(12px, env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; gap: 8px; background: var(--panel); border-top: 1px solid var(--border);
+}
+.now-song { display: flex; flex-direction: column; text-align: center; }
+.now-song > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now-playing .slider .value { width: auto; min-width: 40px; font-variant-numeric: tabular-nums; }
+.now-playing .slider .value:first-child { text-align: left; }
+.now-playing .slider input { min-width: 0; }
+.transport { display: flex; justify-content: center; align-items: center; gap: 18px; }
+.transport .icon { color: var(--text); }
+.transport .play { width: 52px; height: 52px; background: var(--accent); color: var(--accent-text); }
+.transport .play:hover:not(:disabled) { background: var(--accent); }
+@media (min-width: 720px) { .now-playing { margin: 0; border: 1px solid var(--border); border-bottom: 0; border-radius: 14px 14px 0 0; } }

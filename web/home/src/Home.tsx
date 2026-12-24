@@ -8,7 +8,7 @@ const APPS = [
   { href: '/s/', name: 'Sleep', blurb: "The children's sleep", icon: '/s/favicon.svg' },
   { href: '/r/', name: 'EatWell', blurb: 'Our recipes', icon: '/r/favicon.svg' },
   { href: '/b/', name: 'Buttons', blurb: 'Run scripts on your computer', icon: '/b/favicon.svg' },
-  { href: '/f/', name: 'Family', blurb: 'The family, and the devices at home', icon: '/f/favicon.svg' },
+  { href: '/f/', name: 'Family', blurb: 'Music, the map, the family and the devices at home', icon: '/f/favicon.svg' },
   { href: '/d/', name: 'Today', blurb: 'Exercise, vitamins and other daily tasks', icon: '/d/favicon.svg' },
 ];
 
