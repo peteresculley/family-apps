@@ -8,7 +8,7 @@ import { ingredientLine, renderStep, type Ingredient, type Step } from '../../se
 import { fromLocal, localDateTime, localParts } from '../../server/src/localTime.js';
 import { COLOURS, describeLight } from '../../server/src/lightText.js';
 import { relationshipLabel } from '../../server/src/relationships.js';
-import { dayStats, isNight, lastDays, windowStart } from '../../server/src/sleepDays.js';
+import { DAY_START_HOUR, dayStats, isNight, windowStart } from '../../server/src/sleepDays.js';
 import type { UserRow } from './store.js';
 
 // A remote MCP server (Streamable HTTP, stateless) at /mcp, so AI assistants like Claude and ChatGPT can
@@ -48,6 +48,9 @@ function duration(ms: number) {
   const m = Math.round(ms / 60_000);
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 }
+
+/** The most days list_sleeps and list_cries give at once: about as much text as an assistant takes in one answer. */
+const MAX_SLEEP_DAYS = 62;
 
 const WITH_OFFSET = /(z|[+-]\d{2}:?\d{2})$/i;
 
@@ -605,6 +608,36 @@ function buildServer(api: Api, me: UserRow, tz: string) {
   }
   const sleepsSince = async (childId: number, from: number) =>
     (await api('GET', `/api/sleep/children/${childId}/sleeps?from=${from}&to=${Date.now() + 86_400_000}`)).sleeps as any[];
+  const rangeArgs = {
+    from: z.string().optional().describe('First day, YYYY-MM-DD, any date in the past (default: 2 days before `to`)'),
+    to: z.string().optional().describe('Last day, YYYY-MM-DD, included (default: the current day)'),
+  };
+  const rangeText = `Any range of past days, at most ${MAX_SLEEP_DAYS} days per call (call again for more); by default the last 3 days. `;
+  /** The start of each sleep day (7 pm the evening before) from one date to another, oldest first, and the end of the last. */
+  function sleepDays(from: string | undefined, to: string | undefined) {
+    // Dates are counted as days since 1970, so that summer time doesn't matter.
+    const parse = (s: string) => {
+      const t = /^\d{4}-\d{2}-\d{2}$/.test(s.trim()) ? Date.parse(s.trim()) : NaN;
+      // Some engines move 31 February on to March instead of refusing it.
+      if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== s.trim()) throw new ToolError(`Can't read the date "${s}". Use YYYY-MM-DD.`);
+      return t / 86_400_000;
+    };
+    const p = localParts(windowStart(Date.now(), tz), tz);
+    const current = Date.UTC(p.year, p.month - 1, p.day + 1) / 86_400_000;
+    const last = to === undefined ? current : Math.min(parse(to), current);
+    const first = from === undefined ? last - 2 : parse(from);
+    if (first > current) throw new ToolError('`from` is in the future.');
+    if (first > last) throw new ToolError('`from` is after `to`.');
+    const count = last - first + 1;
+    if (count > MAX_SLEEP_DAYS) {
+      throw new ToolError(`That is ${count} days; at most ${MAX_SLEEP_DAYS} fit in one call. Ask for a shorter range, and call again for the rest.`);
+    }
+    const start = (n: number) => {
+      const d = new Date(n * 86_400_000);
+      return fromLocal(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate() - 1, DAY_START_HOUR, 0, 0, tz);
+    };
+    return { starts: Array.from({ length: count }, (_, i) => start(first + i)), end: start(last + 1) };
+  }
   const sleepOut = (s: any) => ({
     id: s.id,
     fellAsleep: fmt(s.startAt),
@@ -693,18 +726,22 @@ function buildServer(api: Api, me: UserRow, tz: string) {
     'list_sleeps',
     {
       title: 'Sleep log',
-      description: 'Sleeps per day for the last few days, with totals. A day runs 7 pm to 7 pm.',
-      inputSchema: { child: childArg, days: z.number().int().min(1).max(14).default(3) },
+      description:
+        `Sleeps per day, newest day first, with totals. ${rangeText}` +
+        'A day runs from 7 pm the evening before to 7 pm, so it starts with the night before.',
+      inputSchema: { child: childArg, ...rangeArgs },
       annotations: READ,
     },
-    tool(async ({ child, days }: { child?: string; days: number }) => {
+    tool(async ({ child, from, to }: { child?: string; from?: string; to?: string }) => {
       const c = await findChild(child);
       const now = Date.now();
-      const all = await sleepsSince(c.id, now - (days + 1) * 86_400_000);
+      const { starts, end } = sleepDays(from, to);
+      const all = (await api('GET', `/api/sleep/children/${c.id}/sleeps?from=${starts[0]}&to=${end}`)).sleeps as any[];
       return {
         now: nowLine(),
         child: c.name,
-        days: lastDays(all, days, now, tz)
+        days: starts
+          .map((start) => dayStats(all, start, now, tz))
           .reverse()
           .map((d) => ({
             day: day(d.date, { weekday: 'short', month: 'short', day: 'numeric' }),
@@ -723,18 +760,18 @@ function buildServer(api: Api, me: UserRow, tz: string) {
     {
       title: 'Crying log',
       description:
-        'When a baby camera detected crying, per day for the last few days (a day runs 7 pm to 7 pm). Each cry ' +
-        'names the camera it came from, when known.',
-      inputSchema: { days: z.number().int().min(1).max(31).default(3) },
+        `When a baby camera detected crying, oldest first. ${rangeText}` +
+        'A day runs from 7 pm the evening before to 7 pm. Each cry names the camera it came from, when known.',
+      inputSchema: rangeArgs,
       annotations: READ,
     },
-    tool(async ({ days }: { days: number }) => {
-      const now = Date.now();
-      const from = windowStart(now, tz) - (days - 1) * 86_400_000;
-      const { cries } = await api('GET', `/api/sleep/cries?from=${from}&to=${now + 60_000}`);
+    tool(async (a: { from?: string; to?: string }) => {
+      const { starts, end } = sleepDays(a.from, a.to);
+      const { cries } = await api('GET', `/api/sleep/cries?from=${starts[0]}&to=${end}`);
       return {
         now: nowLine(),
-        since: fmt(from),
+        from: fmt(starts[0]),
+        to: fmt(end),
         count: cries.length,
         cries: (cries as any[]).map((c) => ({ id: c.id, at: fmt(c.at), camera: c.cameraName ?? 'unknown' })),
       };

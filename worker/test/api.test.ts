@@ -1030,12 +1030,12 @@ describe('AI assistants (OAuth + MCP)', () => {
     expect(asleep).toMatchObject({ child: 'Ada', state: 'asleep', for: '30m' });
     expect((await call(peter, 'log_fell_asleep', {})).error).toMatch(/Already asleep/);
     expect(await call(wife, 'log_woke_up', { minutes_ago: 5 })).toMatchObject({ state: 'awake', for: '5m' });
-    const log = await call(peter, 'list_sleeps', { days: 1 });
+    const log = await call(peter, 'list_sleeps', {});
     expect(log.days[0].sleeps).toEqual([expect.objectContaining({ duration: '25m' })]);
     await sql.run("INSERT INTO cameras (slot, name, host, updated_at) VALUES (1, 'Nursery', '10.0.0.9', 0)");
     await sql.run("INSERT INTO tapo_account (id, password_sha256, updated_at) VALUES (1, 'SECRET', 0)");
     await sql.run('INSERT INTO cries (at, camera_slot, created_at) VALUES (?, 1, 0), (?, NULL, 0)', Date.now() - 60_000, Date.now());
-    const cries = await call(wife, 'list_cries', { days: 2 });
+    const cries = await call(wife, 'list_cries', {});
     expect(cries).toMatchObject({ count: 2, cries: [{ camera: 'Nursery' }, { camera: 'unknown' }] });
     expect(JSON.stringify(cries)).not.toMatch(/SECRET|10\.0\.0\.9/);
 
@@ -1045,6 +1045,51 @@ describe('AI assistants (OAuth + MCP)', () => {
     const read = await call(wife, 'read_messages', { chat: 'peter' });
     expect(read.messages.at(-1)).toMatchObject({ from: 'Peter', text: 'Running late' });
     expect((await call(wife, 'list_chats')).chats[0]).toMatchObject({ name: 'Peter', unread: 1 });
+  });
+
+  it('lists sleeps and cries for any range of past days', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(fromLocal(2027, 4, 10, 18, 50, 0, TZ));
+      const { access_token: peter } = await tokensFor();
+      await sql.run("INSERT INTO family_members (id, name, relationship, created_at) VALUES (50, 'Ada', 'child', 0)");
+      const sleep = (from: number, to: number) =>
+        sql.run('INSERT INTO sleeps (child_id, start_at, end_at, created_at) VALUES (50, ?, ?, 0)', from, to);
+      // The clocks go forward in the night to 28 March.
+      await sleep(fromLocal(2027, 3, 27, 18, 30, 0, TZ), fromLocal(2027, 3, 27, 18, 50, 0, TZ));
+      await sleep(fromLocal(2027, 3, 27, 20, 0, 0, TZ), fromLocal(2027, 3, 28, 7, 0, 0, TZ));
+      await sleep(fromLocal(2027, 3, 28, 19, 30, 0, TZ), fromLocal(2027, 3, 29, 6, 0, 0, TZ));
+      for (const h of [18, 20]) await sql.run('INSERT INTO cries (at, created_at) VALUES (?, 0)', fromLocal(2027, 3, 27, h, 0, 0, TZ));
+
+      const one = await call(peter, 'list_sleeps', { from: '2027-03-28', to: '2027-03-28' });
+      expect(one.days).toHaveLength(1);
+      expect(one.days[0]).toMatchObject({ from: '2027-03-27 19:00', to: '2027-03-28 19:00', night: '10h 00m' });
+      expect(one.days[0].sleeps.map((s: any) => s.fellAsleep)).toEqual(['2027-03-27 20:00']);
+      const three = await call(peter, 'list_sleeps', { from: '2027-03-27', to: '2027-03-29' });
+      expect(three.days.map((d: any) => [d.to, d.sleeps.length])).toEqual([
+        ['2027-03-29 19:00', 1],
+        ['2027-03-28 19:00', 1],
+        ['2027-03-27 19:00', 1],
+      ]);
+      const cries = await call(peter, 'list_cries', { from: '2027-03-28', to: '2027-03-28' });
+      expect(cries).toMatchObject({ from: '2027-03-27 19:00', to: '2027-03-28 19:00', cries: [{ at: '2027-03-27 20:00' }] });
+
+      // The last 3 days by default; the future is left out. From 7 pm on it's already the next day.
+      const ends = async (args: object) => (await call(peter, 'list_sleeps', args)).days.map((d: any) => d.to.slice(0, 10));
+      expect(await ends({})).toEqual(['2027-04-10', '2027-04-09', '2027-04-08']);
+      expect(await ends({ from: '2027-04-09', to: '2027-12-31' })).toEqual(['2027-04-10', '2027-04-09']);
+      vi.setSystemTime(fromLocal(2027, 4, 10, 19, 10, 0, TZ));
+      expect(await ends({ from: '2027-04-10' })).toEqual(['2027-04-11', '2027-04-10']);
+
+      const error = async (args: object) => (await call(peter, 'list_cries', args)).error;
+      expect(await error({ from: '2027-05-01' })).toMatch(/future/);
+      expect(await error({ from: '2027-03-02', to: '2027-03-01' })).toMatch(/after/);
+      expect(await error({ from: '2027-02-31' })).toMatch(/Can't read the date/);
+      expect(await error({ from: '2027-01-01', to: '2027-03-04' })).toMatch(/63 days; at most 62/);
+      expect(await ends({ from: '2027-01-01', to: '2027-03-03' })).toHaveLength(62);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('saves, finds, scales and edits recipes, but never deletes them', async () => {
