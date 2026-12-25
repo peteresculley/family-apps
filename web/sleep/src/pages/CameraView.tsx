@@ -109,7 +109,7 @@ export function CameraView({ options }: { options: PlayOptions }) {
           </svg>
         </button>
       </div>
-      <WokeUpButton />
+      <WokeUpButton onPress={() => setMuted(true)} />
       {!connected && <div className="camera-no-alerts">No connection to the server: crying isn’t shown</div>}
       {muted && (
         <button className="camera-sound-hint" onClick={() => setMuted(false)}>
@@ -120,8 +120,8 @@ export function CameraView({ options }: { options: PlayOptions }) {
   );
 }
 
-/** Logs that the youngest child woke up, for whoever is about to run to them. Then says so for a few seconds. */
-function WokeUpButton() {
+/** Logs that the youngest child woke up, for whoever is about to run to them (and `onPress`: sound off). Then says so for a few seconds. */
+function WokeUpButton({ onPress }: { onPress: () => void }) {
   const baby = useStore((s) => youngest(s.children));
   const sleep = useStore((s) => (baby ? s.sleeps[baby.id]?.find((x) => x.endAt === null) : undefined));
   const [busy, setBusy] = useState(false);
@@ -133,6 +133,7 @@ function WokeUpButton() {
   }, [said]);
 
   async function log() {
+    onPress();
     setBusy(true);
     setSaid(null);
     try {

@@ -3,14 +3,19 @@ package family.apps;
 import android.animation.ObjectAnimator;
 import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
+import android.app.PendingIntent;
 import android.app.PictureInPictureParams;
+import android.app.RemoteAction;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -43,6 +48,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -58,6 +64,7 @@ import org.json.JSONObject;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.OptIn;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -112,7 +119,9 @@ import androidx.media3.ui.PlayerView;
  * phone's camera hole), not in picture-in-picture.
  *
  * Woke up: while the youngest child is asleep (whichever child is chosen in the app), the answer has a wakeUp with that
- * sleep's id and the text for a button at the bottom, which logs the wake-up. Not in picture-in-picture.
+ * sleep's id and the text for a button at the bottom, which logs the wake-up. In picture-in-picture it is an
+ * action of the window instead (a crying baby; Android shows it, where it likes, once the window is tapped). Either way
+ * the cameras are then silent, also with the screen off, until they are closed or opened again from the app.
  */
 @OptIn(markerClass = UnstableApi.class)
 public class CameraPlayerActivity extends AppCompatActivity {
@@ -154,12 +163,15 @@ public class CameraPlayerActivity extends AppCompatActivity {
     /** This far behind, start again instead. */
     private static final long TOO_FAR_BEHIND_MS = 5000;
 
+    private static final String ACTION_WOKE_UP = "family.apps.CAMERA_WOKE_UP";
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::tick;
     private final List<Feed> feeds = new ArrayList<>();
     private LinearLayout stack;
     private View buttons;
     private boolean pipSupported;
+    private boolean receiving;
     private boolean started;
     private float density;
     private String criesUrl;
@@ -181,6 +193,17 @@ public class CameraPlayerActivity extends AppCompatActivity {
     private TextView wakeButton;
     /** The wake-up is being sent. */
     private boolean waking;
+    /** Silent since the wake-up was logged here. */
+    private boolean muted;
+    /** The label of the wake-up action that picture-in-picture has now; null for none. */
+    private String pipAction;
+    /** The picture-in-picture window's wake-up action. */
+    private final BroadcastReceiver wokeUpReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            logWokeUp();
+        }
+    };
     /** The screen is off: the streams play on, and the watchdogs follow the sound. */
     private boolean audioOnly;
 
@@ -202,6 +225,8 @@ public class CameraPlayerActivity extends AppCompatActivity {
             finishAndRemoveTask();
             return;
         }
+        ContextCompat.registerReceiver(this, wokeUpReceiver, new IntentFilter(ACTION_WOKE_UP), ContextCompat.RECEIVER_NOT_EXPORTED);
+        receiving = true;
         pipSupported = getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
         density = getResources().getDisplayMetrics().density;
 
@@ -329,6 +354,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
         }
         if (hostsOf(intent).isEmpty()) return; // the notification: just back to the cameras
         setIntent(intent);
+        setMuted(false); // opened again from the app
         if (!hostsOf(intent).equals(currentHosts()) || !java.util.Objects.equals(intent.getStringExtra(EXTRA_TAPO_HASH), tapoHash)) setFeeds(intent);
         else {
             criesUrl = intent.getStringExtra(EXTRA_CRIES_URL);
@@ -348,7 +374,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         started = true;
-        CameraAudioService.start(this);
+        CameraAudioService.start(this, muted);
         // Coming back to the camera view starts zoomed out again. After the screen was off, the streams are still
         // playing; otherwise they start again.
         for (Feed f : feeds) f.resetZoom(false);
@@ -378,12 +404,13 @@ public class CameraPlayerActivity extends AppCompatActivity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         // Notifications just allowed: post the service's again (the first one was dropped).
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) CameraAudioService.start(this);
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) CameraAudioService.start(this, muted);
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (receiving) unregisterReceiver(wokeUpReceiver);
         stopPlaying();
         CameraAudioService.stop(this);
     }
@@ -517,6 +544,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
      * the cameras are closed right after the tap.
      */
     private void logWokeUp() {
+        setMuted(true); // whoever tapped is on their way to the child
         WakeUp w = wakeUp;
         String base = criesUrl;
         if (w == null || base == null || waking) return;
@@ -532,6 +560,13 @@ public class CameraPlayerActivity extends AppCompatActivity {
                 askServer();
             });
         }).start();
+    }
+
+    private void setMuted(boolean on) {
+        if (muted == on) return;
+        muted = on;
+        for (Feed f : feeds) f.applyVolume();
+        CameraAudioService.start(this, muted); // its notification says whether there is sound
     }
 
     private static boolean postWokeUp(String base, long sleepId) {
@@ -629,11 +664,19 @@ public class CameraPlayerActivity extends AppCompatActivity {
     private PictureInPictureParams pipParams() {
         PictureInPictureParams.Builder b = new PictureInPictureParams.Builder().setAspectRatio(aspect());
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) b.setAutoEnterEnabled(true);
+        WakeUp w = wakeUp;
+        pipAction = w == null ? null : w.label;
+        if (w == null) {
+            b.setActions(Collections.emptyList());
+        } else {
+            PendingIntent tap = PendingIntent.getBroadcast(this, 0, new Intent(ACTION_WOKE_UP).setPackage(getPackageName()), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            b.setActions(Collections.singletonList(new RemoteAction(Icon.createWithResource(this, R.drawable.ic_crying_baby), w.label, w.label + ", sound off", tap)));
+        }
         return b.build();
     }
 
     private void updatePipParams() {
-        if (pipSupported) setPictureInPictureParams(pipParams());
+        if (pipSupported && !isFinishing()) setPictureInPictureParams(pipParams());
     }
 
     private void showPipLayout(boolean inPip) {
@@ -656,9 +699,10 @@ public class CameraPlayerActivity extends AppCompatActivity {
         handler.postDelayed(tick, TICK_MS);
     }
 
-    /** The button at the bottom, while the youngest child is asleep and not in picture-in-picture. */
+    /** The button at the bottom, while the youngest child is asleep; in picture-in-picture, the window's action. */
     private void updateWakeButton() {
         WakeUp w = wakeUp;
+        if (!java.util.Objects.equals(pipAction, w == null ? null : w.label)) updatePipParams();
         if (w == null || isInPictureInPictureMode()) {
             wakeButton.setVisibility(View.GONE);
             return;
@@ -986,6 +1030,10 @@ public class CameraPlayerActivity extends AppCompatActivity {
             start();
         }
 
+        void applyVolume() {
+            if (player != null) player.setVolume(muted ? 0 : 1);
+        }
+
         /** Back from the screen being off: frames show again, or the watchdog reconnects soon. */
         void screenOn() {
             lastFrameAt = SystemClock.elapsedRealtime();
@@ -1062,6 +1110,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
             // camera would fall behind), so it may buffer up to 10 s; catchUp() keeps it short.
             DefaultLoadControl loadControl = new DefaultLoadControl.Builder().setBufferDurationsMs(500, 10000, 250, 250).build();
             player = new ExoPlayer.Builder(CameraPlayerActivity.this).setLoadControl(loadControl).build();
+            applyVolume();
             // Keeps Wi-Fi and the CPU awake while playing, so the sound goes on with the screen off.
             player.setWakeMode(C.WAKE_MODE_NETWORK);
             lastPosition = -1;

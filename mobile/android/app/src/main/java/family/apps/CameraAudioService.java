@@ -22,9 +22,12 @@ public class CameraAudioService extends Service {
     private static final String CHANNEL = "cameras";
     private static final int NOTIFICATION_ID = 7301;
 
-    static void start(Context ctx) {
+    private static final String EXTRA_MUTED = "muted";
+
+    /** Also when it runs already, to change what the notification says. */
+    static void start(Context ctx, boolean muted) {
         try {
-            ctx.startForegroundService(new Intent(ctx, CameraAudioService.class));
+            ctx.startForegroundService(new Intent(ctx, CameraAudioService.class).putExtra(EXTRA_MUTED, muted));
         } catch (RuntimeException e) {
             // Not allowed right now (the app isn't in front): the sound then stops with the screen, as before.
         }
@@ -46,7 +49,11 @@ public class CameraAudioService extends Service {
         NotificationCompat.Builder n = new NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_crying)
             .setContentTitle("Cameras playing")
-            .setContentText("The sound goes on with the screen off.")
+            .setContentText(
+                intent != null && intent.getBooleanExtra(EXTRA_MUTED, false)
+                    ? "Sound off. Close the cameras and open them again for sound."
+                    : "The sound goes on with the screen off."
+            )
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(PendingIntent.getActivity(this, 0, open, pi))
