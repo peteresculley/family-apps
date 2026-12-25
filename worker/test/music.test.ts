@@ -8,7 +8,7 @@ const songs = [
   { id: id(1), title: 'Angel', artist: 'Massive Attack', folder: 'm', duration: 380 },
   { id: id(2), title: 'Layla', artist: '', folder: '', duration: 0 },
 ];
-const idle = { song: null, playing: false, position: 0, volume: 70, error: null };
+const idle = { song: null, playing: false, position: 0, volume: 70, autoplay: true, repeat: false, error: null };
 
 /** A stand-in for laptop-music/agent.mjs. */
 async function fakePlayer(token: string) {
@@ -62,12 +62,12 @@ describe('music', () => {
     await expect.poll(() => laptop.got.at(-1)).toMatchObject({ action: 'volume', volume: 30 });
     laptop.send({ type: 'done', cmdId: laptop.got.at(-1).cmdId, error: 'No speakers', state: idle });
     expect((await refused).statusCode).toBe(502);
-    for (const bad of [{ action: 'run' }, { action: 'play', song: '/etc/passwd' }, { action: 'play', song: id(1), queue: ['x'] }, { action: 'volume', volume: 101 }, { action: 'seek', position: -1 }])
+    for (const bad of [{ action: 'run' }, { action: 'play', song: '/etc/passwd' }, { action: 'play', song: id(1), queue: ['x'] }, { action: 'volume', volume: 101 }, { action: 'repeat', on: 'yes' }, { action: 'next' }, { action: 'seek', position: -1 }])
       expect((await act(bad)).statusCode).toBe(400);
 
     // Gone in the middle of a command.
-    const left = act({ action: 'next' });
-    await expect.poll(() => laptop.got.at(-1)).toMatchObject({ action: 'next' });
+    const left = act({ action: 'refresh' });
+    await expect.poll(() => laptop.got.at(-1)).toMatchObject({ action: 'refresh' });
     laptop.ws.close();
     expect((await left).statusCode).toBe(502);
     expect(await get()).toMatchObject({ online: false, playing: false, songs: 2 });

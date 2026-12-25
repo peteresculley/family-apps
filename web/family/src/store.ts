@@ -52,6 +52,7 @@ export async function boot() {
     const { user } = await api.me();
     const [{ users }] = await Promise.all([api.users(), loadMembers(), loadDevices(), loadCameras(), loadLocation(), loadPlayers()]);
     void keepReportAddress();
+    void refreshSongs();
     set({ phase: 'ready', me: user, people: users.filter((u) => !u.isBot) });
     stopLive?.();
     stopLive = startLive({
@@ -105,6 +106,17 @@ export async function loadPlayers() {
   // Several can be on their way at once; only the latest one asked for counts.
   if (n === playersAsked) set({ players, playersAt: performance.now() });
 }
+
+/** Has the music devices look for new songs. They also look by themselves, but only once a minute. */
+async function refreshSongs() {
+  await loadPlayers().catch(() => {});
+  // One that doesn't answer is nothing to bother anyone with.
+  await Promise.all(store.get().players.map((p) => p.online && api.control(p.id, { action: 'refresh' }).then(loadPlayers).catch(() => {})));
+}
+// Each time the app is opened again (the first time: boot).
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && store.get().phase === 'ready') void refreshSongs();
+});
 
 /** Has a music device do something; what it does then comes back at once, and to everyone else as an event. */
 export async function control(id: number, command: PlayerCommand) {

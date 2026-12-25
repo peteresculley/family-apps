@@ -8,14 +8,15 @@
 // family site's own pages.
 //
 // It connects out to the site with the token and tells it the songs in the music folder (names, not the files) and
-// what is playing. The site can only ask it to play songs of that folder, by the ids made up here, and to pause, skip,
-// seek or set the speakers' volume. The queue is kept here, so the music goes on if the connection drops.
+// what is playing. The site can only ask it to play songs of that folder, by the ids made up here, to pause, seek, set
+// the speakers' volume, go on to the next song or repeat (or not), and to look for new songs. The queue is kept here, so the music goes on if the connection drops.
 //
 // Settings, in laptop-music/.env (only this user can read it):
 //   SITE=https://your-family-site   asked for on the first run (else mobile/.env's SERVER_URL). Only this site's pages
 //                                    may set the token, so a web page can't point the helper elsewhere.
 //   MUSIC_TOKEN=pmm_…                this computer's token, written by "Connect this computer"
 //   MUSIC_DIR=/path                  the music folder (~/music or ~/Music by default)
+//   MUSIC_AUTOPLAY=on, MUSIC_REPEAT=off   what happens when a song ends, as last chosen in the app
 //   MUSIC_SINK=alsa_output.…         the speakers, if they aren't found by themselves (`pactl list short sinks`)
 // Works on Linux with PulseAudio or PipeWire, and Node 22. Needs ffmpeg (with ffprobe) and
 // pulseaudio-utils (pactl, pacat).
@@ -69,6 +70,9 @@ const setupHint = `Open ${site}/f/ on this computer and choose “Connect this c
 let songs = new Map();
 /** What ffprobe said about each file, by path, so only new and changed files are read again. */
 const probed = new Map();
+/** The reading of the folder going on, and the one to follow it (see rescan). */
+let scanning = null;
+let scanNext = null;
 
 /** The song playing or paused, the ids to go through, and where it was (seconds) when it last started or stopped. */
 let current = null;
@@ -80,6 +84,9 @@ let startedAt = 0;
 /** Songs in a row that couldn't be played. */
 let failures = 0;
 let volume = null;
+/** When a song ends: play it again (repeat), or else go on to the next one of the queue (autoplay). */
+let autoplay = process.env.MUSIC_AUTOPLAY !== 'off';
+let repeat = process.env.MUSIC_REPEAT === 'on';
 let problem = null;
 /** Commands and song changes, one at a time. */
 let work = Promise.resolve();
@@ -196,7 +203,7 @@ function reportSongs() {
 /** What is playing. The site counts the seconds itself. */
 function described() {
   const { file, ...song } = current ?? {};
-  return { song: current ? song : null, playing: !!player, position: Math.round(at() * 10) / 10, volume, error: problem };
+  return { song: current ? song : null, playing: !!player, position: Math.round(at() * 10) / 10, volume, autoplay, repeat, error: problem };
 }
 
 /** Tells the site what is playing, if that changed (or always, after a jump in the song). */
@@ -278,9 +285,17 @@ async function scan() {
   reportSongs();
 }
 
+/** Reads the folder again. When it is already being read, once more after that: a song may just have been missed. */
+function rescan() {
+  if (scanning) return (scanNext ??= scanning.then(() => ((scanNext = null), rescan())));
+  return (scanning = scan()
+    .catch((e) => log(`Could not read ${musicDir}: ${e.message}`))
+    .finally(() => (scanning = null)));
+}
+
 async function scanLoop() {
   for (;;) {
-    await scan().catch((e) => log(`Could not read ${musicDir}: ${e.message}`));
+    await rescan();
     await sleep(RESCAN_MS);
   }
 }
@@ -416,34 +431,29 @@ async function start(song, from = 0) {
   });
 }
 
-/** The song finished by itself: on to the next song, unless nothing works. */
+/** The song finished by itself: again, on to the next song, or stop at its start, ready to be played again. */
 async function ended(p, error, fatal = false) {
   if (player !== p) return; // we stopped it
   const title = current.title;
   player = null;
+  position = 0;
   if (error) log(`${title}: ${error}`);
   failures = error ? failures + 1 : 0;
-  if (fatal || failures >= 3) {
-    position = 0;
+  if (fatal || failures >= 3 || (error && (repeat || !autoplay))) {
     problem = fatal ? error : `Could not play ${title}`;
     failures = 0;
   } else {
-    await skip(1).catch((e) => (problem = e.message));
+    const next = repeat ? current : autoplay ? following() : null;
+    if (next) await start(next).catch((e) => (problem = e.message));
     if (error && !problem) problem = `Skipped ${title}: it could not be played`;
   }
   report(true);
 }
 
-/** The next (1) or previous (-1) song of the queue that still exists; past the end it stops. */
-async function skip(step) {
-  let i = queue.indexOf(current?.id) + step;
-  while (i >= 0 && i < queue.length && !songs.has(queue[i])) i += step;
-  const song = i >= 0 ? songs.get(queue[i]) : null;
-  if (song) return start(song);
-  if (step < 0) return start(current);
-  halt();
-  current = null;
-  position = 0;
+/** The next song of the queue that still exists. */
+function following() {
+  const id = queue.slice(queue.indexOf(current.id) + 1).find((id) => songs.has(id));
+  return id ? songs.get(id) : null;
 }
 
 const between = (v, min, max) => typeof v === 'number' && v >= min && v <= max;
@@ -466,24 +476,30 @@ async function act(msg) {
     volume = msg.volume;
     return;
   }
+  if (msg.action === 'autoplay' || msg.action === 'repeat') {
+    if (typeof msg.on !== 'boolean') throw new Error('Not on or off');
+    if (msg.action === 'autoplay') autoplay = msg.on;
+    else repeat = msg.on;
+    return saveSettings({ [`MUSIC_${msg.action.toUpperCase()}`]: msg.on ? 'on' : 'off' });
+  }
   if (!current) throw new Error('Nothing is playing');
   if (msg.action === 'pause') halt();
   else if (msg.action === 'resume') {
     if (!player) await start(current, position);
-  } else if (msg.action === 'next') await skip(1);
-  else if (msg.action === 'previous') await (at() > 4 ? start(current) : skip(-1));
-  else if (msg.action === 'seek') {
+  } else if (msg.action === 'seek') {
     if (!between(msg.position, 0, current.duration || 1e6)) throw new Error('Not a place in this song');
     if (player) await start(current, msg.position);
     else position = msg.position;
   } else throw new Error('Not something this computer does');
 }
 
-function command(msg) {
+async function command(msg) {
+  // Not in turn: reading many new songs takes a while, and the music shouldn't wait for it.
+  if (msg.action === 'refresh') await rescan();
   return inTurn(async () => {
     let error;
     try {
-      await act(msg);
+      if (msg.action !== 'refresh') await act(msg);
     } catch (e) {
       error = e.message;
       log(`${msg.action}: ${error}`);

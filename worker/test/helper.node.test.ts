@@ -323,7 +323,7 @@ describe.skipIf(process.platform !== 'linux')('music', () => {
 
     const envFile = path.join(dir, 'music.env');
     fs.writeFileSync(envFile, `SITE=${site}\n`);
-    const env: NodeJS.ProcessEnv = { ...process.env, MUSIC_ENV: envFile, MUSIC_PORT: String(helperPort), MUSIC_POLL_MS: '200', MUSIC_DIR: music, PATH: `${bin}:${process.env.PATH}` };
+    const env: NodeJS.ProcessEnv = { ...process.env, MUSIC_ENV: envFile, MUSIC_PORT: String(helperPort), MUSIC_POLL_MS: '500', MUSIC_DIR: music, PATH: `${bin}:${process.env.PATH}` };
     for (const k of ['SITE', 'MUSIC_TOKEN', 'MUSIC_SINK']) delete env[k];
     const helper = spawn(process.execPath, [path.join(root, '../laptop-music/agent.mjs')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     const local = localTo(helperPort);
@@ -362,7 +362,23 @@ describe.skipIf(process.platform !== 'linux')('music', () => {
       // Near its end: the next one of the queue follows by itself, and then nothing.
       await act({ action: 'seek', position: 95 });
       await expect.poll(async () => (await now()).song?.title, { timeout: 5000 }).toBe('two');
-      expect((await act({ action: 'next' })).player).toMatchObject({ song: null, playing: false });
+      await act({ action: 'seek', position: 95 });
+      await expect.poll(now, { timeout: 5000 }).toMatchObject({ song: { title: 'two' }, playing: false, position: 0 });
+
+      // Repeat: the same song again, though another one is next. Without autoplay: it stops at its start.
+      expect((await act({ action: 'repeat', on: true })).player).toMatchObject({ autoplay: true, repeat: true });
+      await act({ action: 'play', song: one.id, queue: [one.id, two.id] });
+      await act({ action: 'seek', position: 95 });
+      await expect.poll(() => load().inputs[0], { timeout: 5000 }).toMatchObject({ song: path.join(music, 'Rock/one.mp3'), from: 0 });
+      await act({ action: 'repeat', on: false });
+      expect((await act({ action: 'autoplay', on: false })).player).toMatchObject({ autoplay: false, repeat: false, playing: true });
+      await act({ action: 'seek', position: 95 });
+      await expect.poll(now, { timeout: 5000 }).toMatchObject({ song: { title: 'First' }, playing: false, position: 0, error: null });
+      expect(fs.readFileSync(envFile, 'utf8')).toMatch(/MUSIC_REPEAT=off\nMUSIC_AUTOPLAY=off\n$/);
+
+      // A new song is there as soon as the refresh is answered (by itself it takes 15 s here).
+      fs.writeFileSync(path.join(music, 'four.mp3'), 'x');
+      expect((await act({ action: 'refresh' })).player.songs).toBe(4);
       expect((await act({ action: 'play', song: 'f'.repeat(16) })).error).toMatch(/not on this computer/);
 
       // No speakers: it stops, rather than play somewhere else.

@@ -8,7 +8,7 @@ import { HttpError, now, personIds, randomToken, sha256 } from './store.js';
 // A player is a computer running laptop-music/agent.mjs (`npm run music`). Like the other helpers it connects out, to
 // /api/music/agent with its token (made here, handed over by the page on that computer). It reports the songs in its
 // music folder and what it is doing, whenever that changes; the music itself never comes here. We only ever send it one
-// of ACTIONS, with ids of songs it reported, a position or a volume; it checks them again. The queue is kept by the
+// of ACTIONS, with ids of songs it reported, a position, a volume or on/off; it checks them again. The queue is kept by the
 // helper, so the music goes on without us. Everyone in the family uses every player; not bots or AI assistants.
 
 export const PLAYER_TOKEN_PREFIX = 'pmm_';
@@ -43,6 +43,10 @@ export interface PlayerDTO {
   position: number;
   /** 0–100; null when not known. */
   volume: number | null;
+  /** When a song ends: on to the next one of the list. */
+  autoplay: boolean;
+  /** When a song ends: play it again (goes before autoplay). */
+  repeat: boolean;
   /** Why it stopped, if something went wrong. */
   error: string | null;
 }
@@ -52,12 +56,17 @@ interface PlayerState {
   playing: boolean;
   position: number;
   volume: number | null;
+  autoplay: boolean;
+  repeat: boolean;
   error: string | null;
 }
 
 export type Command =
   | { action: 'play'; song: string; queue: string[] }
-  | { action: 'pause' | 'resume' | 'next' | 'previous' }
+  | { action: 'pause' | 'resume' }
+  /** Look for new songs now; its answer comes after the songs. */
+  | { action: 'refresh' }
+  | { action: 'autoplay' | 'repeat'; on: boolean }
   | { action: 'seek'; position: number }
   | { action: 'volume'; volume: number };
 
@@ -78,6 +87,8 @@ function cleanState(v: any): PlayerState {
     playing: !!song && v.playing === true,
     position: song ? seconds(v.position) : 0,
     volume: isVolume(v?.volume) ? v.volume : null,
+    autoplay: v?.autoplay !== false,
+    repeat: v?.repeat === true,
     error: text(v?.error, 300) || null,
   };
 }
@@ -92,9 +103,12 @@ export function parseCommand(b: any): Command {
     }
     case 'pause':
     case 'resume':
-    case 'next':
-    case 'previous':
+    case 'refresh':
       return { action: b.action };
+    case 'autoplay':
+    case 'repeat':
+      if (typeof b.on !== 'boolean') throw new HttpError(400, 'on must be true or false');
+      return { action: b.action, on: b.on };
     case 'seek':
       if (typeof b.position !== 'number' || !(b.position >= 0 && b.position <= 1e6)) throw new HttpError(400, 'position must be in seconds');
       return { action: 'seek', position: b.position };
@@ -244,7 +258,7 @@ export function registerMusicRoutes(app: App, s: Services) {
   //   helper → {type: 'hello', token, version}    first, within 10 s
   //   server → {type: 'welcome', id, name}        or a close with 4401
   //   helper → {type: 'songs', songs: [Song, …]}  after the welcome, then whenever they changed
-  //   helper → {type: 'state', state}             the same; {song: Song | null, playing, position, volume, error}
+  //   helper → {type: 'state', state}             the same; {song: Song | null, playing, position, volume, autoplay, repeat, error}
   //   server → {type: 'do', cmdId, ...Command}
   //   helper → {type: 'done', cmdId, error?, state}
   //   helper → {type: 'ping'}                     every 30 s; answered with {type: 'pong'} (by the runtime, hub.ts)

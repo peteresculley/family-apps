@@ -118,12 +118,17 @@ export interface Player {
   position: number;
   /** 0–100 */
   volume: number | null;
+  /** When a song ends: on to the next one. */
+  autoplay: boolean;
+  /** When a song ends: play it again (goes before autoplay). */
+  repeat: boolean;
   error: string | null;
 }
 
 export type PlayerCommand =
   | { action: 'play'; song: string; queue: string[] }
-  | { action: 'pause' | 'resume' | 'next' | 'previous' }
+  | { action: 'pause' | 'resume' | 'refresh' }
+  | { action: 'autoplay' | 'repeat'; on: boolean }
   | { action: 'seek'; position: number }
   | { action: 'volume'; volume: number };
 

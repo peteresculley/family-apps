@@ -309,11 +309,12 @@ computer with PulseAudio or PipeWire; it needs `ffmpeg` and `pulseaudio-utils`.
    log, `systemctl --user disable --now family-music` to stop).
 2. On that computer, open **Family → Music → Connect this computer**.
 
-It uses `~/music` or `~/Music` with its subfolders (`MUSIC_DIR` in `laptop-music/.env` for another one), and notices new
-songs within a minute. The sound always comes from the computer's own speakers, even with headphones or a headset
-connected; if they aren't there, it pauses. Tapping a song plays it and then the rest of the list as shown (so search
-first to play only those). The volume is that of the computer's speakers. The songs themselves never leave the computer:
-the site knows their names, and can only ask for one of them to be played, paused, skipped, and so on. For signed-in
+It uses `~/music` or `~/Music` with its subfolders (`MUSIC_DIR` in `laptop-music/.env` for another one), and looks for new
+songs each time someone opens the Family app (and every minute). The sound always comes from the computer's own speakers, even with headphones or a headset
+connected; if they aren't there, it pauses. Tapping a song plays it and, with **Autoplay** on, then the rest of the
+list as shown (so search first to play only those). **Repeat** plays the same song again and again, whatever Autoplay
+says. Both are kept per device. The volume is that of the computer's speakers. The songs themselves never leave the computer:
+the site knows their names, and can only ask for one of them to be played, paused, and so on. For signed-in
 people only, not AI assistants.
 
 ### Wake light (Sleep + Family)

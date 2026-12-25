@@ -116,7 +116,7 @@ function PlayerView({ player: p }: { player: Player }) {
     return [...m];
   }, [shown]);
 
-  /** Plays it, and then the rest of the list as it is shown now. */
+  /** Plays it, and then (with autoplay) the rest of the list as it is shown now. */
   async function play(song: Song) {
     setStarting(song.id);
     await control(p.id, { action: 'play', song: song.id, queue: shown.map((s) => s.id) });
@@ -200,15 +200,11 @@ function NowPlaying({ player: p }: { player: Player }) {
             <span className="value">{length ? clock(length) : ''}</span>
           </label>
           <div className="transport">
-            <button className="icon" aria-label="Previous" onClick={() => void control(p.id, { action: 'previous' })}>
-              <Icon d="M6 5h2.5v14H6zM19 5v14L9.5 12z" />
-            </button>
+            <Toggle label="Autoplay" title="Go on to the next song" on={p.autoplay} set={(on) => control(p.id, { action: 'autoplay', on })} />
             <button className="icon play" aria-label={p.playing ? 'Pause' : 'Play'} onClick={() => void control(p.id, { action: p.playing ? 'pause' : 'resume' })}>
               <Icon d={p.playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M8 5v14l11-7z'} />
             </button>
-            <button className="icon" aria-label="Next" onClick={() => void control(p.id, { action: 'next' })}>
-              <Icon d="M15.5 5H18v14h-2.5zM5 5v14l9.5-7z" />
-            </button>
+            <Toggle label="Repeat" title="Play this song again and again" on={p.repeat} set={(on) => control(p.id, { action: 'repeat', on })} />
           </div>
         </>
       )}
@@ -248,6 +244,24 @@ function useHeld(live: number, send: (v: number) => Promise<unknown>, subject?: 
       timer.current = setTimeout(() => void latest.current(v).finally(() => mine === n.current && setHeld(null)), 250);
     },
   };
+}
+
+function Toggle({ label, title, on, set }: { label: string; title: string; on: boolean; set: (on: boolean) => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      className="toggle"
+      title={title}
+      aria-pressed={on}
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        void set(!on).finally(() => setBusy(false));
+      }}
+    >
+      {label}
+    </button>
+  );
 }
 
 const Icon = ({ d }: { d: string }) => (

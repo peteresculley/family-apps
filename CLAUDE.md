@@ -107,8 +107,9 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   (`npm run music`, Linux), which connects out to the WebSocket `/api/music/agent` (tag `music`) with its token
   (`pmm_…`, valid nowhere else) and reports its `songs` (names and made-up ids, never files or paths) and `state` when
   they change; the seconds are counted from `state_at`, not reported. The server only ever sends `{type:'do', cmdId,
-  action}` with play (a song id + queue of ids)/pause/resume/next/previous/seek/volume, and waits up to 10 s for `done`;
-  the helper re-checks everything. Keep it that way. The queue lives in the helper. **It plays only on the computer's own
+  action}` with play (a song id + queue of ids)/pause/resume/seek/volume/autoplay/repeat (`on`)/refresh (read the folder
+  again; the app asks each time it is opened), and waits up to 10 s for `done`;
+  the helper re-checks everything. Keep it that way. The queue, autoplay and repeat live in the helper. **It plays only on the computer's own
   speakers** (`speakers()`: the PCI sound card's speaker port, never the default output): it switches the port back from
   headphones, moves the stream back, and pauses with an error when they are gone. ffmpeg decodes into `pacat` (ffmpeg's
   own Pulse output cuts off the end of songs). Volume is the speakers' volume. People only, no MCP tools. Its local
