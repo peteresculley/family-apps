@@ -1,12 +1,13 @@
 // Builds the Android apps into mobile/dist/<app>.apk. Only apps that need something a browser can't do get one
-// (see CLAUDE.md): Sleep (cameras, crying alerts) and Family (sharing the phone's location). The rest are PWAs.
+// (see CLAUDE.md): Sleep (cameras, crying alerts, widget), Family (sharing the phone's location) and Today (widget).
+// The rest are PWAs.
 //
 // Each app is a thin Capacitor shell around the live web app on the server, so a normal server deploy updates
 // what the apps show. A new APK is only needed when the Android side changes (this folder).
 //
 //   npm run build            build, signed with mobile/release.jks (made on the first run; back it up)
 //   npm run upload           put dist/*.apk and their versions in the family's R2 bucket (needs Wrangler logged in);
-//                            the apps on the phones then update themselves (Updater.java)
+//                            the apps on the phones then update themselves (Updater.java). Only some: npm run upload -- today
 //
 // Settings come from the environment or mobile/.env:
 //   SERVER_URL=https://chat.example.com     required: where the apps load from
@@ -29,6 +30,7 @@ const distDir = path.join(here, 'dist');
 const APPS = [
   { flavor: 'sleep', name: 'Sleep', prefix: '/s/', web: 'sleep' },
   { flavor: 'family', name: 'Family', prefix: '/f/', web: 'family', firebase: true },
+  { flavor: 'today', name: 'Today', prefix: '/d/', web: 'today' },
 ];
 
 if (fs.existsSync(path.join(here, '.env'))) process.loadEnvFile(path.join(here, '.env'));
@@ -154,7 +156,10 @@ function ensureKeystore() {
 }
 
 function upload() {
-  const apks = APPS.map(({ flavor }) => flavor).filter((f) => fs.existsSync(path.join(distDir, `${f}.apk`)));
+  const only = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+  const unknown = only.find((a) => !APPS.some(({ flavor }) => flavor === a));
+  if (unknown) fail(`No app called ${unknown}.`);
+  const apks = APPS.map(({ flavor }) => flavor).filter((f) => !only.length || only.includes(f)).filter((f) => fs.existsSync(path.join(distDir, `${f}.apk`)));
   if (!apks.length) fail('Nothing in mobile/dist/; run npm run build first.');
   const put = (file) => run('npx', ['wrangler', 'r2', 'object', 'put', `family-apps/apks/${file}`, '--file', path.join(distDir, file), '--remote'], { cwd: repo });
   for (const f of apks) {

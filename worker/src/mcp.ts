@@ -140,7 +140,7 @@ function buildServer(api: Api, me: UserRow, tz: string) {
       jsonSchemaValidator: noElicitation,
       instructions:
         `Family apps for ${me.display_name}: Messages (family chat), To-do (the family shopping list, plus shared and ` +
-        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes), Family (the family members and the smart lights at home) and Today (each person's daily tasks: exercise, vitamins, habits). You act as ${me.display_name}. Times are local (${tz}); every result ` +
+        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes), Family (the family members and the smart lights at home) and Today (each person's daily tasks: exercise, vitamins, habits; and a calendar of things to do on one day). You act as ${me.display_name}. Times are local (${tz}); every result ` +
         `includes "now". Lists, items, children and chats can be named instead of using ids.`,
     },
   );
@@ -981,7 +981,8 @@ function buildServer(api: Api, me: UserRow, tz: string) {
       title: 'Daily list',
       description:
         "The Today app's daily list: what each family member takes or does every day (vitamins, exercise), whether " +
-        "it's checked off today, and on how many of the last 7 days it was. The list starts fresh at local midnight.",
+        "it's checked off today, and on how many of the last 7 days it was. The list starts fresh at local midnight. " +
+        "Also what is on the calendar for today only (onlyToday).",
       annotations: READ,
     },
     tool(async () => {
@@ -999,8 +1000,10 @@ function buildServer(api: Api, me: UserRow, tz: string) {
                 doneToday: i.done ? `${fmt(i.done.at)} by ${nameOf(users, i.done.by)}` : false,
                 last7Days: `${i.doneDates.length} of ${(daily.days as string[]).filter((d) => d >= i.since).length} days`,
               })),
+            onlyToday: (daily.events as any[]).filter((e) => e.memberId === m.id).map((e) => eventOut(e, members, users)),
           }))
-          .filter((p) => p.items.length),
+          .filter((p) => p.items.length || p.onlyToday.length)
+          .map(({ onlyToday, ...p }) => ({ ...p, ...(onlyToday.length && { onlyToday }) })),
       };
     }),
   );
@@ -1076,6 +1079,82 @@ function buildServer(api: Api, me: UserRow, tz: string) {
       const m = await findMember(who);
       const { item } = await api('POST', '/api/daily/items', { memberId: m.id, name });
       return { id: item.id, person: m.name, name: item.name };
+    }),
+  );
+
+  // Today's calendar: things to do on one day.
+
+  const eventOut = (e: any, members: any[], users: any[]) => ({
+    id: e.id,
+    name: e.name,
+    date: e.date,
+    person: members.find((m) => m.id === e.memberId)?.name ?? '?',
+    done: e.done ? `${fmt(e.done.at)} by ${nameOf(users, e.done.by)}` : false,
+  });
+
+  server.registerTool(
+    'list_calendar',
+    {
+      title: 'Calendar',
+      description: "The Today app's calendar: things a family member has to do on one particular day, from one date to another (both included).",
+      inputSchema: {
+        from: z.string().describe('YYYY-MM-DD'),
+        to: z.string().describe('YYYY-MM-DD, at most 400 days later'),
+        person: z.string().optional().describe('Only this family member ("me" for me)'),
+      },
+      annotations: READ,
+    },
+    tool(async ({ from, to, person: who }: { from: string; to: string; person?: string }) => {
+      const [{ events }, members, users] = await Promise.all([
+        api('GET', `/api/daily/events?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+        familyList(),
+        people(),
+      ]);
+      const member = who === undefined ? undefined : await findMember(who);
+      return { now: nowLine(), events: (events as any[]).filter((e) => !member || e.memberId === member.id).map((e) => eventOut(e, members, users)) };
+    }),
+  );
+
+  server.registerTool(
+    'add_calendar_event',
+    {
+      title: 'Add to the calendar',
+      description:
+        'Schedule something a family member has to do on one day, e.g. "Dentist 14:30". It shows on their Today list on that day only. ' +
+        'A time goes in the name. For something to do every day use add_daily_item.',
+      inputSchema: {
+        person: z.string().describe('Family member name or id ("me" for me)'),
+        name: z.string(),
+        date: z.string().describe('YYYY-MM-DD'),
+      },
+      annotations: WRITE,
+    },
+    tool(async ({ person: who, name, date }: { person: string; name: string; date: string }) => {
+      const m = await findMember(who);
+      const { event } = await api('POST', '/api/daily/events', { memberId: m.id, name, date });
+      return { now: nowLine(), id: event.id, person: m.name, name: event.name, date: event.date };
+    }),
+  );
+
+  server.registerTool(
+    'update_calendar_event',
+    {
+      title: 'Change a calendar event',
+      description: 'Move, rename, reassign or check off something on the calendar. Get its id from list_calendar or get_daily.',
+      inputSchema: {
+        id: z.number().int(),
+        name: z.string().optional(),
+        date: z.string().optional().describe('YYYY-MM-DD, to move it to another day'),
+        person: z.string().optional().describe('Family member name or id ("me" for me)'),
+        done: z.boolean().optional(),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { id: number; name?: string; date?: string; person?: string; done?: boolean }) => {
+      const memberId = a.person === undefined ? undefined : (await findMember(a.person)).id;
+      let { event } = await api('PATCH', `/api/daily/events/${a.id}`, { name: a.name, date: a.date, memberId });
+      if (a.done !== undefined) ({ event } = await api('PUT', `/api/daily/events/${a.id}/done`, { done: a.done }));
+      return { now: nowLine(), ...eventOut(event, await familyList(), await people()) };
     }),
   );
 

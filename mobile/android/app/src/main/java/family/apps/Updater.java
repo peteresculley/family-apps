@@ -235,10 +235,10 @@ final class Updater {
         }
     }
 
-    private static class SignedOut extends Exception {}
+    static class SignedOut extends Exception {}
 
     /** A page of our server with the app's own sign-in; anything but 200 is an error. */
-    private static HttpURLConnection open(Context ctx, String path) throws Exception {
+    static HttpURLConnection open(Context ctx, String path) throws Exception {
         String url = URI.create(CapConfig.loadDefault(ctx).getServerUrl()).resolve(path).toString();
         HttpURLConnection c = (HttpURLConnection) URI.create(url).toURL().openConnection();
         c.setConnectTimeout(15000);

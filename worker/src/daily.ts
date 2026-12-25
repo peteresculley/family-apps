@@ -8,6 +8,9 @@ import { fromLocal, localDate, localParts } from '../../server/src/localTime.js'
 // A check belongs to a local date, so each day starts with a fresh list and the old days stay as the record.
 // Removing an item archives it (archived_at) so its record stays. Everyone sees and changes everything; AI
 // assistants may read, add, rename and check off, but not remove.
+//
+// Its Calendar tab: events, things to do on one day only (daily_events). They are on the Today list on their date, and
+// nowhere but in the calendar on other days, done or not. Unlike items they can be deleted: there's no record to keep.
 
 const MAX_NAME = 80;
 /** Days of record that come with each item: today and the 6 before. */
@@ -28,6 +31,32 @@ export interface DailyItemDTO {
   createdAt: number;
 }
 
+/** Something to do on one day, from the calendar. */
+export interface DailyEventDTO {
+  id: number;
+  memberId: number;
+  name: string;
+  /** Local date (YYYY-MM-DD). */
+  date: string;
+  done: { by: number | null; at: number } | null;
+  createdAt: number;
+}
+
+/** The most days GET /api/daily/events gives at once. */
+const MAX_EVENT_DAYS = 400;
+
+const eventOut = (r: any): DailyEventDTO => ({
+  id: r.id,
+  memberId: r.member_id,
+  name: r.name,
+  date: r.date,
+  done: r.done_at === null ? null : { by: r.done_by, at: r.done_at },
+  createdAt: r.created_at,
+});
+
+const eventsBetween = (db: DB, from: string, to: string) =>
+  (db.prepare('SELECT * FROM daily_events WHERE date >= ? AND date <= ? ORDER BY date, id').all(from, to) as any[]).map(eventOut);
+
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** The local date `n` days after `date`. */
@@ -36,7 +65,7 @@ function addDays(date: string, n: number, tz: string) {
   return localDate(fromLocal(y, m, d + n, 12, 0, 0, tz), tz);
 }
 
-/** Today's items, each with the record of the days before. */
+/** Today's items, each with the record of the days before, and today's events. */
 export function dailyList(db: DB, tz: string, t = now()) {
   const today = localDate(t, tz);
   const p = localParts(t, tz);
@@ -56,7 +85,7 @@ export function dailyList(db: DB, tz: string, t = now()) {
       createdAt: r.created_at,
     };
   });
-  return { today, days, nextDayAt: fromLocal(p.year, p.month, p.day + 1, 0, 0, 0, tz), items };
+  return { today, days, nextDayAt: fromLocal(p.year, p.month, p.day + 1, 0, 0, 0, tz), items, events: eventsBetween(db, today, today) };
 }
 
 export interface HistoryItemDTO {
@@ -127,6 +156,13 @@ function parseName(v: unknown): string {
   return s;
 }
 
+function parseDate(v: unknown, what = 'date'): string {
+  // Through Date, so that 30 February isn't one.
+  const t = typeof v === 'string' && DATE.test(v) ? Date.parse(`${v}T00:00Z`) : NaN;
+  if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== v) throw new HttpError(400, `${what} must be a date, YYYY-MM-DD`);
+  return v;
+}
+
 function parseMember(db: DB, v: unknown): number {
   if (!Number.isInteger(v) || !db.prepare('SELECT 1 FROM family_members WHERE id = ?').get(v)) throw new HttpError(400, 'No such family member');
   return v as number;
@@ -178,8 +214,7 @@ export function registerDailyRoutes(app: App, s: Services) {
     const b = await readBody<{ done?: unknown; date?: unknown }>(c);
     if (typeof b.done !== 'boolean') throw new HttpError(400, 'done must be true or false');
     const today = localDate(now(), tz);
-    const date = b.date === undefined ? today : b.date;
-    if (typeof date !== 'string' || !DATE.test(date)) throw new HttpError(400, 'date must be YYYY-MM-DD');
+    const date = b.date === undefined ? today : parseDate(b.date);
     if (date > today || date <= addDays(today, -EDITABLE_DAYS, tz)) throw new HttpError(400, `Only the last ${EDITABLE_DAYS} days can be changed`);
     if (date < localDate(cur.created_at, tz)) throw new HttpError(400, `${cur.name} wasn't on the list yet then`);
     if (b.done)
@@ -187,6 +222,69 @@ export function registerDailyRoutes(app: App, s: Services) {
     else db.prepare('DELETE FROM daily_checks WHERE item_id = ? AND date = ?').run(cur.id, date);
     changed();
     return c.json({ item: itemOut(cur.id) });
+  });
+
+  // Today for the person asking, for the Android app's home screen widget (TodayWidget.java). member is null when nobody in
+  // the family is linked to their sign-in.
+  app.get('/api/daily/mine', person, (c) => {
+    const member = db.prepare('SELECT id, name FROM family_members WHERE user_id = ?').get(c.get('user').id) as { id: number; name: string } | undefined;
+    const { today, nextDayAt, items, events } = dailyList(db, tz);
+    const mine = [...events, ...items].filter((i) => i.memberId === member?.id).map((i) => ({ name: i.name, done: !!i.done }));
+    return c.json({ today, nextDayAt, member: member ?? null, items: mine });
+  });
+
+  // ----- The calendar -----
+
+  const getEvent = (id: number) => db.prepare('SELECT * FROM daily_events WHERE id = ?').get(id) as any;
+
+  app.get('/api/daily/events', person, (c) => {
+    const from = parseDate(c.req.query('from'), 'from');
+    const to = parseDate(c.req.query('to'), 'to');
+    if (Date.parse(to) - Date.parse(from) > MAX_EVENT_DAYS * 86_400_000) throw new HttpError(400, `At most ${MAX_EVENT_DAYS} days at once`);
+    return c.json({ events: eventsBetween(db, from, to) });
+  });
+
+  app.post('/api/daily/events', person, async (c) => {
+    const b = await readBody<{ memberId?: unknown; name?: unknown; date?: unknown }>(c);
+    const memberId = parseMember(db, b.memberId);
+    const name = parseName(b.name);
+    const date = parseDate(b.date);
+    const id = Number(
+      db.prepare('INSERT INTO daily_events (member_id, name, date, created_by, created_at) VALUES (?, ?, ?, ?, ?)').run(memberId, name, date, c.get('user').id, now())
+        .lastInsertRowid,
+    );
+    changed();
+    return c.json({ event: eventOut(getEvent(id)) }, 201);
+  });
+
+  app.patch('/api/daily/events/:id', person, async (c) => {
+    const cur = getEvent(Number(c.req.param('id')));
+    if (!cur) return notFound(c);
+    const b = await readBody<{ memberId?: unknown; name?: unknown; date?: unknown }>(c);
+    const name = b.name === undefined ? cur.name : parseName(b.name);
+    const memberId = b.memberId === undefined ? cur.member_id : parseMember(db, b.memberId);
+    const date = b.date === undefined ? cur.date : parseDate(b.date);
+    db.prepare('UPDATE daily_events SET name = ?, member_id = ?, date = ? WHERE id = ?').run(name, memberId, date, cur.id);
+    changed();
+    return c.json({ event: eventOut(getEvent(cur.id)) });
+  });
+
+  // On any day: done early, or ticked afterwards.
+  app.put('/api/daily/events/:id/done', person, async (c) => {
+    const cur = getEvent(Number(c.req.param('id')));
+    if (!cur) return notFound(c);
+    const b = await readBody<{ done?: unknown }>(c);
+    if (typeof b.done !== 'boolean') throw new HttpError(400, 'done must be true or false');
+    if (!b.done) db.prepare('UPDATE daily_events SET done_by = NULL, done_at = NULL WHERE id = ?').run(cur.id);
+    else if (cur.done_at === null) db.prepare('UPDATE daily_events SET done_by = ?, done_at = ? WHERE id = ?').run(c.get('user').id, now(), cur.id);
+    changed();
+    return c.json({ event: eventOut(getEvent(cur.id)) });
+  });
+
+  app.delete('/api/daily/events/:id', human, (c) => {
+    if (!db.prepare('DELETE FROM daily_events WHERE id = ?').run(Number(c.req.param('id'))).changes) return notFound(c);
+    changed();
+    return c.json({ ok: true });
   });
 
   // Off the list from now on; its record stays.

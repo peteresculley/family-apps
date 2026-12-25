@@ -479,6 +479,20 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX sessions_user ON sessions(user_id);
   ALTER TABLE users ADD COLUMN signed_out_at INTEGER;
   `,
+  `
+  -- The Today app's calendar: something to do on one day (a local date, YYYY-MM-DD), for one family member.
+  CREATE TABLE daily_events (
+    id INTEGER PRIMARY KEY,
+    member_id INTEGER NOT NULL REFERENCES family_members(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    date TEXT NOT NULL,
+    done_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    done_at INTEGER,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX daily_events_date ON daily_events(date);
+  `,
 ];
 
 /**
@@ -492,7 +506,7 @@ export const TABLES = [
   'iot_hubs', 'iot_devices', 'family_members', 'sleeps', 'resettles', 'cameras', 'tapo_account', 'cries', 'cry_tokens', 'iot_events', 'iot_commands',
   'oauth_clients', 'oauth_codes', 'oauth_grants', 'oauth_tokens',
   'recipes', 'recipe_versions',
-  'daily_items', 'daily_checks',
+  'daily_items', 'daily_checks', 'daily_events',
   'location_people',
   'music_players',
 ];

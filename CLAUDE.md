@@ -5,7 +5,8 @@ Durable Object with one SQLite database, one hostname, one set of accounts**. Us
 
 **Design rule: web first, native only when a browser can't do it.** Every app is a PWA. An app gets an Android APK
 only when it needs a feature from outside the browser (today Sleep: Tapo cameras, reading the Tapo app's
-crying notifications, a home screen widget; and Family: sharing the phone's location in the background). Don't add an APK (a `mobile/` flavor, `mobile/build.mjs` `APPS`, `worker/src/apks.ts` `APPS`)
+crying notifications, a home screen widget; Family: sharing the phone's location in the background; and Today: a home
+screen widget). Don't add an APK (a `mobile/` flavor, `mobile/build.mjs` `APPS`, `worker/src/apks.ts` `APPS`)
 for convenience, looks or "feels more like an app"; if the web can do it, do it in the web app. Messages and To-do had
 APKs once and were dropped for this reason.
 
@@ -23,7 +24,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 | EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
 | Buttons | `/b/` (`/b/computers`) | `web/buttons/` | `buttons.ts` (+ helper `laptop-buttons/agent.mjs`) | `button_machines`, `buttons`, `button_runs` |
 | Family | `/f/` = Music, `/f/map` (this phone `/f/map/phone`), `/f/people`, `/f/devices` (a light's history `/f/devices/<id>`) | `web/family/` | `music.ts` (+ helper `laptop-music/agent.mjs`), `family.ts`, `devices.ts` (+ helper `laptop-iot/agent.mjs`), `location.ts`, `fcm.ts` | `family_members`, `cameras`, `iot_hubs`, `iot_devices`, `iot_events`, `iot_commands`, `location_people`, `location_latest`, `music_players` |
-| Today | `/d/` = Today, `/d/history` (was Health at `/h/`, which redirects) | `web/today/` | `daily.ts` | `daily_items`, `daily_checks` |
+| Today | `/d/` = Today, `/d/calendar`, `/d/history` (was Health at `/h/`, which redirects) | `web/today/` | `daily.ts` | `daily_items`, `daily_checks`, `daily_events` |
 
 ### Server (`worker/src/`, Cloudflare Worker + Durable Object, Hono)
 - `index.ts` is the Worker: pages of the web apps (`sites.ts`), everything else goes to the one Durable Object (`server.ts`,
@@ -136,8 +137,11 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   to run, and the old days are the record. Removing an item archives it (`archived_at`) to keep its record. The page
   reloads at `nextDayAt`. `GET /api/daily/history?days=` (History tab, `web/today/src/stats.ts`) includes removed
   items with their last day (`until`); streaks are counted over all checks. Today counts in a rate only once done.
+  The Calendar tab's events (`daily_events`) are things to do on one local date: on the Today list (`events` in
+  `GET /api/daily`) on that date only, not carried over when not done, not in History, and really deleted.
+  `GET /api/daily/mine` is the Android widget's list: today for the family member linked to the person asking.
   Everyone sees and checks everything; OAuth may do all but remove. MCP: `get_daily`, `daily_history`,
-  `check_daily_item`, `add_daily_item`. (`/api/health` is the server's own health check, not this app: its API is `/api/daily`.)
+  `check_daily_item`, `add_daily_item`, `list_calendar`, `add_calendar_event`, `update_calendar_event`. (`/api/health` is the server's own health check, not this app: its API is `/api/daily`.)
 - `wakeLight.ts`: a child's wake light. The alarm sends a light (`sendLight` returned by `registerDeviceRoutes`)
   `WAKE_COLOUR` once a nap has lasted `wake_after_min` (`family_members.wake_device_id`); once per sleep
   (`sleeps.wake_pressed_at`), not for night sleeps, not more than 15 min late, retried while the hub is offline.
@@ -172,14 +176,14 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
 
 ### Android apps (`mobile/`, Capacitor 8, not an npm workspace)
 - One Gradle project with a product flavor per app that needs native features (see the design rule above): `sleep`
-  (`family.apps.sleep`) and `family` (`family.apps.family`). It loads the live site via Capacitor `server.url` (`https://<host>/s/`), so web
+  (`family.apps.sleep`), `family` (`family.apps.family`) and `today` (`family.apps.today`). It loads the live site via Capacitor `server.url` (`https://<host>/s/`), so web
   changes need no new APK.
 - `mobile/build.mjs` (`npm run build` in `mobile/`) writes the gitignored `android/app/src/<flavor>/` (capacitor
   config with `SERVER_URL` from `mobile/.env`, icon from `web/<app>/public/icon-maskable-512.png`, colour), creates
   the signing key on first run, and outputs `mobile/dist/<flavor>.apk`. Phones download them from the home page;
   the server serves `apks/<app>.apk` from R2 (`worker/src/apks.ts`), with the version code from `apks/<app>.json` (written by
   the build, uploaded with it) in `GET /api/apks`.
-- `Updater` (both apps) updates the app itself: an exact alarm at 7:00 local time starts an expedited job (any network) that asks
+- `Updater` (all apps) updates the app itself: an exact alarm at 7:00 local time starts an expedited job (any network) that asks
   `/api/apks` with the WebView's session cookie, downloads into a `PackageInstaller` session and installs without asking
   (Android 12+, once *Install unknown apps* is allowed). Installing kills the app, and by the owner's choice it is **not** held
   back by anything, not even playing cameras: nobody watches them at 7:00. If someone starts running the cameras all night, or a
@@ -198,9 +202,12 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
   awake, black = asleep. Asks `GET /api/sleep/status` with the WebView's session cookie: every 15 min (JobScheduler), on
   leaving the app, and on unlocking the phone if `CryListenerService` runs. The minutes count by themselves: a `TextClock` in
   a made-up time zone in which the child fell asleep or woke up at 0:00.
+- `TodayWidget` (Today flavor only, via `@bool/today_widget`): home screen widget with the signed-in person's list for today,
+  ticks shown but nothing to press; a tap opens the app. Asks `GET /api/daily/mine` every 15 min (JobScheduler), on leaving
+  the app, and just after midnight (alarm). Its colours are resources, so it follows dark mode.
 - Location sharing (Family flavor only) is in `android/app/src/location/` (Java, its own manifest with the location
   permissions, Play services location, Firebase Messaging, WorkManager; added to the `family` source set in
-  `build.gradle`, so Sleep has none of it; `MainActivity` registers `LocationPlugin` by name when it exists). `Tracker`:
+  `build.gradle`, so the others have none of it; `MainActivity` registers `LocationPlugin` by name when it exists). `Tracker`:
   still = no location updates, woken by an activity transition or leaving a geofence; moving = fused balanced power,
   3 min / 50 m, batched, back to still on `STILL` or after 12 min without a fix. Only the newest fix is kept and
   uploaded (`UploadWorker`, at most every 5 min), plus a 45-min heartbeat. `PushService` handles the FCM pushes.

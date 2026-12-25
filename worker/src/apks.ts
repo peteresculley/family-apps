@@ -7,7 +7,7 @@ import { notFound, type App, type Services } from './http.js';
 // from this site, and update themselves when the version here is newer (Updater.java).
 
 // Only apps that need something a browser can't do have an APK (see CLAUDE.md).
-const APPS = ['sleep', 'family'] as const;
+const APPS = ['sleep', 'family', 'today'] as const;
 
 /** The APK's Android version code; 0 when not known (then no phone updates to it). */
 async function version(s: Services, name: string): Promise<number> {

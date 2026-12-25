@@ -9,7 +9,7 @@ const APPS = [
   { href: '/r/', name: 'EatWell', blurb: 'Our recipes', icon: '/r/favicon.svg' },
   { href: '/b/', name: 'Buttons', blurb: 'Run scripts on your computer', icon: '/b/favicon.svg' },
   { href: '/f/', name: 'Family', blurb: 'Music, the map, the family and the devices at home', icon: '/f/favicon.svg' },
-  { href: '/d/', name: 'Today', blurb: 'Exercise, vitamins and other daily tasks', icon: '/d/favicon.svg' },
+  { href: '/d/', name: 'Today', blurb: 'Daily tasks like exercise and vitamins, and a calendar', icon: '/d/favicon.svg' },
 ];
 
 export function Home() {
@@ -93,13 +93,13 @@ function AndroidApps() {
   }, []);
   if (!apks.length) return null;
 
-  const names: Record<string, string> = { sleep: 'Sleep', family: 'Family' };
+  const names: Record<string, string> = { sleep: 'Sleep', family: 'Family', today: 'Today' };
   const date = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   return (
     <section className="connections">
       <h2>Android apps</h2>
       <p className="tip">
-        Needed for the baby camera in Sleep, and for sharing your location in Family. Each signs in separately from the browser. Open the file on the phone to install it,
+        Needed for the baby camera in Sleep, for sharing your location in Family, and for having your Today list on the home screen. Each signs in separately from the browser. Open the file on the phone to install it,
         allowing installs from your browser if asked. After that it updates itself, once you allow it to when it asks.
       </p>
       <ul>

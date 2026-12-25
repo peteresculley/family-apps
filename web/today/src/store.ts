@@ -1,7 +1,7 @@
 import { ApiError, goToLogin, signOut, type User } from '../../shared/api';
 import { startLive } from '../../shared/live';
 import { createStore } from '../../shared/store';
-import { api, type Daily, type DailyItem, type Member } from './api';
+import { api, type Daily, type DailyEvent, type DailyItem, type Member } from './api';
 
 interface State {
   phase: 'loading' | 'ready';
@@ -10,7 +10,7 @@ interface State {
   people: User[];
   members: Member[];
   daily: Daily | null;
-  /** Goes up with every change someone makes, so the History tab knows to reload. */
+  /** Goes up with every change someone makes, so the Calendar and History tabs know to reload. */
   changes: number;
   connected: boolean;
   error: string | null;
@@ -104,4 +104,39 @@ export async function saveItem(id: number | null, memberId: number, name: string
 export async function removeItem(id: number) {
   await api.removeItem(id);
   await loadDaily();
+}
+
+// ---------- the calendar ----------
+
+/** Reloads today's list, and has the Calendar tab reload. */
+async function eventsChanged() {
+  set((s) => ({ changes: s.changes + 1 }));
+  await loadDaily();
+}
+
+export async function toggleEvent(event: DailyEvent) {
+  const done = !event.done;
+  // On today's list it shows at once.
+  set((s) =>
+    s.daily
+      ? { daily: { ...s.daily, events: s.daily.events.map((e) => (e.id === event.id ? { ...e, done: done ? { by: s.me?.id ?? null, at: Date.now() } : null } : e)) } }
+      : {},
+  );
+  try {
+    await api.setEventDone(event.id, done);
+  } catch (e) {
+    showError(e);
+  }
+  await eventsChanged().catch(() => {});
+}
+
+export async function saveEvent(id: number | null, f: { memberId: number; name: string; date: string }) {
+  if (id === null) await api.addEvent(f);
+  else await api.updateEvent(id, f);
+  await eventsChanged();
+}
+
+export async function removeEvent(id: number) {
+  await api.removeEvent(id);
+  await eventsChanged();
 }

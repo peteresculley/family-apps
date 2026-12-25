@@ -1,23 +1,23 @@
 import { useState } from 'react';
-import type { DailyItem, Member } from '../api';
+import type { Member } from '../api';
+import { CheckRow } from '../CheckRow';
 import { ItemDialog } from '../ItemDialog';
-import { toggle, useStore } from '../store';
+import { dayLabel } from '../stats';
+import { toggle, toggleEvent, useStore } from '../store';
 
-/** Today's list, by person. Anyone checks anything off; checked items stay until the day is over. */
+/** Today's list, by person: what the calendar has for today, then the daily items. Anyone checks anything off; checked items stay until the day is over. */
 export function DailyPage() {
   const daily = useStore((s) => s.daily);
   const members = useStore((s) => s.members);
-  const people = useStore((s) => s.people);
   const me = useStore((s) => s.me);
-  const [editing, setEditing] = useState<DailyItem | { memberId: number | null } | null>(null);
+  const [editing, setEditing] = useState<{ item: { id: number; name: string } | null; memberId: number | null; date?: string } | null>(null);
   if (!daily) return null;
 
   // The person signed in first, then the family's own order.
   const order = [...members].sort((a, b) => Number(b.userId === me?.id) - Number(a.userId === me?.id));
-  const groups = order.map((m) => ({ member: m, items: daily.items.filter((i) => i.memberId === m.id) })).filter((g) => g.items.length);
-  const byName = (id: number | null) => (id === me?.id ? 'you' : (people.find((p) => p.id === id)?.displayName ?? 'someone'));
-  const time = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-  const dayName = (d: string) => new Date(`${d}T12:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  const groups = order
+    .map((m) => ({ member: m, items: daily.items.filter((i) => i.memberId === m.id), events: daily.events.filter((e) => e.memberId === m.id) }))
+    .filter((g) => g.items.length || g.events.length);
 
   return (
     <main className="content">
@@ -29,59 +29,47 @@ export function DailyPage() {
       ) : (
         groups.length === 0 && <p className="hint">Add the vitamins (or anything else) someone takes every day. Everyone sees and checks off everyone's.</p>
       )}
-      {groups.map(({ member, items }) => {
-        const done = items.filter((i) => i.done).length;
+      {groups.map(({ member, items, events }) => {
+        const all = [...events, ...items];
+        const done = all.filter((i) => i.done).length;
         return (
           <section key={member.id}>
             <h3 className="section person">
               <span>{member.name}</span>
-              <span className={done === items.length ? 'all-done' : ''}>
-                {done} of {items.length}
+              <span className={done === all.length ? 'all-done' : ''}>
+                {done} of {all.length}
               </span>
             </h3>
             <ul className="rows">
+              {events.map((e) => (
+                <CheckRow key={`e${e.id}`} item={e} note="Only today" onToggle={() => void toggleEvent(e)} onEdit={() => setEditing({ item: e, memberId: e.memberId, date: e.date })} />
+              ))}
               {items.map((i) => (
-                <li key={i.id} className={i.done ? 'done' : ''}>
-                  <button className="row check-row-btn" onClick={() => void toggle(i)} aria-pressed={!!i.done}>
-                    <span className="tick" aria-hidden>
-                      <svg viewBox="0 0 24 24" width="18" height="18">
-                        <path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-                      </svg>
-                    </span>
-                    <span className="row-text">
-                      <strong>{i.name}</strong>
-                      <small className="muted">{i.done ? `Done ${time(i.done.at)} by ${byName(i.done.by)}` : 'Not yet'}</small>
-                    </span>
-                    <span className="week" aria-label="The last 7 days">
-                      {daily.days.map((d) => (
-                        <span
-                          key={d}
-                          title={dayName(d)}
-                          className={`day-dot ${d < i.since ? 'before' : i.doneDates.includes(d) ? 'yes' : d === daily.today ? 'today' : 'no'}`}
-                        />
-                      ))}
-                    </span>
-                  </button>
-                  <button className="icon edit" aria-label={`Edit ${i.name}`} onClick={() => setEditing(i)}>
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M12 20h9" />
-                      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
-                    </svg>
-                  </button>
-                </li>
+                <CheckRow key={i.id} item={i} note="Not yet" onToggle={() => void toggle(i)} onEdit={() => setEditing({ item: i, memberId: i.memberId })}>
+                  <span className="week" aria-label="The last 7 days">
+                    {daily.days.map((d) => (
+                      <span
+                        key={d}
+                        title={dayLabel(d)}
+                        className={`day-dot ${d < i.since ? 'before' : i.doneDates.includes(d) ? 'yes' : d === daily.today ? 'today' : 'no'}`}
+                      />
+                    ))}
+                  </span>
+                </CheckRow>
               ))}
             </ul>
           </section>
         );
       })}
       {members.length > 0 && (
-        <button className="primary add" onClick={() => setEditing({ memberId: defaultMember(order, me?.id) })}>
+        <button className="primary add" onClick={() => setEditing({ item: null, memberId: defaultMember(members, me?.id) })}>
           Add a daily item
         </button>
       )}
-      {editing && <ItemDialog item={'id' in editing ? editing : null} memberId={editing.memberId} onClose={() => setEditing(null)} />}
+      {editing && <ItemDialog {...editing} onClose={() => setEditing(null)} />}
     </main>
   );
 }
 
-const defaultMember = (members: Member[], myId: number | undefined) => members.find((m) => m.userId === myId)?.id ?? members[0]?.id ?? null;
+/** Who something new is for: the person signed in, if they're in the family. */
+export const defaultMember = (members: Member[], myId: number | undefined) => members.find((m) => m.userId === myId)?.id ?? members[0]?.id ?? null;

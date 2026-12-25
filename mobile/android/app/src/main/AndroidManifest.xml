@@ -76,6 +76,25 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <!-- Today app only (@bool/today_widget): the home screen widget with today's list. -->
+        <receiver
+            android:name=".TodayWidget"
+            android:label="@string/today_widget_name"
+            android:enabled="@bool/today_widget"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/today_widget_info" />
+        </receiver>
+        <service
+            android:name=".TodayWidget$Refresh"
+            android:enabled="@bool/today_widget"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Installs new versions of this app from our server (Updater). -->
         <service
             android:name=".Updater$Job"

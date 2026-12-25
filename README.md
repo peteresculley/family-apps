@@ -12,7 +12,7 @@ Each installs on Android as its own PWA and works in any laptop browser.
 | `/r/` | **EatWell**: the family recipes, mostly saved by Claude or ChatGPT ("add this recipe to EatWell"). Search by title, ingredient or tag; each recipe records who added it. Steps reference ingredients as `{{key}}`, so they show their own amounts, scaled to the servings you pick. **Cook** shows one big step at a time and keeps the screen on. **Add to shopping list** puts the ingredients on the To-do shopping list at the chosen servings. Every edit keeps the previous version (**History** in the recipe menu, with Restore). Pictures are stored on the server (from a link an assistant passes, or a photo you add), and recipes and pictures stay readable offline. Recipes can only be deleted in the app, not by an assistant |
 | `/b/` | **Buttons**: big buttons on your phone that run scripts on your own computer (below). Each has a name, icon and colour, can ask before running, and shows how its last run went and what the script printed. Yours only, unless you share one: then everyone can see and press it, and only you can change it. Computers and their scripts at `/b/computers` |
 | `/f/` | **Family**, in four tabs. **Music** (`/f/`): pick a device, then play its songs, with the place in the song and the volume; several devices can play at once (below). **Family** (`/f/people`): the family's people, each with their relationship (Sleep tracks the ones marked "Our child"; anyone can be linked to their sign-in). **Map** (`/f/map`, only for the people who share their location, below): where each of them is, as their phone last said. **Devices** (`/f/devices`): the smart lights at home (on/off, brightness, colour, for everyone) with each light's history at `/f/devices/<id>`, the two baby cameras' addresses, and the computer at home that watches the devices (below) |
-| `/d/` | **Today**, the daily tasks. **Today** tab (`/d/`): what each person in Family takes or does every day (vitamins, exercise), amount and all in one line. Everyone sees and checks off everyone's; checked items stay ticked until midnight, when the list starts fresh. Each item shows the last 7 days as dots, and removing an item keeps its record. **History** (`/d/history`): over 7, 30 or 90 days, each person's share done, a calendar of the days (green: all done, red: none) and per item its rate, current streak and best streak |
+| `/d/` | **Today**, the daily tasks. **Today** tab (`/d/`): what each person in Family takes or does every day (vitamins, exercise), amount and all in one line. Everyone sees and checks off everyone's; checked items stay ticked until midnight, when the list starts fresh. **Calendar** (`/d/calendar`): a month of things to do on one day only ("Dentist 14:30"), each for one person; on that day they are at the top of their Today list, and the next day they are gone from it, done or not (the calendar keeps them). Each item shows the last 7 days as dots, and removing an item keeps its record. **History** (`/d/history`): over 7, 30 or 90 days, each person's share done, a calendar of the days (green: all done, red: none) and per item its rate, current streak and best streak |
 
 Cloudflare Access signs people in (e.g. with Google), once for all the apps; who you are here goes by your email. After that a
 device stays signed in for as long as it is used (it ends after 180 days without). **Sign out everywhere**, at the bottom of the
@@ -57,7 +57,7 @@ It is meant to fit the free plan. `server/` is the old Node server, kept only un
    Everything else is reachable without Access, and the server checks each request itself: a session (below), or the key of a
    bot, assistant, helper or phone.
 
-   The Sleep Android app can't use Google's sign-in (Google refuses in-app browsers), so also have the **One-time PIN** login
+   The Android apps can't use Google's sign-in (Google refuses in-app browsers), so also have the **One-time PIN** login
    method. If you add a second hostname, turn off **Eager redirect cookie**: it sends people through every hostname after signing
    in, which throws the Sleep Android app out to the browser.
 5. Give the Worker its secrets, each with `npx wrangler secret put <name>` in `worker/`: `ACCESS_TEAM` (the Zero Trust team name),
@@ -80,11 +80,15 @@ For a copy of your own: `npm run admin -- --live backup family.json` (the databa
 ## Android apps (and the baby camera)
 
 `mobile/` builds an Android app only for an app that needs something a browser can't do: Sleep (the Tapo baby cameras,
-the crying notifications, and a home screen widget) and Family (sharing your location in the background). The others are installed as PWAs. The app is a
+the crying notifications, and a home screen widget), Family (sharing your location in the background) and Today (a home screen widget). The others are installed as PWAs. The app is a
 thin [Capacitor](https://capacitorjs.com) shell that shows the live web app from your server. Deploying the server
 as usual updates it too. A new APK is only needed when something in `mobile/` changes.
 
 What they add over the PWAs:
+- **Today: the home screen widget.** Your own list for today, from the calendar and the daily items, with the done ones
+  ticked. It only shows them; tap it to open the app. Long-press the home screen → **Widgets** → **Today** to add it. It's
+  up to date when you leave the app and right after midnight, and otherwise within about 15 minutes. You must be linked to your
+  sign-in in Family (`/f/people`).
 - **Sleep: the baby cameras.** The camera button is a dropdown: either of the two cameras, or both at once (one
   above the other), full screen with sound. Browsers can't play the cameras, so the phone plays them the way the
   Tapo app does (port 8800; not RTSP, which kept going to sleep), directly from the cameras, at their smaller stream
@@ -233,8 +237,9 @@ OpenStreetMap's tile servers see which part of the map you look at, and from whe
 ```bash
 cd mobile && npm install
 echo 'SERVER_URL=https://chat.example.com' > .env
-npm run build      # → mobile/dist/sleep.apk, mobile/dist/family.apk
+npm run build      # → mobile/dist/sleep.apk, family.apk, today.apk
 npm run upload     # put them in the R2 bucket, as apks/<app>.apk, with their versions; the phones then update themselves
+                   # (only some of them: npm run upload -- today)
 ```
 The first build creates the signing key, `mobile/release.jks` + `mobile/keystore.properties`. **Back both up.**
 Android only installs an update signed with the same key. Without it, you'd have to uninstall the apps and sign in
@@ -386,9 +391,9 @@ web/sleep/     React + Vite PWA: sleep tracking
 web/recipes/   React + Vite PWA: EatWell recipes
 web/buttons/   React + Vite PWA: buttons that run scripts on a computer
 web/family/    React + Vite PWA: music, the family list, the map (location sharing) and the devices at home
-web/today/     React + Vite PWA: daily tasks (exercise, vitamins) and their history
+web/today/     React + Vite PWA: daily tasks (exercise, vitamins), their history, and the calendar
 web/shared/    API client, live updates, dialogs, base styles and Vite config used by the apps
-mobile/        Android apps: Capacitor shells around the web apps, plus the Tapo camera player and location sharing
+mobile/        Android apps: Capacitor shells around the web apps, plus the Tapo camera player, location sharing and home screen widgets
 laptop-cameras/  camera relay (go2rtc) so a computer's browser can watch the cameras: npm run cameras
 laptop-buttons/  the helper that runs a computer's scripts for the Buttons app: npm run buttons
 laptop-iot/      the helper that watches and controls the home's smart lights for the Family app: npm run iot

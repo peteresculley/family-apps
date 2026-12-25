@@ -6,4 +6,6 @@
     <string name="custom_url_scheme">family.apps</string>
     <string name="sleep_widget_name">Awake / asleep</string>
     <string name="sleep_widget_description">How long each child has been awake (white) or asleep (black)</string>
+    <string name="today_widget_name">Today\'s list</string>
+    <string name="today_widget_description">What you have to do today</string>
 </resources>

@@ -39,11 +39,12 @@ public class MainActivity extends BridgeActivity {
         Updater.opened(this);
     }
 
-    /** Something may have been logged: show it in the home screen widget (Sleep), once it has reached the server. */
+    /** Something may have been logged: show it in the home screen widget (Sleep, Today), once it has reached the server. */
     @Override
     public void onStop() {
         super.onStop();
         SleepWidget.refresh(this, 1500, null);
+        TodayWidget.refresh(this, 1500, null);
     }
 
     /** A plugin only some apps have (the Family app's location sharing is in src/location/, built into it alone). */

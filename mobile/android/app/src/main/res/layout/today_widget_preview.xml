@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the widget picker shows (Android 12+). -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/today_widget_bg"
+    android:clipToOutline="true"
+    android:paddingHorizontal="14dp"
+    tools:targetApi="31">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_vertical"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:drawableStart="@drawable/ic_today_open"
+            android:drawablePadding="10dp"
+            android:paddingVertical="5dp"
+            android:text="Dentist 14:30"
+            android:textColor="@color/today_widget_text"
+            android:textSize="15sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:drawableStart="@drawable/ic_today_done"
+            android:drawablePadding="10dp"
+            android:paddingVertical="5dp"
+            android:text="Vitamin D"
+            android:textColor="@color/today_widget_muted"
+            android:textSize="15sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:drawableStart="@drawable/ic_today_open"
+            android:drawablePadding="10dp"
+            android:paddingVertical="5dp"
+            android:text="Exercise"
+            android:textColor="@color/today_widget_text"
+            android:textSize="15sp" />
+    </LinearLayout>
+</FrameLayout>

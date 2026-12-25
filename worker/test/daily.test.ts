@@ -144,4 +144,65 @@ describe('daily list', () => {
       },
     ]);
   });
+
+  it('has a calendar: events are on the Today list on their own day only', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(fromLocal(2027, 3, 27, 9, 0, 0, TZ));
+    const p = await login('peter');
+    const w = await login('wife');
+    const member = async (name: string, userId: number | null) =>
+      (await app.inject({ method: 'POST', url: '/api/family/members', headers: p, payload: { name, relationship: 'parent', userId } })).json().member;
+    const peter = await member('Peter', ids.peter);
+    const url = '/api/daily/events';
+    const add = (payload: object) => app.inject({ method: 'POST', url, headers: p, payload });
+    const today = async () => (await app.inject({ url: '/api/daily', headers: w })).json().events;
+    const mine = async (h: object) => (await app.inject({ url: '/api/daily/mine', headers: h })).json();
+    const range = (from: string, to: string) => app.inject({ url: `${url}?from=${from}&to=${to}`, headers: p });
+
+    const dentist = (await add({ memberId: peter.id, name: ' Dentist  14:30 ', date: '2027-03-28' })).json().event;
+    expect(dentist).toEqual({ id: expect.any(Number), memberId: peter.id, name: 'Dentist 14:30', date: '2027-03-28', done: null, createdAt: expect.any(Number) });
+    for (const date of [undefined, '', '28.3.2027', '2027-02-30', '2027-13-01', 20270328]) expect((await add({ memberId: peter.id, name: 'X', date })).statusCode, String(date)).toBe(400);
+    expect((await add({ memberId: 999, name: 'X', date: '2027-03-28' })).statusCode).toBe(400);
+    await app.inject({ method: 'POST', url: '/api/daily/items', headers: p, payload: { memberId: peter.id, name: 'Vitamin D' } });
+
+    // Not today, but tomorrow; and the day after it's gone from the list again.
+    expect(await today()).toEqual([]);
+    expect((await mine(p)).items).toEqual([{ name: 'Vitamin D', done: false }]);
+    vi.setSystemTime(fromLocal(2027, 3, 28, 0, 1, 0, TZ));
+    expect(await today()).toEqual([dentist]);
+    const done = (payload: object) => app.inject({ method: 'PUT', url: `${url}/${dentist.id}/done`, headers: w, payload });
+    expect((await done({})).statusCode).toBe(400);
+    expect((await done({ done: true })).json().event.done).toEqual({ by: ids.wife, at: expect.any(Number) });
+    // The home screen widget: only one's own, and nobody when not linked to a family member.
+    expect(await mine(p)).toEqual({
+      today: '2027-03-28',
+      nextDayAt: Date.parse('2027-03-28T22:00:00Z'),
+      member: { id: peter.id, name: 'Peter' },
+      items: [{ name: 'Dentist 14:30', done: true }, { name: 'Vitamin D', done: false }],
+    });
+    expect(await mine(w)).toMatchObject({ member: null, items: [] });
+    vi.setSystemTime(fromLocal(2027, 3, 29, 8, 0, 0, TZ));
+    expect(await today()).toEqual([]);
+    expect((await range('2027-03-01', '2027-03-31')).json().events).toMatchObject([{ id: dentist.id, done: { by: ids.wife } }]);
+    expect((await range('2027-03-29', '2027-03-31')).json().events).toEqual([]);
+    expect((await range('2027-01-01', '2029-01-01')).statusCode).toBe(400);
+    expect((await range('', '')).statusCode).toBe(400);
+
+    // Moved to today; undone; deleted, by people only.
+    expect((await app.inject({ method: 'PATCH', url: `${url}/${dentist.id}`, headers: w, payload: { date: '2027-03-29' } })).json().event).toMatchObject({ name: 'Dentist 14:30', date: '2027-03-29' });
+    expect((await done({ done: false })).json().event.done).toBeNull();
+    expect((await today()).map((e: any) => e.name)).toEqual(['Dentist 14:30']);
+    const ai = await oauth();
+    expect((await call(ai, 'get_daily')).people).toEqual([
+      { name: 'Peter', items: [expect.objectContaining({ name: 'Vitamin D' })], onlyToday: [{ id: dentist.id, name: 'Dentist 14:30', date: '2027-03-29', person: 'Peter', done: false }] },
+    ]);
+    const passport = await call(ai, 'add_calendar_event', { person: 'me', name: 'Renew passport', date: '2027-04-02' });
+    expect(passport).toMatchObject({ person: 'Peter', name: 'Renew passport', date: '2027-04-02' });
+    expect(await call(ai, 'update_calendar_event', { id: passport.id, date: '2027-04-03', done: true })).toMatchObject({ name: 'Renew passport', date: '2027-04-03', done: expect.stringMatching(/Peter/) });
+    expect((await call(ai, 'list_calendar', { from: '2027-04-01', to: '2027-04-30', person: 'me' })).events.map((e: any) => e.date)).toEqual(['2027-04-03']);
+    expect((await app.inject({ method: 'DELETE', url: `${url}/${dentist.id}`, headers: { authorization: `Bearer ${ai}` } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'DELETE', url: `${url}/${dentist.id}`, headers: w })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'DELETE', url: `${url}/${dentist.id}`, headers: w })).statusCode).toBe(404);
+    expect(await today()).toEqual([]);
+  });
 });

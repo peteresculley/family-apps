@@ -48,6 +48,20 @@ li.done .row-text strong { color: var(--muted); }
 .day-dot.today { background: transparent; border: 1.5px solid var(--muted); }
 .day-dot.before { background: transparent; }
 
+/* ---------- calendar ---------- */
+.month-head { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
+.month-head h2 { margin: 0; font-size: 1.05rem; }
+.month { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; padding: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; }
+.month-day { display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 46px; padding: 4px 0; border-radius: 10px; }
+.month-day:hover { background: var(--panel-2); }
+.month-day .num { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; font-variant-numeric: tabular-nums; }
+.month-day.other .num { color: var(--muted); opacity: 0.6; }
+.month-day.is-today .num { color: var(--accent); font-weight: 700; }
+.month-day.picked .num { background: var(--accent); color: var(--accent-text); font-weight: 700; opacity: 1; }
+.marks { display: flex; gap: 3px; height: 6px; }
+.mark { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.mark.done { background: var(--ok); }
+
 /* ---------- history ---------- */
 .ranges { display: flex; gap: 4px; margin: 12px 0 4px; padding: 3px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; }
 .ranges button { flex: 1; padding: 7px; border-radius: 8px; color: var(--muted); font-weight: 600; font-size: 0.9rem; }

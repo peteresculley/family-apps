@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TodayWidget: the web app's colours (web/shared/base.css, web/today). -->
+<resources>
+    <color name="today_widget_bg">#FFFFFF</color>
+    <color name="today_widget_text">#1C2526</color>
+    <color name="today_widget_muted">#68757A</color>
+    <color name="today_widget_ok">#16A34A</color>
+</resources>
