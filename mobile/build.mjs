@@ -71,7 +71,7 @@ async function build() {
   }
   console.log(`\nBuilt ${versionName} (${versionCode}) for ${serverUrl}:`);
   for (const { flavor } of APPS) console.log(`  mobile/dist/${flavor}.apk`);
-  console.log('Put them in the bucket (npm run upload): the installed apps then update themselves within a day or so.');
+  console.log('Put them in the bucket (npm run upload): the installed apps then update themselves at 7:00 the next morning.');
 }
 
 /** android/app/src/<flavor>/: where the app loads from, its icon and its colour. */

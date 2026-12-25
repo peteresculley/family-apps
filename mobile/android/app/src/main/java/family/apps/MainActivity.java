@@ -31,7 +31,6 @@ public class MainActivity extends BridgeActivity {
         registerFlavorPlugin("family.apps.location.LocationPlugin");
         super.onCreate(savedInstanceState);
         getBridge().getWebView().setDownloadListener(this::download);
-        Updater.scheduleDaily(this);
     }
 
     @Override
@@ -44,7 +43,6 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onStop() {
         super.onStop();
-        Updater.left(this);
         SleepWidget.refresh(this, 1500, null);
     }
 

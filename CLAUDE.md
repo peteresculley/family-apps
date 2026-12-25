@@ -177,10 +177,11 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
   the signing key on first run, and outputs `mobile/dist/<flavor>.apk`. Phones download them from the home page;
   the server serves `apks/<app>.apk` from R2 (`worker/src/apks.ts`), with the version code from `apks/<app>.json` (written by
   the build, uploaded with it) in `GET /api/apks`.
-- `Updater` (both apps) updates the app itself: a daily job, and one 10 min after leaving the app, on Wi-Fi, asks `/api/apks`
-  with the WebView's Access cookie, downloads into a `PackageInstaller` session and installs without asking (Android 12+, once
-  *Install unknown apps* is allowed; else a notification). Installing kills the app, so never while `onScreen` or
-  `camerasPlaying`; anything new that must not be interrupted has to be added to `inUse()`. An uploaded APK reaches
+- `Updater` (both apps) updates the app itself: an exact alarm at 7:00 local time starts an expedited job (any network) that asks
+  `/api/apks` with the WebView's Access cookie, downloads into a `PackageInstaller` session and installs without asking
+  (Android 12+, once *Install unknown apps* is allowed). Installing kills the app, and by the owner's choice it is **not** held
+  back by anything, not even playing cameras: nobody watches them at 7:00. If someone starts running the cameras all night, or a
+  feature must not be interrupted at 7:00, remind them of this. It says nothing unless Android refuses the update. An uploaded APK reaches
   every phone by itself, so test it before `npm run upload`; going back needs a new build (the version must be higher).
 - Native code in `android/app/src/main/java/family/apps/`: `MainActivity` (downloads), `CameraPlayerPlugin` +
   `CameraPlayerActivity` (Media3 player, one or two cameras stacked; the plugin was `RtspPlayer` before, and the page

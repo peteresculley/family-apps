@@ -374,7 +374,6 @@ public class CameraPlayerActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         started = true;
-        Updater.camerasPlaying = true; // an update would end them
         CameraAudioService.start(this, muted);
         // Coming back to the camera view starts zoomed out again. After the screen was off, the streams are still
         // playing; otherwise they start again.
@@ -417,7 +416,6 @@ public class CameraPlayerActivity extends AppCompatActivity {
     }
 
     private void stopPlaying() {
-        Updater.camerasPlaying = false;
         audioOnly = false;
         handler.removeCallbacks(tick);
         for (Feed f : feeds) f.stop();

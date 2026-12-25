@@ -250,12 +250,12 @@ again.
 **Install:** on the phone, open the home page in Chrome. Under **Android apps**, tap **Download**, open the file
 and allow installs from Chrome when asked.
 
-**Updates:** on first opening, the app asks to update itself: tap **Continue** and switch on *Allow from this source*
-(later: Android settings → the app → *Install unknown apps*). After `npm run upload`, each phone installs the new version
-by itself, on Wi-Fi, within a day or so, or about 10 minutes after you leave the app. Never while the app is on screen or the
-cameras are playing (floating window and screen off included). If its sign-in has run out, it waits until you have signed in
-again. Android 10 and 11 can't install without asking: there's an *Update ready* notification to tap. APKs from before
-2026-12-25 don't have this yet: download and open the new one once more by hand; you stay signed in.
+**Updates:** on opening, the app asks to update itself (once a day until it's allowed): tap **Continue** and switch on
+*Allow from this source* (later: Android settings → the app → *Install unknown apps*). After `npm run upload`, each phone
+installs the new version by itself at the next 7:00 in the morning, on Wi-Fi or mobile data. It does so **whatever the app is
+doing: cameras that are playing are closed**. If the phone was off at 7:00 it happens a few minutes after it's switched on; without a network,
+once there is one; if the app's sign-in had run out, the morning after signing in again. There's a notification only if the
+installation failed, or on Android 10 and 11, which can't install without asking.
 
 The SDK: unzip Google's [command-line tools](https://developer.android.com/studio#command-line-tools-only) to
 `~/Android/Sdk/cmdline-tools/latest`, then `sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"`.
