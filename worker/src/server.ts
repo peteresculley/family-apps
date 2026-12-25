@@ -6,7 +6,7 @@ import { fromLocal, localDate, localParts } from '../../server/src/localTime.js'
 import type { Services } from './http.js';
 import { fcmSender } from './fcm.js';
 import { Hub } from './hub.js';
-import { pruneOAuth } from './store.js';
+import { pruneOAuth, pruneSessions } from './store.js';
 import { pruneUnknownRoutes } from './unknownRoutes.js';
 
 export interface Env {
@@ -15,7 +15,7 @@ export interface Env {
   ASSETS: Fetcher;
   /** IANA name, e.g. Europe/Berlin. */
   TZ: string;
-  /** The Zero Trust team name, and the audience tag of the Access application that guards /login. */
+  /** The Zero Trust team name, and the audience tag of the Access application that guards /login and /oauth/authorize. */
   ACCESS_TEAM?: string;
   ACCESS_AUD?: string;
   /** Secret: lets scripts/admin.mjs in. */
@@ -98,7 +98,6 @@ export class FamilyServer extends DurableObject<Env> {
     this.alarmAt = null;
     const t = Date.now();
     const jobs: Record<string, () => void> = {
-      'sign-ins': () => this.services.hub.closeExpired(t),
       buttons: () => this.parts.buttons.tick(t),
       devices: () => this.parts.devices.tick(t),
       music: () => this.parts.music.tick(t),
@@ -121,6 +120,7 @@ export class FamilyServer extends DurableObject<Env> {
     if (this.db.getMeta('daily') === today) return;
     this.parts.repeats.tick();
     pruneOAuth(this.db);
+    pruneSessions(this.db);
     pruneUnknownRoutes(this.db, this.services.tz, t);
     this.db.setMeta('daily', today);
   }
@@ -133,7 +133,7 @@ export class FamilyServer extends DurableObject<Env> {
       // A failed daily run is tried again in a while, not only tomorrow.
       const midnight = fromLocal(p.year, p.month, p.day + 1, 0, 0, 2, this.services.tz);
       const daily = this.db.getMeta('daily') === localDate(t, this.services.tz) ? midnight : t + 60_000;
-      at = Math.min(daily, this.services.hub.nextExpiry(), this.parts.buttons.next(), this.parts.devices.next(), this.parts.music.next(), this.parts.wakeLight.next(t));
+      at = Math.min(daily, this.parts.buttons.next(), this.parts.devices.next(), this.parts.music.next(), this.parts.wakeLight.next(t));
     }
     if (at === this.alarmAt) return;
     this.alarmAt = at;

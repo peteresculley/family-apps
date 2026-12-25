@@ -47,17 +47,21 @@ const keys = await generateKeyPair('RS256');
 const foreignKeys = await generateKeyPair('RS256');
 
 /** A token as Cloudflare Access makes them; `bad` ones must not work. */
-export async function accessToken(email: string, o: { aud?: string; issuer?: string; foreign?: boolean; expires?: number } = {}) {
+export async function accessToken(email: string, o: { aud?: string; issuer?: string; foreign?: boolean; expires?: number; issued?: number } = {}) {
   return new SignJWT({ email })
     .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
     .setIssuer(o.issuer ?? 'https://test-team.cloudflareaccess.com')
     .setAudience(o.aud ?? 'test-aud')
-    .setIssuedAt()
+    .setIssuedAt(o.issued)
     .setExpirationTime(o.expires ?? Math.floor(Date.now() / 1000) + 365 * 86_400)
     .sign((o.foreign ? foreignKeys : keys).privateKey);
 }
 
-export const login = async (who: Who) => ({ cookie: `CF_Authorization=${await accessToken(`${who}@family.test`)}` });
+/** A signed-in browser: a session of ours, and Access's cookie (which /login and /oauth/authorize go by). */
+export const login = async (who: Who) => {
+  const session = await inDb((db) => store.createSession(db, store.getUserByName(db, who)!.id, 'test'));
+  return { cookie: `CF_Authorization=${await accessToken(`${who}@family.test`)}; __Host-session=${session}` };
+};
 
 // ---------- requests ----------
 

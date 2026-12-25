@@ -13,12 +13,14 @@ import {
   linkEmail,
   listApiTokens,
   listOAuthGrants,
+  listSessions,
   listUsers,
   memberIds,
   revokeApiTokens,
   revokeOAuthGrants,
   setDisabled,
   setWebhook,
+  signOutEverywhere,
   type UserRow,
 } from './store.js';
 import { listUnknownRoutes } from './unknownRoutes.js';
@@ -115,6 +117,20 @@ export function registerAdminRoutes(app: App, s: Services, buttons: ButtonsApi) 
       hub.disconnect(u.id, 'oauth');
       return { revoked };
     },
+    /** A person's signed-in browsers and Android apps. */
+    devices: (a) => ({ devices: listSessions(db, need(a).id) }),
+    /** Signs out one device (`id`), or all of them. */
+    'sign-out': (a) => {
+      const u = need(a);
+      if (a.id === undefined) {
+        const signedOut = signOutEverywhere(db, u.id);
+        hub.disconnect(u.id, 'cookie');
+        return { signedOut };
+      }
+      const row = db.prepare('DELETE FROM sessions WHERE user_id = ? AND id = ? RETURNING token_hash').get(u.id, Number(a.id)) as { token_hash: string } | undefined;
+      if (row) hub.disconnect(u.id, 'cookie', row.token_hash);
+      return { signedOut: row ? 1 : 0 };
+    },
     /** The Tapo account's password hash the cameras are played with ('' removes it). */
     'tapo-hash': (a) => (setTapoHash(db, a.hash ?? ''), { set: tapoHash(db) !== null }),
     /** Who shares their location on the Family app's Map (never where they are). */
@@ -153,7 +169,7 @@ export function registerAdminRoutes(app: App, s: Services, buttons: ButtonsApi) 
     if (unknown.length) fail(400, `Unknown tables: ${unknown.join(', ')}`);
     if (!replace && listUsers(db).length) fail(409, 'There is data already (pass replace to wipe it first)');
     db.transaction(() => {
-      db.prepare('DELETE FROM location_latest').run(); // not in backups
+      for (const t of ['location_latest', 'sessions']) db.prepare(`DELETE FROM ${t}`).run(); // not in backups
       for (const t of [...TABLES].reverse()) db.prepare(`DELETE FROM ${t}`).run();
       for (const t of TABLES) {
         const columns = new Set((db.prepare(`SELECT name FROM pragma_table_info('${t}')`).all() as { name: string }[]).map((r) => r.name));

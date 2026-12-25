@@ -14,7 +14,9 @@ Each installs on Android as its own PWA and works in any laptop browser.
 | `/f/` | **Family**, in four tabs. **Music** (`/f/`): pick a device, then play its songs, with the place in the song and the volume; several devices can play at once (below). **Family** (`/f/people`): the family's people, each with their relationship (Sleep tracks the ones marked "Our child"; anyone can be linked to their sign-in). **Map** (`/f/map`, only for the people who share their location, below): where each of them is, as their phone last said. **Devices** (`/f/devices`): the smart lights at home (on/off, brightness, colour, for everyone) with each light's history at `/f/devices/<id>`, the two baby cameras' addresses, and the computer at home that watches the devices (below) |
 | `/d/` | **Today**, the daily tasks. **Today** tab (`/d/`): what each person in Family takes or does every day (vitamins, exercise), amount and all in one line. Everyone sees and checks off everyone's; checked items stay ticked until midnight, when the list starts fresh. Each item shows the last 7 days as dots, and removing an item keeps its record. **History** (`/d/history`): over 7, 30 or 90 days, each person's share done, a calendar of the days (green: all done, red: none) and per item its rate, current streak and best streak |
 
-Cloudflare Access signs people in (e.g. with Google), once for all the apps; who you are here goes by your email. An app
+Cloudflare Access signs people in (e.g. with Google), once for all the apps; who you are here goes by your email. After that a
+device stays signed in for as long as it is used (it ends after 180 days without). **Sign out everywhere**, at the bottom of the
+home page, ends that on all your phones and computers at once. An app
 opened while signed out sends you there and comes back afterwards. The apps don't link to each other or to `/`. Bots can only use the messages API.
 
 ## Messages
@@ -50,21 +52,10 @@ It is meant to fit the free plan. `server/` is the old Node server, kept only un
 1. Log in: `npx wrangler login`. Turn on R2 (in the dashboard) and make the bucket: `npx wrangler r2 bucket create family-apps`.
 2. `npm install && npm run build && npm run deploy -w worker`.
 3. Attach your hostname: dashboard → Workers → *family-apps* → Settings → Domains & Routes → Custom domain.
-4. In Zero Trust → Access → Applications, add one self-hosted application for the whole `<hostname>` (no path). Policy: allow
-   the family's emails. Session duration: 1 month. Under Destinations → **Public path overrides**, make these public: they are used
-   by things that can't sign in in a browser, and the server checks their own keys (the icons and manifests hold nothing private).
-
-   ```
-   /mcp   /oauth/token   /oauth/register                       AI assistants (/oauth/authorize, the approval, stays guarded)
-   /.well-known/oauth-protected-resource   /.well-known/oauth-protected-resource/mcp   /.well-known/oauth-authorization-server
-   /api/sleep/cries                                            crying alerts
-   /api/location/report                                        the Family Android app's location reports
-   /api/buttons/agent                                          the Buttons helper
-   /api/devices/agent                                          the home devices helper
-   /api/music/agent                                            the music helper
-   /api/admin/*                                                npm run admin
-   /api/health   /favicon.svg   /*/favicon.svg   /*/manifest.webmanifest   /*/icon-*.png   /*/apple-touch-icon.png
-   ```
+4. In Zero Trust → Access → Applications, add one self-hosted application with two destinations: `<hostname>/login` and
+   `<hostname>/oauth/authorize` (approving an AI assistant). Policy: allow the family's emails. Leave **Cookie path attribute** off.
+   Everything else is reachable without Access, and the server checks each request itself: a session (below), or the key of a
+   bot, assistant, helper or phone.
 
    The Sleep Android app can't use Google's sign-in (Google refuses in-app browsers), so also have the **One-time PIN** login
    method. If you add a second hostname, turn off **Eager redirect cookie**: it sends people through every hostname after signing
@@ -79,7 +70,9 @@ It is meant to fit the free plan. `server/` is the old Node server, kept only un
 7. On each phone, open the site in Chrome and sign in. Then open each app you want from the list
    and choose ⋮ → **Install app** (or "Add to Home screen"). Each one installs separately.
 
-Afterwards, `deploy/deploy.sh` deploys the pushed `main`. A sign-in lasts a month. To cut someone off at once, use `disable`.
+Afterwards, `deploy/deploy.sh` deploys the pushed `main`. To cut off a lost phone, use **Sign out everywhere**, or `npm run admin -- --live devices <user>` and
+`sign-out <user> <id>` (without the id: all their devices). To cut someone off altogether, use `disable`; taking their email out of the
+Access policy only stops new sign-ins.
 
 **Backups:** Cloudflare can take the database back to any moment of the last 30 days (Durable Objects point-in-time recovery; that takes a few lines of code in `server.ts`).
 For a copy of your own: `npm run admin -- --live backup family.json` (the database, not the files in R2).
@@ -369,9 +362,6 @@ npm run admin -- --live convo-add ann mybot
 ```
 
 This prints an **API token** and a **webhook secret**.
-
-Cloudflare Access guards the addresses below, so a bot also needs a way past it: an Access **service token** (a *Service Auth* policy
-on the application; send its `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers with every request).
 
 - **Receive:** every message in a chat the bot belongs to is POSTed to the webhook as JSON:
   `{ type: "message.created", message, conversation, sender, bot }`. It's signed with

@@ -9,8 +9,8 @@ import { HttpError, now, randomToken, sha256 } from './store.js';
 // person, overwritten), and it is not in backups. Pausing deletes it. Locations only travel in request bodies (no
 // URLs, no logs).
 //
-// The Family Android app reports with its phone token (pml_…, valid only at /api/location/report, a public path in
-// Access). When someone opens the map, the other phones are asked for a fresh fix with an FCM push (fcm.ts) that
+// The Family Android app reports with its phone token (pml_…, valid only at
+// /api/location/report). When someone opens the map, the other phones are asked for a fresh fix with an FCM push (fcm.ts) that
 // holds no location: {type: 'refresh'}; 'pause' and 'resume' tell a phone to stop or start.
 
 export const PHONE_TOKEN_PREFIX = 'pml_';
@@ -190,7 +190,7 @@ export function registerLocationRoutes(app: App, s: Services) {
     return c.json({ ok: true });
   });
 
-  // From the phone, with its token only (a public path in Access). Any of: fix {lat, lng, accuracy, at}, battery,
+  // From the phone, with its token only. Any of: fix {lat, lng, accuracy, at}, battery,
   // charging, moving, fcmToken. An empty report is a heartbeat. While paused nothing is stored, and the answer says so.
   app.post('/api/location/report', rateLimit(30, '1 minute'), async (c) => {
     const header = c.req.header('authorization');

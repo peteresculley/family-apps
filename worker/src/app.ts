@@ -67,12 +67,12 @@ export function buildApp(s: Services) {
   registerOAuthRoutes(app, s);
   registerMcp(app, s);
 
-  // Live events. Browsers authenticate with the Access cookie; bots with Authorization: Bearer.
+  // Live events. Browsers authenticate with the session cookie; bots with Authorization: Bearer.
   app.get('/ws', async (c) => {
     if (c.req.header('upgrade')?.toLowerCase() !== 'websocket') return c.json({ error: 'Expected a WebSocket' }, 426);
     const r = await resolveUser(s, c);
     if (!r || (r.method === 'cookie' && !originAllowed(s, c))) return Hub.refuse(4401, 'unauthorized');
-    return s.hub.accept({ userId: r.user.id, method: r.method, expiresAt: r.expiresAt });
+    return s.hub.accept({ userId: r.user.id, method: r.method, credentialHash: r.credentialHash });
   });
 
   return { app, buttons, devices, music, repeats, wakeLight };

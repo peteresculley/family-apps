@@ -62,9 +62,17 @@ export function Home() {
       <p className="tip">Open an app, then use your browser's “Install app” or “Add to Home screen” to put it on your phone.</p>
       {!isNativeApp && <AndroidApps />}
       <Connections />
-      <button className="ghost" onClick={() => confirm('Sign out on this device?') && signOut()}>
-        Sign out
-      </button>
+      <div className="sign-out">
+        <button className="ghost" onClick={() => confirm('Sign out on this device?') && signOut()}>
+          Sign out
+        </button>
+        <button
+          className="ghost"
+          onClick={() => confirm('Sign out everywhere? Every phone and computer where you are signed in, including this one, will have to sign in again.') && signOut(true)}
+        >
+          Sign out everywhere
+        </button>
+      </div>
     </main>
   );
 }

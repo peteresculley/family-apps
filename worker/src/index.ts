@@ -22,6 +22,7 @@ export default {
     out.headers.set('strict-transport-security', 'max-age=31536000');
     out.headers.set('x-content-type-options', 'nosniff');
     out.headers.set('referrer-policy', 'no-referrer');
+    out.headers.set('x-robots-tag', 'noindex');
     return out;
   },
 } satisfies ExportedHandler<Env>;

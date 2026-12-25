@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { requirePerson, resolveUser } from './auth.js';
+import { accessIdentity, accessUser, requirePerson } from './auth.js';
 import { notFound, rateLimit, readBody, type App, type Ctx, type Services } from './http.js';
 import { HttpError, issueOAuthTokens, listOAuthGrants, now, OAUTH_REFRESH_MS, randomToken, revokeOAuthGrants, sha256 } from './store.js';
 
@@ -152,14 +152,14 @@ export function registerOAuthRoutes(app: App, s: Services) {
   }
 
   /**
-   * The signed-in person (browser session only), or null, with the anti-forgery token for their consent form.
+   * The person Access signed in (it guards this page; our own longer session isn't enough here), or null, with the anti-forgery token for their consent form.
    * The token is derived from the Access token, which another site can't read. (We can't rely on the Origin header:
    * with our Referrer-Policy: no-referrer, browsers send "Origin: null" on form posts.)
    */
   async function sessionPerson(c: Ctx) {
-    const r = await resolveUser(s, c);
-    if (!r || r.method !== 'cookie') return null;
-    return { user: r.user, csrf: sha256(`oauth-consent:${r.credentialHash}`) };
+    const who = await accessIdentity(s, c);
+    const user = who && accessUser(s, who);
+    return user ? { user, csrf: sha256(`oauth-consent:${who.credentialHash}`) } : null;
   }
 
   app.get('/oauth/authorize', async (c) => {
@@ -168,7 +168,7 @@ export function registerOAuthRoutes(app: App, s: Services) {
     if ('page' in check) return page(c, 400, 'Can’t connect', `<p>${esc(check.page!)}</p>`);
     if ('redirect' in check) return c.redirect(check.redirect!);
     const session = await sessionPerson(c);
-    // Access signs people in before they get here, so this is someone it doesn't know as one of us: /login explains.
+    // Access signs people in before they get here, so this is someone we don't know, or who signed out everywhere since: /login sorts it out.
     const { pathname, search } = new URL(c.req.url);
     if (!session) return c.redirect(`/login?next=${encodeURIComponent(pathname + search)}`);
     const user = session.user;

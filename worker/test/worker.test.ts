@@ -9,11 +9,30 @@ import { accessToken, app, bindings, connect, ids, inServer, login, openSocket, 
 
 const at = (email: string, o = {}) => accessToken(email, o).then((t) => ({ cookie: `CF_Authorization=${t}` }));
 
-describe('signing in (Cloudflare Access)', () => {
-  it('knows a linked person by the email in the Access token, and refuses other tokens', async () => {
+/** Signs in at /login with an Access cookie, and gives back the session cookie it sets. */
+async function signIn(headers: { cookie: string }) {
+  const res = await app.inject({ url: '/login', headers });
+  return { res, cookie: res.headers['set-cookie']?.split(';')[0] ?? '' };
+}
+const status = async (headers: object) => (await app.inject({ url: '/api/me', headers })).statusCode;
+const admin = (command: string, payload: object = {}, token = 'test-admin') =>
+  app.inject({ method: 'POST', url: `/api/admin/${command}`, headers: { authorization: `Bearer ${token}` }, payload });
+const DAY = 86_400_000;
+
+describe('signing in (Cloudflare Access, then a session)', () => {
+  it('swaps an Access sign-in of a linked person for a session, and refuses other tokens', async () => {
     expect((await app.inject({ url: '/api/me' })).statusCode).toBe(401);
-    expect((await app.inject({ url: '/api/me', headers: await login('peter') })).json().user.username).toBe('peter');
-    expect((await app.inject({ url: '/api/me', headers: await at('Peter@Family.test') })).statusCode).toBe(200);
+    const { res, cookie } = await signIn(await at('Peter@Family.test'));
+    expect(res.headers.location).toBe('/');
+    expect(res.headers['set-cookie']).toMatch(/^__Host-session=[\w-]{43}; Max-Age=34560000; Path=\/; HttpOnly; Secure; SameSite=Lax$/);
+    const me = await app.inject({ url: '/api/me', headers: { cookie } });
+    expect(me.json().user.username).toBe('peter');
+    expect(me.headers['set-cookie']).toMatch(new RegExp(`^${cookie}; Max-Age=34560000;`)); // renewed
+    expect(JSON.stringify(await sql.all('SELECT * FROM sessions'))).not.toContain(cookie.split('=')[1]);
+
+    // Access's own cookie is only for signing in.
+    expect(await status(await at('peter@family.test'))).toBe(401);
+    expect(await status({ cookie: '__Host-session=nonsense' })).toBe(401);
     for (const bad of [
       await at('someone@else.test'),
       await at('peter@family.test', { aud: 'other-app' }),
@@ -21,14 +40,35 @@ describe('signing in (Cloudflare Access)', () => {
       await at('peter@family.test', { foreign: true }),
       await at('peter@family.test', { expires: Math.floor(Date.now() / 1000) - 60 }),
       { cookie: 'CF_Authorization=nonsense' },
-    ])
-      expect((await app.inject({ url: '/api/me', headers: bad })).statusCode).toBe(401);
+      { cookie }, // a session can't make another
+    ]) {
+      const { res } = await signIn(bad);
+      expect([401, 403]).toContain(res.statusCode);
+      expect(res.headers['set-cookie']).toBeUndefined();
+    }
+    expect(await sql.get('SELECT COUNT(*) AS n FROM sessions')).toEqual({ n: 1 });
+    // Signing in again on the same device replaces its session.
+    await signIn({ cookie: `${(await at('peter@family.test')).cookie}; ${cookie}` });
+    expect(await sql.get('SELECT COUNT(*) AS n FROM sessions')).toEqual({ n: 1 });
+    expect(await status({ cookie })).toBe(401);
+  });
+
+  it('stays signed in for as long as the device is used, and ends after half a year without', async () => {
+    const { cookie } = await signIn(await at('peter@family.test'));
+    const lastUsed = (ago: number) => sql.run('UPDATE sessions SET last_used_at = ?', Date.now() - ago);
+    await lastUsed(179 * DAY);
+    expect(await status({ cookie })).toBe(200);
+    expect(((await sql.get('SELECT last_used_at AS t FROM sessions')) as { t: number }).t).toBeGreaterThan(Date.now() - DAY);
+    await lastUsed(181 * DAY);
+    expect(await status({ cookie })).toBe(401);
+    await srv.pruneSessions();
+    expect(await sql.all('SELECT * FROM sessions')).toEqual([]);
   });
 
   it('sends people on to where they were going, but never to another site', async () => {
     const headers = await login('peter');
     const go = async (next?: string) => (await app.inject({ url: `/login${next ? `?next=${encodeURIComponent(next)}` : ''}`, headers })).headers.location;
-    expect(await go('/t/3/repeating')).toBe('/t/3/repeating');
+    for (const next of ['/t/3/repeating', '/f/map', '/d/']) expect(await go(next)).toBe(next);
     expect(await go('/oauth/authorize?client_id=x&state=y')).toBe('/oauth/authorize?client_id=x&state=y');
     for (const next of [undefined, 'https://evil.example', '//evil.example', '/\\evil.example', '/c/..//evil.example', '/api/me', '/oauth/authorize?x#y'])
       expect(await go(next), next).toBe('/');
@@ -37,18 +77,18 @@ describe('signing in (Cloudflare Access)', () => {
 
   it('notes an email that is not linked yet, until it is linked to someone', async () => {
     const headers = await at('new@mail.test');
+    const old = await login('peter');
     const page = await app.inject({ url: '/login?next=/s/', headers });
     expect(page.statusCode).toBe(403);
     expect(page.body).toContain('new@mail.test');
-    const admin = (command: string, payload: object = {}, token = 'test-admin') =>
-      app.inject({ method: 'POST', url: `/api/admin/${command}`, headers: { authorization: `Bearer ${token}` }, payload });
     expect((await admin('users')).json().unlinked).toEqual([{ email: 'new@mail.test', lastSeenAt: expect.any(Number) }]);
     expect((await admin('users', {}, 'wrong')).statusCode).toBe(404);
     expect((await admin('link', { user: 'peter', email: 'New@Mail.test' })).statusCode).toBe(200);
     expect((await admin('users')).json().unlinked).toEqual([]);
     expect((await app.inject({ url: '/login?next=/s/', headers })).headers.location).toBe('/s/');
-    expect((await app.inject({ url: '/api/me', headers })).json().user.username).toBe('peter');
-    expect((await app.inject({ url: '/api/me', headers: await login('peter') })).statusCode).toBe(401); // the old email
+    expect(await status({ cookie: (await signIn(headers)).cookie })).toBe(200);
+    expect(await status(old)).toBe(401); // the old email's session
+    expect((await signIn(await at('peter@family.test'))).res.statusCode).toBe(403);
     expect((await admin('link', { user: 'openclaw', email: 'bot@mail.test' })).statusCode).toBe(400);
   });
 
@@ -58,19 +98,100 @@ describe('signing in (Cloudflare Access)', () => {
       app.inject({ method: 'POST', url: `/api/conversations/${ids.us}/messages`, headers: { ...h, origin }, payload: { body: 'hi' } });
     expect((await post('https://evil.example')).statusCode).toBe(403);
     expect((await post('https://family.test')).statusCode).toBe(201);
+    expect((await app.inject({ method: 'POST', url: '/api/sign-out', headers: { ...h, origin: 'https://evil.example' }, payload: {} })).statusCode).toBe(403);
     await srv.setDisabled(ids.peter, true);
-    expect((await app.inject({ url: '/api/me', headers: h })).statusCode).toBe(401);
+    expect(await status(h)).toBe(401);
+    expect((await signIn(h)).res.statusCode).toBe(403);
     await srv.setDisabled(ids.peter, false);
-    expect((await app.inject({ url: '/api/me', headers: h })).statusCode).toBe(200);
+    expect(await status(h)).toBe(401); // has to sign in again
+    expect(await status({ cookie: (await signIn(h)).cookie })).toBe(200);
   });
 
-  it('closes live connections when the sign-in runs out', async () => {
-    const soon = Math.floor(Date.now() / 1000) + 3600;
-    const { ws, closed } = await openSocket('/ws', await at('peter@family.test', { expires: soon }));
-    expect(await inServer((s) => s.services.hub.nextExpiry())).toBe(soon * 1000);
-    await inServer((s) => s.services.hub.closeExpired(soon * 1000));
-    expect(await closed).toBe(4000);
-    ws.close();
+  it('signs out one device, and leaves the others', async () => {
+    const phone = await connect('peter');
+    const laptop = await connect('peter');
+    const res = await app.inject({ method: 'POST', url: '/api/sign-out', headers: { cookie: phone.cookie }, payload: {} });
+    expect(res.headers['set-cookie']).toMatch(/^__Host-session=; Max-Age=0;/);
+    expect(await phone.closed).toBe(4401);
+    expect(await status({ cookie: phone.cookie })).toBe(401);
+    expect(await status({ cookie: laptop.cookie })).toBe(200);
+    expect(laptop.ws.readyState).toBe(WebSocket.OPEN);
+    laptop.ws.close();
+  });
+
+  it('signs out everywhere: every session of this person, and what Access still remembers', async () => {
+    const before = await at('peter@family.test', { issued: Math.floor(Date.now() / 1000) - 60 });
+    const phone = await connect('peter');
+    const laptop = await login('peter');
+    const wife = await login('wife');
+    expect((await app.inject({ method: 'POST', url: '/api/sign-out', headers: laptop, payload: { everywhere: true } })).statusCode).toBe(200);
+    expect(await phone.closed).toBe(4401);
+    for (const h of [{ cookie: phone.cookie }, laptop]) expect(await status(h)).toBe(401);
+    expect(await status(wife)).toBe(200);
+
+    // A lost phone's Access cookie from before doesn't get it back in, nor lets it connect an assistant.
+    const again = await app.inject({ url: '/login?next=/s/', headers: before });
+    expect(again.headers['set-cookie']).toBeUndefined();
+    expect(again.headers.location).toBe(`/cdn-cgi/access/logout?returnTo=${encodeURIComponent('https://family.test/login?next=%2Fs%2F')}`);
+    const { cookie } = await signIn(await at('peter@family.test', { issued: Math.floor(Date.now() / 1000) + 5 }));
+    expect(await status({ cookie })).toBe(200);
+  });
+
+  it('lists and signs out devices from the admin tool', async () => {
+    const phone = await login('peter');
+    const laptop = await login('peter');
+    const { devices } = (await admin('devices', { user: 'peter' })).json();
+    expect(devices).toHaveLength(2);
+    expect(devices[0]).toEqual({ id: expect.any(Number), user_id: ids.peter, user_agent: 'test', created_at: expect.any(Number), last_used_at: expect.any(Number) });
+    const first = Math.min(...devices.map((d: { id: number }) => d.id));
+    expect((await admin('sign-out', { user: 'wife', id: first })).json()).toEqual({ signedOut: 0 });
+    expect((await admin('sign-out', { user: 'peter', id: first })).json()).toEqual({ signedOut: 1 });
+    expect([await status(phone), await status(laptop)]).toEqual([401, 200]);
+    expect((await admin('sign-out', { user: 'peter' })).json()).toEqual({ signedOut: 1 });
+    expect(await status(laptop)).toBe(401);
+    expect(Object.keys((await admin('export')).json().tables)).not.toContain('sessions');
+  });
+
+  it('refuses every route without a sign-in, except the ones meant to be public', async () => {
+    // Cloudflare Access guards only /login and /oauth/authorize, so nothing else stands in front of these. A new route that
+    // shows up here must check who is asking (requireHuman and the like), or its own key.
+    const routes = await inServer((s) => s.parts.app.routes.filter((r) => r.method !== 'ALL').map((r) => `${r.method} ${r.path}`));
+    const open: string[] = [];
+    for (const route of new Set(routes)) {
+      const [method, path] = route.split(' ');
+      const url = path.replace(/:\w+(\{[^}]*\})?/g, '1');
+      for (const headers of [{}, { authorization: 'Bearer nonsense' }, await at('peter@family.test')]) {
+        const { statusCode } = await app.inject({ method, url, headers, payload: method === 'GET' ? undefined : {} });
+        if (statusCode !== 401 && !open.includes(route)) open.push(route);
+      }
+    }
+    expect(routes.length).toBeGreaterThan(80);
+    expect(open.sort()).toEqual([
+      'DELETE /mcp', // 405
+      'GET /.well-known/oauth-authorization-server',
+      'GET /.well-known/oauth-protected-resource',
+      'GET /.well-known/oauth-protected-resource/mcp',
+      'GET /api/buttons/agent', // the helpers send their key once connected
+      'GET /api/devices/agent',
+      'GET /api/health',
+      'GET /api/music/agent',
+      'GET /login',
+      'GET /mcp', // 405
+      'GET /oauth/authorize',
+      'GET /ws', // closes with 4401
+      'POST /api/admin/:command', // 404 without the ADMIN_TOKEN
+      'POST /oauth/authorize',
+      'POST /oauth/register',
+    ]);
+  });
+
+  it('needs a sign-in at Access itself to connect an assistant, not only a session', async () => {
+    const reg = await app.inject({ method: 'POST', url: '/oauth/register', payload: { client_name: 'Claude', redirect_uris: ['https://claude.ai/cb'] } });
+    const q = new URLSearchParams({ client_id: reg.json().client_id, response_type: 'code', redirect_uri: 'https://claude.ai/cb', code_challenge: 'x'.repeat(43), code_challenge_method: 'S256' });
+    const { cookie } = await login('peter');
+    const ask = (cookie: string) => app.inject({ url: `/oauth/authorize?${q}`, headers: { cookie } });
+    expect((await ask(cookie)).statusCode).toBe(200);
+    expect((await ask(cookie.split('; ')[1])).headers.location).toMatch(/^\/login\?next=/);
   });
 });
 

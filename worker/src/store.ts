@@ -11,6 +11,8 @@ export interface UserRow {
   webhook_url: string | null;
   webhook_secret: string | null;
   disabled_at: number | null;
+  /** When they last signed out everywhere. */
+  signed_out_at: number | null;
   created_at: number;
 }
 
@@ -90,7 +92,7 @@ export function createUser(
   return getUser(db, id)!;
 }
 
-/** Makes `email` (as Cloudflare Access reports it) sign in as this person; null unlinks them. */
+/** Makes `email` (as Cloudflare Access reports it) sign in as this person; null unlinks them. Another email than before signs them out. */
 export function linkEmail(db: DB, userId: number, email: string | null) {
   const value = email === null ? null : email.trim().toLowerCase();
   if (value !== null) {
@@ -98,6 +100,7 @@ export function linkEmail(db: DB, userId: number, email: string | null) {
     if (other && other.id !== userId) throw new HttpError(409, `${value} already belongs to ${other.username}`);
     db.prepare('DELETE FROM unlinked_logins WHERE email = ?').run(value);
   }
+  if (getUser(db, userId)?.email !== value) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
   db.prepare('UPDATE users SET email = ? WHERE id = ?').run(value, userId);
 }
 
@@ -191,6 +194,61 @@ export function revokeApiTokens(db: DB, userId: number, prefix: string | null) {
     : db.prepare('DELETE FROM api_tokens WHERE user_id = ? AND substr(token_hash, 1, ?) = ?').run(userId, prefix.length, prefix.toLowerCase()).changes;
 }
 
+// ---------- sessions (people's browsers and Android apps) ----------
+
+/** A device that isn't used for this long has to sign in again; any use starts it over. */
+export const SESSION_IDLE_MS = 180 * 24 * 60 * 60 * 1000;
+
+export interface SessionRow {
+  id: number;
+  user_id: number;
+  user_agent: string;
+  created_at: number;
+  last_used_at: number;
+}
+
+/** Signs a device in; the token goes in its cookie, only the hash is kept. */
+export function createSession(db: DB, userId: number, userAgent: string): string {
+  const token = randomToken();
+  const t = now();
+  db.prepare('INSERT INTO sessions (token_hash, user_id, user_agent, created_at, last_used_at) VALUES (?, ?, ?, ?, ?)').run(sha256(token), userId, userAgent.slice(0, 300), t, t);
+  return token;
+}
+
+export function userForSessionHash(db: DB, h: string): UserRow | undefined {
+  const t = now();
+  const row = db
+    .prepare(
+      `SELECT u.*, s.last_used_at AS _used FROM sessions s JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ? AND s.last_used_at > ? AND u.disabled_at IS NULL AND u.is_bot = 0`,
+    )
+    .get(h, t - SESSION_IDLE_MS) as (UserRow & { _used: number }) | undefined;
+  if (!row) return undefined;
+  if (t - row._used > TOUCH_EVERY_MS) db.prepare('UPDATE sessions SET last_used_at = ? WHERE token_hash = ?').run(t, h);
+  const { _used, ...user } = row;
+  return user;
+}
+
+export function listSessions(db: DB, userId: number): SessionRow[] {
+  return db.prepare('SELECT id, user_id, user_agent, created_at, last_used_at FROM sessions WHERE user_id = ? ORDER BY last_used_at DESC').all(userId) as SessionRow[];
+}
+
+export function deleteSession(db: DB, h: string) {
+  db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(h);
+}
+
+/** Ends all of a person's sessions, and stops their earlier sign-ins at Access from making new ones. Returns how many there were. */
+export function signOutEverywhere(db: DB, userId: number): number {
+  return db.transaction(() => {
+    db.prepare('UPDATE users SET signed_out_at = ? WHERE id = ?').run(now(), userId);
+    return db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId).changes;
+  })();
+}
+
+export function pruneSessions(db: DB) {
+  db.prepare('DELETE FROM sessions WHERE last_used_at < ?').run(now() - SESSION_IDLE_MS);
+}
+
 // ---------- OAuth (AI assistants connecting to /mcp) ----------
 
 /** Access tokens are short-lived; the client refreshes them with the refresh token. */
@@ -267,7 +325,10 @@ export function pruneOAuth(db: DB) {
 export function setDisabled(db: DB, userId: number, disabled: boolean) {
   db.transaction(() => {
     db.prepare('UPDATE users SET disabled_at = ? WHERE id = ?').run(disabled ? now() : null, userId);
-    if (disabled) db.prepare('DELETE FROM oauth_grants WHERE user_id = ?').run(userId);
+    if (disabled) {
+      db.prepare('DELETE FROM oauth_grants WHERE user_id = ?').run(userId);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+    }
   })();
 }
 

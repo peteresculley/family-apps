@@ -15,6 +15,8 @@ const USAGE = `npm run admin -- [--live] <command>
   link <user> <email>                this person signs in with this email ("none" takes it away)
   user-add <username> [name] [email]
   disable <user> | enable <user>     block or allow everything for this account
+  devices <user>                     where this person is signed in (browsers and Android apps)
+  sign-out <user> [id]               sign out one of those devices, or all of them
   delete <user>                      with their 1:1 chats, messages and personal lists
 
   convos
@@ -72,6 +74,12 @@ async function call(name, body = {}) {
   return data;
 }
 const when = (t) => (t ? new Date(t).toLocaleString('sv-SE').slice(0, 16) : 'never');
+/** What a browser calls itself, in short: "Android app", "Windows Firefox". */
+function device(ua) {
+  const system = /iPhone|iPad|Windows|Macintosh|Android|Linux/.exec(ua)?.[0] ?? '';
+  const browser = /; wv\)/.test(ua) ? 'app' : (/(Firefox|Edg|SamsungBrowser|Chrome|Safari)\//.exec(ua)?.[1] ?? '');
+  return `${system} ${browser}`.trim() || ua.slice(0, 60) || 'unknown';
+}
 const need = (n) => rest.length < n && fail(USAGE);
 
 switch (command) {
@@ -98,6 +106,14 @@ switch (command) {
     need(1);
     await call(command, { user: rest[0] });
     console.log('Done.');
+    break;
+  case 'devices':
+    need(1);
+    console.table((await call('devices', { user: rest[0] })).devices.map((d) => ({ id: d.id, device: device(d.user_agent), signedIn: when(d.created_at), used: when(d.last_used_at) })));
+    break;
+  case 'sign-out':
+    need(1);
+    console.log(`Signed out ${(await call('sign-out', { user: rest[0], id: rest[1] })).signedOut}`);
     break;
   case 'delete': {
     need(1);

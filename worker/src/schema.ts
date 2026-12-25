@@ -465,11 +465,25 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX resettles_sleep ON resettles(sleep_id);
   `,
+  `
+  -- Signed-in browsers and Android apps (signIn.ts): one row each, gone after half a year without use. users.signed_out_at
+  -- is when the person last signed out everywhere; sign-ins at Cloudflare Access from before that no longer count.
+  CREATE TABLE sessions (
+    id INTEGER PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_agent TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER NOT NULL
+  );
+  CREATE INDEX sessions_user ON sessions(user_id);
+  ALTER TABLE users ADD COLUMN signed_out_at INTEGER;
+  `,
 ];
 
 /**
  * Every table with data, each after the tables it refers to (the order to import in). Not location_latest: where
- * someone is stays out of backups.
+ * someone is stays out of backups. Nor sessions: a restored backup mustn't bring back devices that were signed out since.
  */
 export const TABLES = [
   'users', 'api_tokens', 'conversations', 'members', 'attachments', 'messages',

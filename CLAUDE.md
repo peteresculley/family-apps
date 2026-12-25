@@ -15,7 +15,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 
 | App | URL prefix | Frontend | Server routes | DB tables |
 |---|---|---|---|---|
-| Sign-in + app list | `/login`, `/` | `web/home/` | `signIn.ts`, `auth.ts`, `access.ts` | `users`, `unlinked_logins` |
+| Sign-in + app list | `/login`, `/` | `web/home/` | `signIn.ts`, `auth.ts`, `access.ts` | `users`, `sessions`, `unlinked_logins` |
 | AI assistants (MCP) | `/mcp`, `/oauth/*`, `/.well-known/*` | consent page in `oauth.ts`; list on `web/home/` | `oauth.ts`, `mcp.ts` | `oauth_clients`, `oauth_codes`, `oauth_grants`, `oauth_tokens` |
 | Messages | `/c/` (chats `/c/<id>`) | `web/messages/` | `routes.ts`, `uploads.ts`, `webhook.ts` | `conversations`, `members`, `messages`, `attachments`, `api_tokens` |
 | To-do | `/t/` = Shopping, `/t/lists` = to-do lists (`/t/<id>`, repeating items `/t/<id>/repeating`) | `web/todo/` | `shopping.ts`, `todo.ts`, `todoRepeats.ts` | `shopping_items`, `todo_lists`, `todo_items`, `todo_repeats` |
@@ -39,13 +39,15 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 - `db.ts`: the Durable Object's SQLite behind a small better-sqlite3-like interface (`prepare().get/all/run`, `transaction`).
   `schema.ts`: the schema as an ordered `MIGRATIONS` array. Add schema changes as a new entry at the end; don't edit entries that
   have shipped. A new table also goes in `TABLES` (backup and restore). Limits: 100 bound values, LIKE patterns of 50 bytes.
-- Sign-in: Cloudflare Access guards the whole hostname, except the **public path overrides** listed in `README.md` (`/mcp`, crying
-  alerts, the Buttons helper, …). **A new route used without a browser sign-in must be added there** (Access application → Destinations),
-  and must check its own key. Never count on Access alone: its cookie (`CF_Authorization`, a signed token with the email) is
-  checked on every request (`access.ts`, `auth.ts`). `users.email` says who it is. Requests from the web apps send
-  `ACCESS_401` (`web/shared/api.ts`), so that Access answers 401 instead of a redirect once the sign-in has run out.
-  On localhost `DEV_AUTH_EMAIL` (`worker/.dev.vars`) stands in for it.
-- `auth.ts`: Access cookie (browsers), bearer token (bots), or OAuth bearer token (a person's AI assistant).
+- Sign-in: Cloudflare Access guards only `/login` and `/oauth/authorize`. **Every other route is open to the internet and must
+  check who is asking itself** (`requireHuman` and the like, or its own key); a test calls them all without a sign-in. `/login`
+  (`signIn.ts`) swaps Access's cookie (`CF_Authorization`, a signed token with the email, checked in `access.ts`; a month at most) for
+  a session of ours: the cookie `__Host-session`, hash in `sessions`, one per device, ending after 180 days without use
+  (`SESSION_IDLE_MS`). `/api/me` renews the browser's cookie. `users.email` says who it is. `POST /api/sign-out` ends one session or, with
+  `everywhere`, all of them; `users.signed_out_at` then stops older Access cookies from signing in again. Approving an
+  assistant needs a sign-in at Access itself, not just a session. `sessions` isn't in `TABLES` (not in backups).
+  On localhost `DEV_AUTH_EMAIL` (`worker/.dev.vars`) stands in for all of it.
+- `auth.ts`: session cookie (browsers, Android apps), bearer token (bots), or OAuth bearer token (a person's AI assistant).
   `requireAuth` allows all; `requirePerson` excludes bots; `requireHuman` also excludes AI assistants. Bots may only use the
   messages API.
 - `hub.ts`: live updates over hibernating WebSockets. The ping text is fixed (`PING`): the runtime answers it without waking us.
@@ -123,7 +125,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   no bots or AI assistants, and deliberately **no MCP tools**. `location_latest` holds only each person's latest
   location (overwritten, no history) and is **not in `TABLES`** (not in backups; `import` clears it). Pausing deletes
   it. Locations travel only in request bodies; never log them or put them in URLs. The Family APK reports to
-  `POST /api/location/report` (public path in Access) with its phone token (`pml_…`, one phone per person, valid
+  `POST /api/location/report` with its phone token (`pml_…`, one phone per person, valid
   nowhere else): a fix and/or battery, moving, FCM token; an empty report is a heartbeat; the answer says whether
   sharing is paused. `location.changed` goes only to the sharers. Opening the map calls `/api/location/refresh`,
   which sends the other phones an FCM push `{type: 'refresh'}` (also `pause`/`resume`), at most once a minute each;
@@ -178,7 +180,7 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
   the server serves `apks/<app>.apk` from R2 (`worker/src/apks.ts`), with the version code from `apks/<app>.json` (written by
   the build, uploaded with it) in `GET /api/apks`.
 - `Updater` (both apps) updates the app itself: an exact alarm at 7:00 local time starts an expedited job (any network) that asks
-  `/api/apks` with the WebView's Access cookie, downloads into a `PackageInstaller` session and installs without asking
+  `/api/apks` with the WebView's session cookie, downloads into a `PackageInstaller` session and installs without asking
   (Android 12+, once *Install unknown apps* is allowed). Installing kills the app, and by the owner's choice it is **not** held
   back by anything, not even playing cameras: nobody watches them at 7:00. If someone starts running the cameras all night, or a
   feature must not be interrupted at 7:00, remind them of this. It says nothing unless Android refuses the update. An uploaded APK reaches
@@ -193,7 +195,7 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
   server (`/api/devices/cameras`, set in the Family app; not available to OAuth/MCP, with the Tapo hash) and cached in localStorage. The web side detects the app via `web/shared/native.ts`;
   keep plugin method signatures stable, since installed APKs only change when someone reinstalls.
 - `SleepWidget` (Sleep flavor only, via `@bool/sleep_widget`): home screen widget, a row per child, youngest on top, white =
-  awake, black = asleep. Asks `GET /api/sleep/status` with the WebView's Access cookie: every 15 min (JobScheduler), on
+  awake, black = asleep. Asks `GET /api/sleep/status` with the WebView's session cookie: every 15 min (JobScheduler), on
   leaving the app, and on unlocking the phone if `CryListenerService` runs. The minutes count by themselves: a `TextClock` in
   a made-up time zone in which the child fell asleep or woke up at 0:00.
 - Location sharing (Family flavor only) is in `android/app/src/location/` (Java, its own manifest with the location

@@ -21,6 +21,6 @@ for (const [app, prefix] of Object.entries(APPS)) {
 const immutable = Object.values(APPS).map((p) => `${p && `/${p}`}/assets/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n`);
 fs.writeFileSync(
   path.join(out, '_headers'),
-  `/*\n  Strict-Transport-Security: max-age=31536000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n${immutable.join('')}`,
+  `/*\n  Strict-Transport-Security: max-age=31536000\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  X-Robots-Tag: noindex\n${immutable.join('')}`,
 );
 console.log(`Web apps gathered in ${path.relative(root, out)}`);

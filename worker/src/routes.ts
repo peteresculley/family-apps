@@ -1,4 +1,5 @@
-import { requireAuth } from './auth.js';
+import { getCookie } from 'hono/cookie';
+import { requireAuth, SESSION_COOKIE, setSessionCookie } from './auth.js';
 import { notFound, readBody, type App, type Services } from './http.js';
 import { dispatchWebhooks } from './webhook.js';
 import {
@@ -18,7 +19,13 @@ export function registerRoutes(app: App, s: Services) {
   const { db, hub } = s;
   const auth = requireAuth(s);
 
-  app.get('/api/me', auth, (c) => c.json({ user: toPublicUser(c.var.user) }));
+  // Every app asks this when it opens, so that is when the browser's cookie is renewed. (Not on just any request: the
+  // Android apps' own requests, like the widget's, can't keep a new cookie.)
+  app.get('/api/me', auth, (c) => {
+    const session = getCookie(c, SESSION_COOKIE);
+    if (session && c.var.authMethod === 'cookie') setSessionCookie(c, session);
+    return c.json({ user: toPublicUser(c.var.user) }, 200, { 'cache-control': 'no-store' });
+  });
 
   app.get('/api/users', auth, (c) => c.json({ users: listUsers(db).map(toPublicUser) }));
 

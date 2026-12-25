@@ -6,8 +6,8 @@ import type { AuthMethod } from './auth.js';
 interface Attached {
   userId: number;
   method: AuthMethod;
-  /** The sign-in it was opened with runs out then; it is closed, and the app connects again with the new one. */
-  expiresAt: number | null;
+  /** sha256 of the session or token it was opened with. */
+  credentialHash: string;
 }
 
 /** Both browsers and the Buttons helper send exactly this every 30 s; the runtime answers without waking us. */
@@ -44,26 +44,11 @@ export class Hub {
     }
   }
 
-  /** Ends a person's or bot's connections, after their access was taken away. */
-  disconnect(userId: number, method?: AuthMethod) {
+  /** Ends a person's or bot's connections (all, of one kind, or of one session), after their access was taken away. */
+  disconnect(userId: number, method?: AuthMethod, credentialHash?: string) {
     for (const ws of this.ctx.getWebSockets(tag(userId))) {
-      if (!method || (ws.deserializeAttachment() as Attached).method === method) ws.close(4401, 'unauthorized');
+      const a = ws.deserializeAttachment() as Attached;
+      if ((!method || a.method === method) && (!credentialHash || a.credentialHash === credentialHash)) ws.close(4401, 'unauthorized');
     }
-  }
-
-  private expiring() {
-    return this.ctx
-      .getWebSockets('live')
-      .filter((ws) => ws.readyState === WebSocket.OPEN)
-      .map((ws) => ({ ws, at: (ws.deserializeAttachment() as Attached).expiresAt }))
-      .filter((x): x is { ws: WebSocket; at: number } => x.at !== null);
-  }
-
-  closeExpired(t: number) {
-    for (const { ws, at } of this.expiring()) if (at <= t) ws.close(4000, 'sign-in expired');
-  }
-
-  nextExpiry(): number {
-    return Math.min(Infinity, ...this.expiring().map((x) => x.at));
   }
 }

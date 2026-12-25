@@ -14,7 +14,7 @@
   "durable_objects": { "bindings": [{ "name": "FAMILY", "class_name": "FamilyServer" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FamilyServer"] }],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "family-apps" }],
-  // Only the family's own hostname, which Cloudflare Access guards: these addresses would be a way around it.
+  // Only the family's own hostname, where Cloudflare Access guards signing in.
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": true },

@@ -12,7 +12,7 @@ interface Options {
   onEvent: (evt: any) => void;
   onReconnect: () => void;
   onStatus: (connected: boolean) => void;
-  /** The session is gone: the server closed with 4401, or Cloudflare Access didn't let us connect. */
+  /** The session is gone: the server closed with 4401, or didn't let us connect. */
   onUnauthorized: () => void;
 }
 

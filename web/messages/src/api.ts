@@ -1,4 +1,4 @@
-import { ACCESS_401, ApiError, authApi, request } from '../../shared/api';
+import { ApiError, authApi, request } from '../../shared/api';
 import { decode, shrink } from '../../shared/pictures';
 import type { Attachment, Conversation, Message } from './types';
 
@@ -31,7 +31,6 @@ export const api = {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/api/uploads');
-      for (const [name, value] of Object.entries(ACCESS_401)) xhr.setRequestHeader(name, value);
       xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
       xhr.onload = () => {
         let data: any = {};

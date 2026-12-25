@@ -1,10 +1,10 @@
 import type { MiddlewareHandler } from 'hono';
-import { getCookie } from 'hono/cookie';
+import { getCookie, setCookie } from 'hono/cookie';
 import type { AccessIdentity } from './access.js';
 import type { AppEnv, Ctx, Services } from './http.js';
-import { OAUTH_TOKEN_PREFIX, sha256, userByEmail, userForApiTokenHash, userForOAuthTokenHash, type UserRow } from './store.js';
+import { OAUTH_TOKEN_PREFIX, sha256, userByEmail, userForApiTokenHash, userForOAuthTokenHash, userForSessionHash, type UserRow } from './store.js';
 
-/** cookie: a person in a browser, signed in by Access. token: a bot's API token. oauth: a person's AI assistant (/mcp). */
+/** cookie: a person in a browser (or an Android app), with a session. token: a bot's API token. oauth: a person's AI assistant (/mcp). */
 export type AuthMethod = 'cookie' | 'token' | 'oauth';
 
 export interface Resolved {
@@ -12,19 +12,33 @@ export interface Resolved {
   method: AuthMethod;
   /** sha256 of the token that was used. */
   credentialHash: string;
-  /** When the sign-in runs out (epoch ms); null for tokens we keep ourselves. */
-  expiresAt: number | null;
+}
+
+/** __Host-: browsers only take it over https, for exactly this hostname. */
+export const SESSION_COOKIE = '__Host-session';
+/** The longest browsers keep a cookie. The session itself ends after SESSION_IDLE_MS without use (store.ts). */
+const COOKIE_SECONDS = 400 * 86_400;
+
+/** Keeps `token` in this browser, or removes it (null). */
+export function setSessionCookie(c: Ctx, token: string | null) {
+  setCookie(c, SESSION_COOKIE, token ?? '', { path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: token === null ? 0 : COOKIE_SECONDS });
 }
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1']);
 const isLocal = (c: Ctx) => LOOPBACK.has(new URL(c.req.url).hostname);
 
-/** Who Access says is in this browser, whether or not that email belongs to a user here. */
+/** Who Access says is in this browser, whether or not that email belongs to a user here. Only for /login and /oauth/authorize. */
 export async function accessIdentity(s: Services, c: Ctx): Promise<(AccessIdentity & { credentialHash: string }) | null> {
-  if (s.devEmail && isLocal(c)) return { email: s.devEmail.toLowerCase(), expiresAt: Date.now() + 86_400_000, credentialHash: sha256('dev') };
+  if (s.devEmail && isLocal(c)) return { email: s.devEmail.toLowerCase(), issuedAt: Date.now(), credentialHash: sha256('dev') };
   const jwt = getCookie(c, 'CF_Authorization') ?? c.req.header('cf-access-jwt-assertion');
   const who = jwt ? await s.verifyAccess(jwt) : null;
   return who && { ...who, credentialHash: sha256(jwt!) };
+}
+
+/** The person Access signed in, unless they signed out everywhere since: tokens from before that no longer count. */
+export function accessUser(s: Services, who: AccessIdentity): UserRow | undefined {
+  const user = userByEmail(s.db, who.email);
+  return user && who.issuedAt > (user.signed_out_at ?? 0) ? user : undefined;
 }
 
 export async function resolveUser(s: Services, c: Ctx): Promise<Resolved | null> {
@@ -34,11 +48,17 @@ export async function resolveUser(s: Services, c: Ctx): Promise<Resolved | null>
     const credentialHash = sha256(token);
     const method = token.startsWith(OAUTH_TOKEN_PREFIX) ? 'oauth' : 'token';
     const user = (method === 'oauth' ? userForOAuthTokenHash : userForApiTokenHash)(s.db, credentialHash);
-    return user ? { user, method, credentialHash, expiresAt: null } : null;
+    return user ? { user, method, credentialHash } : null;
   }
-  const who = await accessIdentity(s, c);
-  const user = who && userByEmail(s.db, who.email);
-  return user ? { user, method: 'cookie', credentialHash: who.credentialHash, expiresAt: who.expiresAt } : null;
+  const session = getCookie(c, SESSION_COOKIE);
+  if (session) {
+    const credentialHash = sha256(session);
+    const user = userForSessionHash(s.db, credentialHash);
+    if (user) return { user, method: 'cookie', credentialHash };
+  }
+  // Development: no sign-in on localhost.
+  const dev = s.devEmail && isLocal(c) ? userByEmail(s.db, s.devEmail) : undefined;
+  return dev ? { user: dev, method: 'cookie', credentialHash: sha256('dev') } : null;
 }
 
 /** Rejects cookie-authenticated requests coming from another site's page (CSRF / WS hijacking). */
