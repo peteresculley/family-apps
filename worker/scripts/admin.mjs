@@ -76,7 +76,7 @@ async function call(name, body = {}) {
 const when = (t) => (t ? new Date(t).toLocaleString('sv-SE').slice(0, 16) : 'never');
 /** What a browser calls itself, in short: "Android app", "Windows Firefox". */
 function device(ua) {
-  const system = /iPhone|iPad|Windows|Macintosh|Android|Linux/.exec(ua)?.[0] ?? '';
+  const system = ['Android', 'iPhone', 'iPad', 'Windows', 'Macintosh', 'Linux'].find((s) => ua.includes(s)) ?? ''; // Android says Linux too
   const browser = /; wv\)/.test(ua) ? 'app' : (/(Firefox|Edg|SamsungBrowser|Chrome|Safari)\//.exec(ua)?.[1] ?? '');
   return `${system} ${browser}`.trim() || ua.slice(0, 60) || 'unknown';
 }
