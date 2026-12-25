@@ -120,7 +120,7 @@ import androidx.media3.ui.PlayerView;
  *
  * Woke up: while the youngest child is asleep (whichever child is chosen in the app), the answer has a wakeUp with that
  * sleep's id and the text for a button at the bottom, which logs the wake-up. In picture-in-picture it is an
- * action of the window instead (a crying baby; Android shows it, where it likes, once the window is tapped). Either way
+ * action of the window instead (a crying baby at the bottom left, once the window is tapped). Either way
  * the cameras are then silent, also with the screen off, until they are closed or opened again from the app.
  */
 @OptIn(markerClass = UnstableApi.class)
@@ -672,7 +672,16 @@ public class CameraPlayerActivity extends AppCompatActivity {
             b.setActions(Collections.emptyList());
         } else {
             PendingIntent tap = PendingIntent.getBroadcast(this, 0, new Intent(ACTION_WOKE_UP).setPackage(getPackageName()), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            b.setActions(Collections.singletonList(new RemoteAction(Icon.createWithResource(this, R.drawable.ic_crying_baby), w.label, w.label + ", sound off", tap)));
+            List<RemoteAction> actions = new ArrayList<>();
+            actions.add(new RemoteAction(Icon.createWithResource(this, R.drawable.ic_crying_baby), w.label, w.label + ", sound off", tap));
+            // Android centres the row of buttons, right under its own full screen button. Invisible ones that do nothing
+            // fill the row, so that this one ends up at the bottom left.
+            for (int i = 1; i < getMaxNumPictureInPictureActions(); i++) {
+                RemoteAction blank = new RemoteAction(Icon.createWithResource(this, R.drawable.ic_blank), " ", " ", tap);
+                blank.setEnabled(false);
+                actions.add(blank);
+            }
+            b.setActions(actions);
         }
         return b.build();
     }
