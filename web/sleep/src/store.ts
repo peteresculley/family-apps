@@ -180,6 +180,13 @@ export async function deleteCry(id: number) {
 export const addSleep = (childId: number, body: SleepInput) => attempt(() => api.addSleep(childId, body));
 export const updateSleep = (id: number, patch: Partial<SleepInput>) => attempt(() => api.updateSleep(id, patch));
 export const deleteSleep = (id: number) => attempt(() => api.deleteSleep(id));
+/** Woke up now (from the camera view). */
+export const wokeUp = (sleepId: number) => attempt(() => api.wokeUp(sleepId));
+/** They didn't really wake up: opens the sleep again, with its end as a resettling. */
+export const wasResettled = (sleepId: number) => attempt(() => api.resettled(sleepId));
+export const addResettle = (sleepId: number, at: number) => attempt(() => api.addResettle(sleepId, at));
+export const updateResettle = (id: number, at: number) => attempt(() => api.updateResettle(id, at));
+export const deleteResettle = (id: number) => attempt(() => api.deleteResettle(id));
 
 export async function loadWakeLights() {
   const { lights, devices } = await api.wakeLights();

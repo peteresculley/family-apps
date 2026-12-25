@@ -26,8 +26,10 @@ export function SleepDialog({ childId, sleep, onClose }: { childId: number; slee
   }
 
   function save() {
-    const startAt = fromLocalInput(start);
-    const endAt = end ? fromLocalInput(end) : null;
+    // The inputs have whole minutes: keep the exact time of what wasn't changed.
+    const time = (input: string, was?: number | null) => (was && input === toLocalInput(was) ? was : fromLocalInput(input));
+    const startAt = time(start, sleep?.startAt);
+    const endAt = end ? time(end, sleep?.endAt) : null;
     if (Number.isNaN(startAt) || (endAt !== null && Number.isNaN(endAt))) return setError('Enter valid times');
     const body = { startAt, endAt, note: note.trim() };
     void run(() => (sleep ? updateSleep(sleep.id, body) : addSleep(childId, body)));

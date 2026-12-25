@@ -17,6 +17,13 @@ export interface Sleep {
   createdBy: number | null;
   /** When the wake light was switched on for this sleep, else null. */
   wakeLightAt: number | null;
+  /** When they half woke and were settled again, oldest first: the sleep went on. */
+  resettles: Resettle[];
+}
+
+export interface Resettle {
+  id: number;
+  at: number;
 }
 
 /** A child's wake light: a light at home (Family app → Devices) turned on once a nap has lasted afterMin minutes. */
@@ -67,6 +74,11 @@ export const api = {
   addSleep: (childId: number, body: SleepInput) => request<{ sleep: Sleep }>('POST', `/api/sleep/children/${childId}/sleeps`, body),
   updateSleep: (id: number, patch: Partial<SleepInput>) => request<{ sleep: Sleep }>('PATCH', `/api/sleep/sleeps/${id}`, patch),
   deleteSleep: (id: number) => request('DELETE', `/api/sleep/sleeps/${id}`),
+  wokeUp: (id: number) => request<{ sleep: Sleep }>('POST', `/api/sleep/sleeps/${id}/woke-up`),
+  resettled: (id: number) => request<{ sleep: Sleep }>('POST', `/api/sleep/sleeps/${id}/resettled`),
+  addResettle: (sleepId: number, at: number) => request<{ sleep: Sleep }>('POST', `/api/sleep/sleeps/${sleepId}/resettles`, { at }),
+  updateResettle: (id: number, at: number) => request<{ sleep: Sleep }>('PATCH', `/api/sleep/resettles/${id}`, { at }),
+  deleteResettle: (id: number) => request('DELETE', `/api/sleep/resettles/${id}`),
   cries: (from: number, to: number) => request<{ cries: Cry[]; now: number }>('GET', `/api/sleep/cries?from=${from}&to=${to}`),
   deleteCry: (id: number) => request('DELETE', `/api/sleep/cries/${id}`),
   cryToken: () => request<{ token: CryTokenInfo | null }>('GET', '/api/sleep/cry-token'),

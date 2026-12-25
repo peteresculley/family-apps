@@ -645,6 +645,7 @@ function buildServer(api: Api, me: UserRow, tz: string) {
     duration: duration((s.endAt ?? Date.now()) - s.startAt),
     kind: isNight(s, tz) ? 'night' : 'nap',
     ...(s.note && { note: s.note }),
+    ...(s.resettles.length && { resettled: s.resettles.map((r: any) => fmt(r.at)) }),
   });
   const childArg = z.string().optional().describe('Child name or id (can be left out if there is only one child)');
   const whenArgs = {
@@ -723,12 +724,33 @@ function buildServer(api: Api, me: UserRow, tz: string) {
   );
 
   server.registerTool(
+    'log_resettled',
+    {
+      title: 'Log resettled',
+      description:
+        'Record that a child half woke and was settled again, now or a little while ago, so the same sleep goes on. ' +
+        'If they are logged as awake, their last sleep is opened again and the time it ended becomes the resettling (minutes_ago and time are then not used).',
+      inputSchema: { child: childArg, ...whenArgs },
+      annotations: WRITE,
+    },
+    tool(async ({ child, minutes_ago, time }: { child?: string; minutes_ago?: number; time?: string }) => {
+      const c = await findChild(child);
+      const last = (await sleepsSince(c.id, Date.now() - 2 * 86_400_000)).at(-1);
+      if (!last) throw new ToolError(`No recent sleep is logged for ${c.name}.`);
+      if (last.endAt === null) await api('POST', `/api/sleep/sleeps/${last.id}/resettles`, { at: when(minutes_ago, time) });
+      else await api('POST', `/api/sleep/sleeps/${last.id}/resettled`);
+      return status(c);
+    }),
+  );
+
+  server.registerTool(
     'list_sleeps',
     {
       title: 'Sleep log',
       description:
         `Sleeps per day, newest day first, with totals. ${rangeText}` +
-        'A day runs from 7 pm the evening before to 7 pm, so it starts with the night before.',
+        'A day runs from 7 pm the evening before to 7 pm, so it starts with the night before. ' +
+        '`resettled` lists the times in a sleep when the child half woke and was settled again.',
       inputSchema: { child: childArg, ...rangeArgs },
       annotations: READ,
     },

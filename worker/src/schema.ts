@@ -454,6 +454,17 @@ export const MIGRATIONS: string[] = [
     state_at INTEGER
   );
   `,
+  `
+  -- Sleep: moments in a sleep when the child half woke and was settled again, so the sleep went on.
+  CREATE TABLE resettles (
+    id INTEGER PRIMARY KEY,
+    sleep_id INTEGER NOT NULL REFERENCES sleeps(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX resettles_sleep ON resettles(sleep_id);
+  `,
 ];
 
 /**
@@ -464,7 +475,7 @@ export const TABLES = [
   'users', 'api_tokens', 'conversations', 'members', 'attachments', 'messages',
   'button_machines', 'buttons', 'button_runs',
   'todo_lists', 'todo_repeats', 'todo_items', 'shopping_items',
-  'iot_hubs', 'iot_devices', 'family_members', 'sleeps', 'cameras', 'tapo_account', 'cries', 'cry_tokens', 'iot_events', 'iot_commands',
+  'iot_hubs', 'iot_devices', 'family_members', 'sleeps', 'resettles', 'cameras', 'tapo_account', 'cries', 'cry_tokens', 'iot_events', 'iot_commands',
   'oauth_clients', 'oauth_codes', 'oauth_grants', 'oauth_tokens',
   'recipes', 'recipe_versions',
   'daily_items', 'daily_checks',

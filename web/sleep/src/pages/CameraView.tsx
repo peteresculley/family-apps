@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { formatDuration } from '../analysis';
+import { formatDuration, formatTime, youngest } from '../analysis';
 import { connect, framesDecoded, viewer, type PlayOptions } from '../laptopPlayer';
-import { useStore } from '../store';
+import { useStore, wokeUp } from '../store';
 import { useNow } from '../useNow';
 
 /**
@@ -10,7 +10,8 @@ import { useNow } from '../useNow';
  * isn't. Each picture has a watchdog: no new frame for STALE_MS → a red "NOT LIVE" sign, and a fresh connection
  * when frames stop, a connection shows nothing in time, or it fails. Crying comes over
  * the page's live connection and pulses a sound sign over the camera that heard it (and a note says when that
- * connection is gone). It keeps the screen on. While the child is asleep, how long shows once at the top.
+ * connection is gone). It keeps the screen on. While the child is asleep, how long shows once at the top. While the
+ * youngest child is asleep (whichever child is chosen in the app), a button at the bottom logs that they woke up.
  *
  * Double-click zooms in there (or back out), the mouse wheel zooms, and dragging moves a zoomed picture.
  */
@@ -108,10 +109,48 @@ export function CameraView({ options }: { options: PlayOptions }) {
           </svg>
         </button>
       </div>
+      <WokeUpButton />
       {!connected && <div className="camera-no-alerts">No connection to the server: crying isn’t shown</div>}
       {muted && (
         <button className="camera-sound-hint" onClick={() => setMuted(false)}>
           Sound is off. Click to turn it on.
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Logs that the youngest child woke up, for whoever is about to run to them. Then says so for a few seconds. */
+function WokeUpButton() {
+  const baby = useStore((s) => youngest(s.children));
+  const sleep = useStore((s) => (baby ? s.sleeps[baby.id]?.find((x) => x.endAt === null) : undefined));
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
+  useEffect(() => {
+    if (!said) return;
+    const t = setTimeout(() => setSaid(null), 5000);
+    return () => clearTimeout(t);
+  }, [said]);
+
+  async function log() {
+    setBusy(true);
+    setSaid(null);
+    try {
+      const { sleep: ended } = await wokeUp(sleep!.id);
+      setSaid(`Logged: ${baby!.name} woke up at ${formatTime(ended.endAt!)}`);
+    } catch {
+      setSaid('Not logged. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="camera-bottom">
+      {said && <div className="camera-said" role="status">{said}</div>}
+      {baby && sleep && (
+        <button className="camera-woke-up" disabled={busy} onClick={log}>
+          {baby.name} woke up
         </button>
       )}
     </div>

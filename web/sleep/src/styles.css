@@ -75,6 +75,12 @@
 }
 .ago-button:hover:not(:disabled) { background: rgb(255 255 255 / 0.26); }
 .ago-button:disabled { opacity: 0.45; }
+.resettle-button {
+  width: min(320px, 100%); margin-top: 10px; padding: 12px; border-radius: 999px; font-size: 1.05rem; font-weight: 700;
+  color: #fff; background: rgb(255 255 255 / 0.16); border: 1px solid rgb(255 255 255 / 0.5);
+}
+.resettle-button:hover:not(:disabled) { background: rgb(255 255 255 / 0.26); }
+.resettle-button:disabled { opacity: 0.6; }
 
 .today-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
 .stat, .tile { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
@@ -133,6 +139,7 @@
 }
 .swatch-cry { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--text); opacity: 0.8; }
 .cry-row .sound-icon { color: var(--text); flex-shrink: 0; }
+.resettle-icon { color: var(--muted); flex-shrink: 0; }
 .cry-row .log-kind { color: var(--muted); }
 
 .table-wrap { overflow-x: auto; margin-top: 8px; }
@@ -190,7 +197,18 @@ th { color: var(--muted); font-weight: 600; }
 .camera-no-alerts {
   position: absolute; top: 16px; left: 16px; padding: 6px 12px; border-radius: 10px; color: #fff; background: rgb(160 40 30 / 0.85);
 }
+.camera-bottom {
+  position: absolute; bottom: max(24px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+}
+.camera-woke-up {
+  padding: 14px 28px; border-radius: 999px; font-size: 1.15rem; font-weight: 700; white-space: nowrap;
+  color: #1e1b4b; background: rgb(255 255 255 / 0.9);
+}
+.camera-woke-up:hover:not(:disabled) { background: #fff; }
+.camera-woke-up:disabled { opacity: 0.6; }
+.camera-said { padding: 8px 14px; border-radius: 10px; color: #fff; background: rgb(0 0 0 / 0.7); }
 .camera-sound-hint {
-  position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); padding: 10px 16px; border-radius: 10px;
+  position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%); padding: 10px 16px; border-radius: 10px;
   color: #fff; background: rgb(0 0 0 / 0.6);
 }

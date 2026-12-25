@@ -110,6 +110,9 @@ import androidx.media3.ui.PlayerView;
  * Sleeping time: with a childId, the same answer also says since when that child is asleep (asleepSince), and while
  * it is, the time asleep ("42m", "1h 02m", as in the app) shows once, just above the first picture (below the
  * phone's camera hole), not in picture-in-picture.
+ *
+ * Woke up: while the youngest child is asleep (whichever child is chosen in the app), the answer has a wakeUp with that
+ * sleep's id and the text for a button at the bottom, which logs the wake-up. Not in picture-in-picture.
  */
 @OptIn(markerClass = UnstableApi.class)
 public class CameraPlayerActivity extends AppCompatActivity {
@@ -173,8 +176,23 @@ public class CameraPlayerActivity extends AppCompatActivity {
     /** Server clock minus this phone's, from its last answer. */
     private volatile long clockOffset;
     private TextView asleepLabel;
+    /** The youngest child's sleep in progress and its button's text; null when awake or not known. */
+    private volatile WakeUp wakeUp;
+    private TextView wakeButton;
+    /** The wake-up is being sent. */
+    private boolean waking;
     /** The screen is off: the streams play on, and the watchdogs follow the sound. */
     private boolean audioOnly;
+
+    private static class WakeUp {
+        final long sleepId;
+        final String label;
+
+        WakeUp(long sleepId, String label) {
+            this.sleepId = sleepId;
+            this.label = label;
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -215,6 +233,21 @@ public class CameraPlayerActivity extends AppCompatActivity {
         asleepLabel.setVisibility(View.GONE);
         FrameLayout.LayoutParams asleepParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         root.addView(asleepLabel, asleepParams);
+
+        wakeButton = new TextView(this);
+        wakeButton.setTextColor(Color.rgb(0x1E, 0x1B, 0x4B));
+        wakeButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        wakeButton.setTypeface(Typeface.DEFAULT_BOLD);
+        GradientDrawable white = new GradientDrawable();
+        white.setColor(Color.argb(230, 255, 255, 255));
+        white.setCornerRadius(100 * density);
+        wakeButton.setBackground(white);
+        wakeButton.setPadding((int) (28 * density), (int) (14 * density), (int) (28 * density), (int) (14 * density));
+        wakeButton.setVisibility(View.GONE);
+        wakeButton.setOnClickListener((v) -> logWokeUp());
+        FrameLayout.LayoutParams wakeParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        wakeParams.setMargins(0, 0, 0, (int) (40 * density));
+        root.addView(wakeButton, wakeParams);
         setContentView(root);
         setFeeds(getIntent());
         // For CameraAudioService's notification (Android 13+ hides it otherwise). Android stops asking once refused.
@@ -464,6 +497,8 @@ public class CameraPlayerActivity extends AppCompatActivity {
             criesSince = Math.max(criesSince, body.optLong("now", criesSince));
             if (body.has("now")) clockOffset = body.getLong("now") - System.currentTimeMillis();
             if (child == childId) asleepSince = child < 0 || body.isNull("asleepSince") ? 0 : body.optLong("asleepSince", 0);
+            JSONObject wake = body.optJSONObject("wakeUp");
+            wakeUp = wake == null ? null : new WakeUp(wake.getLong("sleepId"), wake.getString("label"));
             for (int i = 0; i < cries.length(); i++) {
                 JSONObject cry = cries.getJSONObject(i);
                 criesSince = Math.max(criesSince, cry.optLong("at", 0));
@@ -472,6 +507,51 @@ public class CameraPlayerActivity extends AppCompatActivity {
             }
         } catch (Exception e) {
             // asked again when the live updates reconnect or something changes
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /**
+     * Logs the youngest child's wake-up, at the server's time. In a thread of its own, so that it still gets there when
+     * the cameras are closed right after the tap.
+     */
+    private void logWokeUp() {
+        WakeUp w = wakeUp;
+        String base = criesUrl;
+        if (w == null || base == null || waking) return;
+        waking = true;
+        updateWakeButton();
+        new Thread(() -> {
+            boolean ok = postWokeUp(base, w.sleepId);
+            handler.post(() -> {
+                waking = false;
+                if (ok && wakeUp != null && wakeUp.sleepId == w.sleepId) wakeUp = null;
+                updateWakeButton();
+                Toast.makeText(getApplicationContext(), ok ? "Logged: " + w.label : "Not logged. Try again.", Toast.LENGTH_LONG).show();
+                askServer();
+            });
+        }).start();
+    }
+
+    private static boolean postWokeUp(String base, long sleepId) {
+        HttpURLConnection c = null;
+        try {
+            Uri site = Uri.parse(base);
+            c = (HttpURLConnection) new URL(site.getScheme() + "://" + site.getEncodedAuthority() + "/api/sleep/sleeps/" + sleepId + "/woke-up").openConnection();
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(5000);
+            c.setInstanceFollowRedirects(false); // to the sign-in page, once signed out
+            c.setRequestProperty("Accept", "application/json");
+            String cookie = CookieManager.getInstance().getCookie(base);
+            if (cookie != null) c.setRequestProperty("Cookie", cookie);
+            c.setDoOutput(true);
+            c.setFixedLengthStreamingMode(0);
+            c.getOutputStream().close();
+            return c.getResponseCode() == 200;
+        } catch (Exception e) {
+            return false;
         } finally {
             if (c != null) c.disconnect();
         }
@@ -559,6 +639,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
     private void showPipLayout(boolean inPip) {
         buttons.setVisibility(inPip ? View.GONE : View.VISIBLE);
         updateAsleep();
+        updateWakeButton();
         long now = SystemClock.elapsedRealtime();
         for (Feed f : feeds) {
             f.showPipLayout(inPip);
@@ -571,7 +652,21 @@ public class CameraPlayerActivity extends AppCompatActivity {
         long now = SystemClock.elapsedRealtime();
         for (Feed f : feeds) f.tick(now);
         updateAsleep();
+        updateWakeButton();
         handler.postDelayed(tick, TICK_MS);
+    }
+
+    /** The button at the bottom, while the youngest child is asleep and not in picture-in-picture. */
+    private void updateWakeButton() {
+        WakeUp w = wakeUp;
+        if (w == null || isInPictureInPictureMode()) {
+            wakeButton.setVisibility(View.GONE);
+            return;
+        }
+        if (!w.label.contentEquals(wakeButton.getText())) wakeButton.setText(w.label);
+        wakeButton.setEnabled(!waking);
+        wakeButton.setAlpha(waking ? 0.6f : 1);
+        wakeButton.setVisibility(View.VISIBLE);
     }
 
     /** The time asleep at the top, while the child is asleep and not in picture-in-picture. */

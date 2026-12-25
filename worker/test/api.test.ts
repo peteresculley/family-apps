@@ -573,6 +573,65 @@ describe('sleep', () => {
     expect((await app.inject({ url: '/api/sleep/children/999/sleeps', headers: w })).statusCode).toBe(404);
   });
 
+  it('marks resettlings in a sleep, and turns a wake-up into one', async () => {
+    const { p, child } = await setup();
+    const t = Date.now();
+    const M = 60_000;
+    const call = (method: string, url: string, payload?: object) => app.inject({ method, url: `/api/sleep/${url}`, headers: p, payload } as any);
+    const nap = (await call('POST', `children/${child.id}/sleeps`, { startAt: t - 60 * M, endAt: null })).json().sleep;
+    expect(nap.resettles).toEqual([]);
+
+    const one = await call('POST', `sleeps/${nap.id}/resettles`, { at: t - 30 * M });
+    expect(one.statusCode).toBe(201);
+    expect(one.json().sleep).toMatchObject({ endAt: null, resettles: [{ at: t - 30 * M }] });
+    const id = one.json().sleep.resettles[0].id;
+    for (const at of [t - 90 * M, t + 5 * M, undefined]) expect((await call('POST', `sleeps/${nap.id}/resettles`, { at })).statusCode).toBe(400);
+    expect((await call('PATCH', `resettles/${id}`, { at: t - 90 * M })).statusCode).toBe(400);
+    expect((await call('PATCH', `resettles/${id}`, { at: t - 25 * M })).json().sleep.resettles).toEqual([{ id, at: t - 25 * M }]);
+    // The sleep can't be changed to end before it.
+    expect((await call('PATCH', `sleeps/${nap.id}`, { endAt: t - 40 * M })).statusCode).toBe(400);
+
+    // Not awake yet; then woke up, and resettled after all.
+    expect((await call('POST', `sleeps/${nap.id}/resettled`)).statusCode).toBe(409);
+    await call('PATCH', `sleeps/${nap.id}`, { endAt: t - 10 * M });
+    const on = (await call('POST', `sleeps/${nap.id}/resettled`)).json().sleep;
+    expect(on).toMatchObject({ id: nap.id, startAt: t - 60 * M, endAt: null, resettles: [{ at: t - 25 * M }, { at: t - 10 * M }] });
+    const list = (await call('GET', `children/${child.id}/sleeps`)).json().sleeps;
+    expect(list).toEqual([on]);
+
+    expect((await call('DELETE', `resettles/${id}`)).json().sleep.resettles).toHaveLength(1);
+    expect((await call('DELETE', `resettles/${id}`)).statusCode).toBe(404);
+
+    // Not once there is a later sleep.
+    await call('PATCH', `sleeps/${nap.id}`, { endAt: t - 9 * M });
+    await call('POST', `children/${child.id}/sleeps`, { startAt: t - 5 * M, endAt: t - 2 * M });
+    expect((await call('POST', `sleeps/${nap.id}/resettled`)).statusCode).toBe(409);
+
+    await call('DELETE', `sleeps/${nap.id}`);
+    expect(await sql.get('SELECT COUNT(*) AS n FROM resettles')).toEqual({ n: 0 });
+  });
+
+  it("logs the youngest child's wake-up from the camera player", async () => {
+    const { p, child: ada } = await setup();
+    const add = async (name: string, birthDate: string | null) =>
+      (await app.inject({ method: 'POST', url: '/api/family/members', headers: p, payload: { name, relationship: 'child', birthDate } })).json().member;
+    const baby = await add('Bo', '2026-05-01');
+    await add('Cy', null);
+    const poll = async () => (await app.inject({ url: `/api/sleep/cries?since=0&child=${ada.id}`, headers: p })).json().wakeUp;
+    const sleep = async (c: { id: number }) =>
+      (await app.inject({ method: 'POST', url: `/api/sleep/children/${c.id}/sleeps`, headers: p, payload: { startAt: Date.now() - 60_000 } })).json().sleep;
+    await sleep(ada);
+    expect(await poll()).toBe(null);
+    const nap = await sleep(baby);
+    expect(await poll()).toEqual({ sleepId: nap.id, label: 'Bo woke up' });
+    const wake = async () => (await app.inject({ method: 'POST', url: `/api/sleep/sleeps/${nap.id}/woke-up`, headers: p })).json().sleep.endAt;
+    const endAt = await wake();
+    expect(Math.abs(endAt - Date.now())).toBeLessThan(5000);
+    // A second tap (or the other parent's) doesn't move it.
+    expect(await wake()).toBe(endAt);
+    expect(await poll()).toBe(null);
+  });
+
   it('logs falling asleep and waking up, and rejects overlaps and impossible times', async () => {
     const { p, child } = await setup();
     const url = `/api/sleep/children/${child.id}/sleeps`;
@@ -1032,6 +1091,10 @@ describe('AI assistants (OAuth + MCP)', () => {
     expect(await call(wife, 'log_woke_up', { minutes_ago: 5 })).toMatchObject({ state: 'awake', for: '5m' });
     const log = await call(peter, 'list_sleeps', {});
     expect(log.days[0].sleeps).toEqual([expect.objectContaining({ duration: '25m' })]);
+    // Resettled: the wake-up becomes a mark, and the sleep goes on.
+    expect(await call(peter, 'log_resettled', {})).toMatchObject({ state: 'asleep', for: '30m' });
+    await call(peter, 'log_resettled', { minutes_ago: 2 });
+    expect((await call(peter, 'list_sleeps', {})).days[0].sleeps[0].resettled).toHaveLength(2);
     await sql.run("INSERT INTO cameras (slot, name, host, updated_at) VALUES (1, 'Nursery', '10.0.0.9', 0)");
     await sql.run("INSERT INTO tapo_account (id, password_sha256, updated_at) VALUES (1, 'SECRET', 0)");
     await sql.run('INSERT INTO cries (at, camera_slot, created_at) VALUES (?, 1, 0), (?, NULL, 0)', Date.now() - 60_000, Date.now());

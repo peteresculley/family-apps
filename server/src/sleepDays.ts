@@ -24,6 +24,10 @@ export const isNight = (s: SleepSpan, tz?: string) => {
   return h >= DAY_START_HOUR || h < NIGHT_END_HOUR;
 };
 
+/** The youngest of the children: the baby the cameras watch, whose wake-up can be logged from the camera view. */
+export const youngest = <C extends { birthDate: string | null }>(children: C[]): C | undefined =>
+  children.reduce<C | undefined>((y, c) => (!y || (c.birthDate ?? '') > (y.birthDate ?? '') ? c : y), undefined);
+
 /** Start of the day window containing t. */
 export function windowStart(t: number, tz?: string): number {
   const p = localParts(t, tz);

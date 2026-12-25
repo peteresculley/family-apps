@@ -19,7 +19,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 | AI assistants (MCP) | `/mcp`, `/oauth/*`, `/.well-known/*` | consent page in `oauth.ts`; list on `web/home/` | `oauth.ts`, `mcp.ts` | `oauth_clients`, `oauth_codes`, `oauth_grants`, `oauth_tokens` |
 | Messages | `/c/` (chats `/c/<id>`) | `web/messages/` | `routes.ts`, `uploads.ts`, `webhook.ts` | `conversations`, `members`, `messages`, `attachments`, `api_tokens` |
 | To-do | `/t/` = Shopping, `/t/lists` = to-do lists (`/t/<id>`, repeating items `/t/<id>/repeating`) | `web/todo/` | `shopping.ts`, `todo.ts`, `todoRepeats.ts` | `shopping_items`, `todo_lists`, `todo_items`, `todo_repeats` |
-| Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts`, `cries.ts`, `wakeLight.ts` | `sleeps`, `cries`, `cry_tokens` (children: `family_members`, + wake light columns) |
+| Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts`, `cries.ts`, `wakeLight.ts` | `sleeps`, `resettles`, `cries`, `cry_tokens` (children: `family_members`, + wake light columns) |
 | EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
 | Buttons | `/b/` (`/b/computers`) | `web/buttons/` | `buttons.ts` (+ helper `laptop-buttons/agent.mjs`) | `button_machines`, `buttons`, `button_runs` |
 | Family | `/f/` = Music, `/f/map` (this phone `/f/map/phone`), `/f/people`, `/f/devices` (a light's history `/f/devices/<id>`) | `web/family/` | `music.ts` (+ helper `laptop-music/agent.mjs`), `family.ts`, `devices.ts` (+ helper `laptop-iot/agent.mjs`), `location.ts`, `fcm.ts` | `family_members`, `cameras`, `iot_hubs`, `iot_devices`, `iot_events`, `iot_commands`, `location_people`, `location_latest`, `music_players` |
@@ -62,6 +62,10 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   latest due date (local dates), once per date, and not while the rule's previous item (`repeat_id`) is open.
   With `after_done` the next date is one step after `done_date` (set by `noteItemDone` when its open item is checked
   off or deleted, called from `todo.ts`) instead of the fixed schedule.
+- `sleep.ts`: `resettles` are marks inside a sleep (half woke, settled again); they never split it or change its length.
+  `POST /api/sleep/sleeps/:id/resettled` undoes a wake-up: the sleep is open again and its end becomes a resettle.
+  `POST …/woke-up` (now, idempotent) is the camera view's button for the youngest child (`youngest` in `sleepDays.ts`);
+  the Android player gets the sleep and the button's text as `wakeUp` in `GET /api/sleep/cries?since=`.
 - `cries.ts`: crying detected by a camera. The Sleep APK's `CryListenerService` (notification listener) forwards the Tapo app's notification to
   `POST /api/sleep/cries` with a per-person cry token (`pmc_…`, valid only there). The camera is matched by name,
   one cry per camera per 2 min. `cries.changed` carries the new `cry` for the
@@ -203,7 +207,7 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
   API stays on an internal port. Streams are added with PATCH (memory only), so the hash isn't written to disk.
 - `web/sleep/src/laptopPlayer.ts` has a `play()` with the same options as the native `CameraPlayer`, so `camera.ts`
   uses whichever exists. `pages/CameraView.tsx` copies `CameraPlayerActivity` (NOT LIVE watchdog, reconnects, crying
-  sign); keep the two in step. The browser only looks for the relay after it was found once (⋮ → Cameras on this
+  sign, woke-up button); keep the two in step. The browser only looks for the relay after it was found once (⋮ → Cameras on this
   computer), so nobody else gets a local-network permission prompt.
 
 ## Commands

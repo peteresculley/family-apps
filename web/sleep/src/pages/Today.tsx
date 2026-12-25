@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import { dayStats, type DayStats, formatDate, formatDuration, formatTime, isNight, lastDays, summarize, windowStart } from '../analysis';
-import type { Child, Cry, Sleep } from '../api';
-import { addSleep, deleteCry, setView, updateSleep, useStore, useView } from '../store';
+import type { Child, Cry, Resettle, Sleep } from '../api';
+import { addResettle, addSleep, deleteCry, setView, updateSleep, useStore, useView, wasResettled } from '../store';
 import { useNow } from '../useNow';
+import { ResettleDialog } from './ResettleDialog';
 import { SleepDialog } from './SleepDialog';
 
 const LOG_DAYS = 7;
 /** The awake progress bar compares against the average wake window over this many days. */
 const WAKE_WINDOW_DAYS = 14;
+/** "Was resettled" is offered this long after a wake-up; later it would only be tapped by mistake. */
+const RESETTLED_MS = 2 * 60 * 60_000;
 
 export function Today({ child }: { child: Child }) {
   const sleeps = useStore((s) => s.sleeps[child.id]);
@@ -15,13 +18,15 @@ export function Today({ child }: { child: Child }) {
   const allCries = useStore((s) => s.cries);
   const now = useNow();
   const [editing, setEditing] = useState<Sleep | 'new' | null>(null);
+  const [editingResettle, setEditingResettle] = useState<Resettle | null>(null);
   // Crying alerts are hidden in the log unless ticked (not remembered).
   const showCries = useView((v) => v.showCries);
   const cries = showCries ? allCries : [];
   if (!sleeps) return null;
 
   const current = sleeps.find((s) => s.endAt === null);
-  const lastWake = sleeps.reduce<number | null>((t, s) => (s.endAt && (!t || s.endAt > t) ? s.endAt : t), null);
+  const last = sleeps.reduce<Sleep | null>((l, s) => (s.endAt && s.endAt > (l?.endAt ?? 0) ? s : l), null);
+  const lastWake = last?.endAt ?? null;
   const today = dayStats(sleeps, windowStart(now), now);
   const days = lastDays(sleeps, LOG_DAYS, now).reverse();
   const avgWakeMs = current ? null : summarize(lastDays(sleeps, WAKE_WINDOW_DAYS, now)).wakeWindowMs;
@@ -54,9 +59,14 @@ export function Today({ child }: { child: Child }) {
         )}
         <QuickLog
           label={current ? 'Woke up' : 'Fell asleep'}
-          minTime={current?.startAt ?? lastWake ?? 0}
+          minTime={current ? Math.max(current.startAt, ...current.resettles.map((r) => r.at)) : (lastWake ?? 0)}
           onLog={(t) => (current ? updateSleep(current.id, { endAt: t }) : addSleep(child.id, { startAt: t, endAt: null }))}
         />
+        {current ? (
+          <ResettleButton key="resettling" label="Resettling" onClick={() => addResettle(current.id, Date.now())} />
+        ) : (
+          last && now - last.endAt! < RESETTLED_MS && <ResettleButton key="resettled" label="Was resettled" onClick={() => wasResettled(last.id)} />
+        )}
       </section>
 
       <section className="today-stats">
@@ -84,8 +94,16 @@ export function Today({ child }: { child: Child }) {
             </h4>
             {d.blocks.length === 0 && !cries.some((c) => c.at >= d.start && c.at < d.end) && <p className="muted small">Nothing logged</p>}
             <ul>
-              {logEntries(d, cries).map((e) =>
-                e.cry ? (
+              {logEntries(d, sleeps, cries).map((e) =>
+                e.resettle ? (
+                  <li key={`resettle-${e.resettle.id}`}>
+                    <button className="log-row" onClick={() => setEditingResettle(e.resettle)}>
+                      <ResettleIcon />
+                      <span className="log-times">{formatTime(e.resettle.at)}</span>
+                      <span className="log-kind">Resettling</span>
+                    </button>
+                  </li>
+                ) : e.cry ? (
                   <li key={`cry-${e.cry.id}`}>
                     <CryRow cry={e.cry} />
                   </li>
@@ -108,17 +126,22 @@ export function Today({ child }: { child: Child }) {
         ))}
       </section>
       {editing && <SleepDialog childId={child.id} sleep={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
+      {editingResettle && <ResettleDialog resettle={editingResettle} onClose={() => setEditingResettle(null)} />}
     </div>
   );
 }
 
-type LogEntry = { t: number; sleep: Sleep; cry?: undefined } | { t: number; cry: Cry; sleep?: undefined };
+type LogEntry =
+  | { t: number; sleep: Sleep; cry?: undefined; resettle?: undefined }
+  | { t: number; cry: Cry; sleep?: undefined; resettle?: undefined }
+  | { t: number; resettle: Resettle; sleep?: undefined; cry?: undefined };
 
-/** A day's sleeps (each once, on the day it started) and cries, newest first. */
-function logEntries(d: DayStats, cries: Cry[]): LogEntry[] {
+/** A day's sleeps (each once, on the day it started), resettlings and cries, newest first. */
+function logEntries(d: DayStats, sleeps: Sleep[], cries: Cry[]): LogEntry[] {
   const entries: LogEntry[] = [
     ...d.blocks.filter((b) => b.sleep.startAt >= d.start).map((b) => ({ t: b.sleep.startAt, sleep: b.sleep })),
     ...cries.filter((c) => c.at >= d.start && c.at < d.end).map((c) => ({ t: c.at, cry: c })),
+    ...sleeps.flatMap((s) => s.resettles.filter((r) => r.at >= d.start && r.at < d.end).map((r) => ({ t: r.at, resettle: r }))),
   ];
   return entries.sort((a, b) => b.t - a.t);
 }
@@ -143,6 +166,35 @@ export function SoundIcon({ size = 14 }: { size?: number }) {
       <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" />
       <path d="M16.5 8.5a5 5 0 0 1 0 7M19.5 5.5a9 9 0 0 1 0 13" />
     </svg>
+  );
+}
+
+function ResettleIcon() {
+  return (
+    <svg className="resettle-icon" width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M20 12a8 8 0 1 1-2.5-5.8" />
+      <path d="M20 3v5h-5" />
+    </svg>
+  );
+}
+
+/** Asleep: marks a resettling now. Just awake: turns that wake-up into a resettling. */
+function ResettleButton({ label, onClick }: { label: string; onClick: () => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      className="resettle-button"
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        // The store shows the error.
+        onClick()
+          .catch(() => {})
+          .finally(() => setBusy(false));
+      }}
+    >
+      {label}
+    </button>
   );
 }
 

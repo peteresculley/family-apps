@@ -2,7 +2,7 @@ import type { Sleep } from './api';
 import { DAY_START_HOUR, type Block as BlockOf, type DayStats as DayStatsOf } from '../../../server/src/sleepDays';
 
 // The day/night rules live in server/src/sleepDays.ts so the server's AI tools count the same way.
-export { DAY_START_HOUR, dayStats, isNight, lastDays, windowStart } from '../../../server/src/sleepDays';
+export { DAY_START_HOUR, dayStats, isNight, lastDays, windowStart, youngest } from '../../../server/src/sleepDays';
 export type Block = BlockOf<Sleep>;
 export type DayStats = DayStatsOf<Sleep>;
 

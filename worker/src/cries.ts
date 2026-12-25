@@ -2,6 +2,8 @@ import { requireHuman, requirePerson } from './auth.js';
 import type { DB } from './db.js';
 import { notFound, rateLimit, type App, type Services } from './http.js';
 import { listCameras } from './devices.js';
+import { youngest } from '../../server/src/sleepDays.js';
+import { listChildren } from './sleep.js';
 import { HttpError, now, personIds, randomToken, sha256 } from './store.js';
 
 // Baby crying, detected by a camera. The cameras' own cry detection only reaches the parents' phones as a
@@ -121,21 +123,30 @@ export function registerCryRoutes(app: App, s: Services) {
   );
 
   // ?since=<ms>: cries after that time (for the camera player), and with &child=<id> also `asleepSince`, the start
-  // of that child's sleep in progress (null when awake), for the sleeping time over the cameras.
+  // of that child's sleep in progress (null when awake), for the sleeping time over the cameras. `wakeUp` is for the
+  // player's button that logs the baby's wake-up (POST /api/sleep/sleeps/<sleepId>/woke-up): null while they are awake.
   // Or ?from&to, by default the last 31 days.
+  const openSleep = (childId: number) =>
+    db.prepare('SELECT id, start_at FROM sleeps WHERE child_id = ? AND end_at IS NULL ORDER BY start_at DESC LIMIT 1').get(childId) as
+      | { id: number; start_at: number }
+      | undefined;
+  const wakeUp = () => {
+    const baby = youngest(listChildren(db));
+    const sleep = baby && openSleep(baby.id);
+    return sleep ? { sleepId: sleep.id, label: `${baby.name} woke up` } : null;
+  };
+
   app.get('/api/sleep/cries', auth, (c) => {
     const since = Number(c.req.query('since'));
     if (c.req.query('since') !== undefined) {
       if (!Number.isFinite(since) || since < 0) return c.json({ error: 'Bad since' }, 400);
-      const body: { cries: unknown[]; now: number; asleepSince?: number | null } = {
+      const body: { cries: unknown[]; now: number; asleepSince?: number | null; wakeUp: ReturnType<typeof wakeUp> } = {
         cries: listCries(db, since + 1, Number.MAX_SAFE_INTEGER),
         now: now(),
+        wakeUp: wakeUp(),
       };
       if (c.req.query('child') !== undefined) {
-        const open = db
-          .prepare('SELECT start_at FROM sleeps WHERE child_id = ? AND end_at IS NULL ORDER BY start_at DESC LIMIT 1')
-          .get(Number(c.req.query('child'))) as { start_at: number } | undefined;
-        body.asleepSince = open?.start_at ?? null;
+        body.asleepSince = openSleep(Number(c.req.query('child')))?.start_at ?? null;
       }
       return c.json(body);
     }

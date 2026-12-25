@@ -7,9 +7,13 @@ import { HttpError, now, personIds } from './store.js';
 // 'child'; they are added, changed and removed there. A sleep runs from start_at (fell asleep) to end_at (woke up); end_at is null
 // while the child is asleep. Times are epoch ms; all day-based analysis happens in the browser,
 // in the viewer's time zone.
+//
+// A sleep can have resettles: moments when the child half woke and was settled again. They are only marks; the sleep
+// runs on through them. A wake-up logged too early becomes one with POST …/resettled, which opens the sleep again.
 
 const MAX_NOTE = 500;
 const DAY = 86_400_000;
+const MIN = 60_000;
 /** Sleeps longer than this are almost certainly a forgotten "woke up". */
 const MAX_SLEEP_MS = 24 * 60 * 60 * 1000;
 
@@ -29,9 +33,16 @@ export interface SleepDTO {
   createdBy: number | null;
   /** When the wake light was switched on for this sleep (wakeLight.ts), else null. */
   wakeLightAt: number | null;
+  /** Oldest first. */
+  resettles: ResettleDTO[];
 }
 
-const rowToSleep = (r: any): SleepDTO => ({
+export interface ResettleDTO {
+  id: number;
+  at: number;
+}
+
+const rowToSleep = (r: any, resettles: ResettleDTO[]): SleepDTO => ({
   id: r.id,
   childId: r.child_id,
   startAt: r.start_at,
@@ -39,6 +50,7 @@ const rowToSleep = (r: any): SleepDTO => ({
   note: r.note,
   createdBy: r.created_by,
   wakeLightAt: r.wake_pressed_at ?? null,
+  resettles,
 });
 
 /** Oldest child first. */
@@ -51,19 +63,22 @@ const childExists = (db: DB, id: number) => !!db.prepare(`SELECT 1 FROM family_m
 
 /** Sleeps that overlap [from, to), oldest first. An ongoing sleep overlaps everything after its start. */
 export function listSleeps(db: DB, childId: number, from: number, to: number): SleepDTO[] {
-  return (
-    db
-      .prepare(
-        `SELECT * FROM sleeps WHERE child_id = ? AND start_at < ? AND (end_at IS NULL OR end_at > ?)
-         ORDER BY start_at`,
-      )
-      .all(childId, to, from) as any[]
-  ).map(rowToSleep);
+  const range = 's.child_id = ? AND s.start_at < ? AND (s.end_at IS NULL OR s.end_at > ?)';
+  const resettles = new Map<number, ResettleDTO[]>();
+  const marks = db
+    .prepare(`SELECT r.id, r.sleep_id, r.at FROM resettles r JOIN sleeps s ON s.id = r.sleep_id WHERE ${range} ORDER BY r.at, r.id`)
+    .all(childId, to, from) as any[];
+  for (const m of marks) {
+    if (!resettles.has(m.sleep_id)) resettles.set(m.sleep_id, []);
+    resettles.get(m.sleep_id)!.push({ id: m.id, at: m.at });
+  }
+  const rows = db.prepare(`SELECT s.* FROM sleeps s WHERE ${range} ORDER BY s.start_at`).all(childId, to, from) as any[];
+  return rows.map((r) => rowToSleep(r, resettles.get(r.id) ?? []));
 }
 
 function getSleep(db: DB, id: number): SleepDTO | null {
   const r = db.prepare('SELECT * FROM sleeps WHERE id = ?').get(id);
-  return r ? rowToSleep(r) : null;
+  return r ? rowToSleep(r, db.prepare('SELECT id, at FROM resettles WHERE sleep_id = ? ORDER BY at, id').all(id) as any[]) : null;
 }
 
 /** Throws unless [startAt, endAt) is a sensible sleep that doesn't overlap another of the same child. */
@@ -84,6 +99,16 @@ function validateSleep(db: DB, childId: number, startAt: number, endAt: number |
     .get(childId, ignoreId, endAt ?? Number.MAX_SAFE_INTEGER, startAt) as { start_at: number; end_at: number | null } | undefined;
   if (clash)
     throw new HttpError(409, clash.end_at === null ? 'Already asleep: log the wake-up first' : 'Overlaps another sleep');
+}
+
+/**
+ * Throws if a resettling would lie outside the sleep. A minute of slack at both ends: times edited by hand are whole
+ * minutes, the ones from the buttons aren't.
+ */
+function checkResettle(at: number, startAt: number, endAt: number | null) {
+  if (at < startAt - MIN) throw new HttpError(400, 'A resettling must be after the child fell asleep');
+  if (endAt !== null && at > endAt + MIN) throw new HttpError(400, 'A resettling must be before the child woke up');
+  if (at > now() + MIN) throw new HttpError(400, 'A resettling cannot be in the future');
 }
 
 const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
@@ -170,12 +195,84 @@ export function registerSleepRoutes(app: App, s: Services) {
       const note = b.note === undefined ? cur.note : parseNote(b.note);
       db.transaction(() => {
         validateSleep(db, childId, startAt, endAt, id);
+        for (const r of cur.resettles) checkResettle(r.at, startAt, endAt);
         db.prepare('UPDATE sleeps SET start_at = ?, end_at = ?, note = ? WHERE id = ?').run(startAt, endAt, note, id);
       })();
       changed(childId);
       return c.json({ sleep: getSleep(db, id) });
     },
   );
+
+  /** Woke up now, from the button on the cameras. Nothing changes if the wake-up was already logged. */
+  app.post('/api/sleep/sleeps/:id/woke-up', auth, (c) => {
+    const id = Number(c.req.param('id'));
+    const childId = childOf(id);
+    if (!childId || !childExists(db, childId)) return notFound(c);
+    const cur = getSleep(db, id)!;
+    if (cur.endAt === null) {
+      const t = now();
+      validateSleep(db, childId, cur.startAt, t, id);
+      db.prepare('UPDATE sleeps SET end_at = ? WHERE id = ?').run(t, id);
+      changed(childId);
+    }
+    return c.json({ sleep: getSleep(db, id) });
+  });
+
+  /** The child didn't really wake up: the sleep goes on, and its end becomes a resettling. */
+  app.post('/api/sleep/sleeps/:id/resettled', auth, (c) => {
+    const id = Number(c.req.param('id'));
+    const childId = childOf(id);
+    if (!childId || !childExists(db, childId)) return notFound(c);
+    db.transaction(() => {
+      const cur = getSleep(db, id)!;
+      if (cur.endAt === null) throw new HttpError(409, 'Already back asleep');
+      const later = db.prepare('SELECT 1 FROM sleeps WHERE child_id = ? AND start_at > ?').get(childId, cur.startAt);
+      if (later) throw new HttpError(409, 'There is a later sleep');
+      db.prepare('UPDATE sleeps SET end_at = NULL WHERE id = ?').run(id);
+      db.prepare('INSERT INTO resettles (sleep_id, at, created_by, created_at) VALUES (?, ?, ?, ?)').run(id, cur.endAt, c.var.user.id, now());
+    })();
+    changed(childId);
+    return c.json({ sleep: getSleep(db, id) });
+  });
+
+  app.post('/api/sleep/sleeps/:id/resettles', auth, async (c) => {
+    const { at } = await readBody<{ at?: number }>(c);
+    const id = Number(c.req.param('id'));
+    const childId = childOf(id);
+    if (!childId || !childExists(db, childId)) return notFound(c);
+    if (!isTime(at)) throw new HttpError(400, 'at is required');
+    const cur = getSleep(db, id)!;
+    checkResettle(at, cur.startAt, cur.endAt);
+    db.prepare('INSERT INTO resettles (sleep_id, at, created_by, created_at) VALUES (?, ?, ?, ?)').run(id, at, c.var.user.id, now());
+    changed(childId);
+    return c.json({ sleep: getSleep(db, id) }, 201);
+  });
+
+  const sleepOfResettle = (id: number) => {
+    const r = db.prepare('SELECT sleep_id FROM resettles WHERE id = ?').get(id) as { sleep_id: number } | undefined;
+    return r ? getSleep(db, r.sleep_id) : null;
+  };
+
+  app.patch('/api/sleep/resettles/:id', auth, async (c) => {
+    const { at } = await readBody<{ at?: number }>(c);
+    const id = Number(c.req.param('id'));
+    const sleep = sleepOfResettle(id);
+    if (!sleep || !childExists(db, sleep.childId)) return notFound(c);
+    if (!isTime(at)) throw new HttpError(400, 'at is required');
+    checkResettle(at, sleep.startAt, sleep.endAt);
+    db.prepare('UPDATE resettles SET at = ? WHERE id = ?').run(at, id);
+    changed(sleep.childId);
+    return c.json({ sleep: getSleep(db, sleep.id) });
+  });
+
+  app.delete('/api/sleep/resettles/:id', auth, (c) => {
+    const id = Number(c.req.param('id'));
+    const sleep = sleepOfResettle(id);
+    if (!sleep || !childExists(db, sleep.childId)) return notFound(c);
+    db.prepare('DELETE FROM resettles WHERE id = ?').run(id);
+    changed(sleep.childId);
+    return c.json({ sleep: getSleep(db, sleep.id) });
+  });
 
   app.delete('/api/sleep/sleeps/:id', auth, (c) => {
     const id = Number(c.req.param('id'));
