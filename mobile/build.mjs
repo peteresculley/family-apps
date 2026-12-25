@@ -5,7 +5,8 @@
 // what the apps show. A new APK is only needed when the Android side changes (this folder).
 //
 //   npm run build            build, signed with mobile/release.jks (made on the first run; back it up)
-//   npm run upload           put dist/*.apk in the family's R2 bucket (needs Wrangler logged in)
+//   npm run upload           put dist/*.apk and their versions in the family's R2 bucket (needs Wrangler logged in);
+//                            the apps on the phones then update themselves (Updater.java)
 //
 // Settings come from the environment or mobile/.env:
 //   SERVER_URL=https://chat.example.com     required: where the apps load from
@@ -66,10 +67,11 @@ async function build() {
   for (const { flavor } of APPS) {
     const apk = path.join(androidDir, 'app/build/outputs/apk', flavor, 'release', `app-${flavor}-release.apk`);
     fs.copyFileSync(apk, path.join(distDir, `${flavor}.apk`));
+    fs.writeFileSync(path.join(distDir, `${flavor}.json`), JSON.stringify({ version: versionCode, name: versionName }) + '\n');
   }
   console.log(`\nBuilt ${versionName} (${versionCode}) for ${serverUrl}:`);
   for (const { flavor } of APPS) console.log(`  mobile/dist/${flavor}.apk`);
-  console.log('Put them in the bucket (npm run upload), then download them from the home page.');
+  console.log('Put them in the bucket (npm run upload): the installed apps then update themselves within a day or so.');
 }
 
 /** android/app/src/<flavor>/: where the app loads from, its icon and its colour. */
@@ -154,7 +156,13 @@ function ensureKeystore() {
 function upload() {
   const apks = APPS.map(({ flavor }) => flavor).filter((f) => fs.existsSync(path.join(distDir, `${f}.apk`)));
   if (!apks.length) fail('Nothing in mobile/dist/; run npm run build first.');
-  for (const f of apks) run('npx', ['wrangler', 'r2', 'object', 'put', `family-apps/apks/${f}.apk`, '--file', path.join(distDir, `${f}.apk`), '--remote'], { cwd: repo });
+  const put = (file) => run('npx', ['wrangler', 'r2', 'object', 'put', `family-apps/apks/${file}`, '--file', path.join(distDir, file), '--remote'], { cwd: repo });
+  for (const f of apks) {
+    if (!fs.existsSync(path.join(distDir, `${f}.json`))) fail(`No mobile/dist/${f}.json with its version; run npm run build again.`);
+    // The version last: phones download the APK once they see a newer one.
+    put(`${f}.apk`);
+    put(`${f}.json`);
+  }
 }
 
 function fail(msg) {

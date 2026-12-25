@@ -241,14 +241,21 @@ OpenStreetMap's tile servers see which part of the map you look at, and from whe
 cd mobile && npm install
 echo 'SERVER_URL=https://chat.example.com' > .env
 npm run build      # → mobile/dist/sleep.apk, mobile/dist/family.apk
-npm run upload     # put them in the R2 bucket, as apks/<app>.apk
+npm run upload     # put them in the R2 bucket, as apks/<app>.apk, with their versions; the phones then update themselves
 ```
 The first build creates the signing key, `mobile/release.jks` + `mobile/keystore.properties`. **Back both up.**
 Android only installs an update signed with the same key. Without it, you'd have to uninstall the apps and sign in
 again.
 
 **Install:** on the phone, open the home page in Chrome. Under **Android apps**, tap **Download**, open the file
-and allow installs from Chrome when asked. To update, download and open it again; you stay signed in.
+and allow installs from Chrome when asked.
+
+**Updates:** on first opening, the app asks to update itself: tap **Continue** and switch on *Allow from this source*
+(later: Android settings → the app → *Install unknown apps*). After `npm run upload`, each phone installs the new version
+by itself, on Wi-Fi, within a day or so, or about 10 minutes after you leave the app. Never while the app is on screen or the
+cameras are playing (floating window and screen off included). If its sign-in has run out, it waits until you have signed in
+again. Android 10 and 11 can't install without asking: there's an *Update ready* notification to tap. APKs from before
+2026-12-25 don't have this yet: download and open the new one once more by hand; you stay signed in.
 
 The SDK: unzip Google's [command-line tools](https://developer.android.com/studio#command-line-tools-only) to
 `~/Android/Sdk/cmdline-tools/latest`, then `sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"`.

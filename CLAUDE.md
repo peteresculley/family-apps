@@ -175,7 +175,13 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
 - `mobile/build.mjs` (`npm run build` in `mobile/`) writes the gitignored `android/app/src/<flavor>/` (capacitor
   config with `SERVER_URL` from `mobile/.env`, icon from `web/<app>/public/icon-maskable-512.png`, colour), creates
   the signing key on first run, and outputs `mobile/dist/<flavor>.apk`. Phones download them from the home page;
-  the server serves `apks/<app>.apk` from R2 (`worker/src/apks.ts`).
+  the server serves `apks/<app>.apk` from R2 (`worker/src/apks.ts`), with the version code from `apks/<app>.json` (written by
+  the build, uploaded with it) in `GET /api/apks`.
+- `Updater` (both apps) updates the app itself: a daily job, and one 10 min after leaving the app, on Wi-Fi, asks `/api/apks`
+  with the WebView's Access cookie, downloads into a `PackageInstaller` session and installs without asking (Android 12+, once
+  *Install unknown apps* is allowed; else a notification). Installing kills the app, so never while `onScreen` or
+  `camerasPlaying`; anything new that must not be interrupted has to be added to `inUse()`. An uploaded APK reaches
+  every phone by itself, so test it before `npm run upload`; going back needs a new build (the version must be higher).
 - Native code in `android/app/src/main/java/family/apps/`: `MainActivity` (downloads), `CameraPlayerPlugin` +
   `CameraPlayerActivity` (Media3 player, one or two cameras stacked; the plugin was `RtspPlayer` before, and the page
   tells an APK that old to update). It plays the cameras over the Tapo app's own protocol, with the hash from the

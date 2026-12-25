@@ -92,7 +92,7 @@ function AndroidApps() {
       <h2>Android apps</h2>
       <p className="tip">
         Needed for the baby camera in Sleep, and for sharing your location in Family. Each signs in separately from the browser. Open the file on the phone to install it,
-        allowing installs from your browser if asked. Reinstall the same way when the date here changes.
+        allowing installs from your browser if asked. After that it updates itself, once you allow it to when it asks.
       </p>
       <ul>
         {apks.map((a) => (

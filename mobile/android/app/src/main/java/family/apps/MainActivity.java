@@ -18,6 +18,7 @@ import java.util.regex.Pattern;
 /**
  * The whole app is the web page at server.url (see mobile/build.mjs), shown in Capacitor's WebView.
  * This adds what a browser would do that a bare WebView doesn't: saving downloads (Messages attachments).
+ * It also keeps the app up to date (Updater).
  * Its plugins: the camera player and crying alerts (Sleep), location sharing (Family).
  */
 public class MainActivity extends BridgeActivity {
@@ -30,12 +31,20 @@ public class MainActivity extends BridgeActivity {
         registerFlavorPlugin("family.apps.location.LocationPlugin");
         super.onCreate(savedInstanceState);
         getBridge().getWebView().setDownloadListener(this::download);
+        Updater.scheduleDaily(this);
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        Updater.opened(this);
     }
 
     /** Something may have been logged: show it in the home screen widget (Sleep), once it has reached the server. */
     @Override
     public void onStop() {
         super.onStop();
+        Updater.left(this);
         SleepWidget.refresh(this, 1500, null);
     }
 

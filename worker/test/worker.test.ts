@@ -225,7 +225,9 @@ describe('android apps', () => {
     expect(await list()).toEqual([]);
     await bindings.FILES.put('apks/sleep.apk', 'PK-sleep');
     await bindings.FILES.put('apks/other.apk', 'PK-other');
-    expect(await list()).toEqual([{ app: 'sleep', size: 8, updatedAt: expect.any(Number) }]);
+    expect(await list()).toEqual([{ app: 'sleep', size: 8, updatedAt: expect.any(Number), version: 0 }]);
+    await bindings.FILES.put('apks/sleep.json', '{"version":516000,"name":"2026-12-25-abc"}');
+    expect(await list()).toMatchObject([{ app: 'sleep', version: 516000 }]);
     const res = await app.inject({ url: '/apk/sleep.apk', headers });
     expect(res.body).toBe('PK-sleep');
     expect(res.headers['content-type']).toBe('application/vnd.android.package-archive');
