@@ -23,6 +23,14 @@ export interface Summary {
   wakeUp: number | null;
 }
 
+/** Median time awake between sleeps, over the finished days: a few odd days hardly move it. */
+export function medianWakeWindow(days: DayStats[]): number | null {
+  const xs = days.filter((x) => x.complete).flatMap((x) => x.wakeWindows).sort((a, b) => a - b);
+  if (!xs.length) return null;
+  const mid = xs.length >> 1;
+  return xs.length % 2 ? xs[mid] : (xs[mid - 1] + xs[mid]) / 2;
+}
+
 /** Averages over finished days that have any sleep logged. */
 export function summarize(days: DayStats[]): Summary {
   const d = days.filter((x) => x.complete && x.hasData);

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { dayStats, type DayStats, formatDate, formatDuration, formatTime, isNight, lastDays, summarize, windowStart } from '../analysis';
+import { dayStats, type DayStats, formatDate, formatDuration, formatTime, isNight, lastDays, medianWakeWindow, windowStart } from '../analysis';
 import type { Child, Cry, Resettle, Sleep } from '../api';
 import { addResettle, addSleep, deleteCry, setView, updateSleep, useStore, useView, wasResettled } from '../store';
 import { useNow } from '../useNow';
@@ -7,7 +7,7 @@ import { ResettleDialog } from './ResettleDialog';
 import { SleepDialog } from './SleepDialog';
 
 const LOG_DAYS = 7;
-/** The awake progress bar compares against the average wake window over this many days. */
+/** The awake progress bar compares against the median wake window over this many days. */
 const WAKE_WINDOW_DAYS = 14;
 /** "Was resettled" is offered this long after a wake-up; later it would only be tapped by mistake. */
 const RESETTLED_MS = 2 * 60 * 60_000;
@@ -29,7 +29,7 @@ export function Today({ child }: { child: Child }) {
   const lastWake = last?.endAt ?? null;
   const today = dayStats(sleeps, windowStart(now), now);
   const days = lastDays(sleeps, LOG_DAYS, now).reverse();
-  const avgWakeMs = current ? null : summarize(lastDays(sleeps, WAKE_WINDOW_DAYS, now)).wakeWindowMs;
+  const medianWakeMs = current ? null : medianWakeWindow(lastDays(sleeps, WAKE_WINDOW_DAYS, now));
 
   return (
     <div className="today">
@@ -54,7 +54,7 @@ export function Today({ child }: { child: Child }) {
             <div className="status-label">Awake</div>
             <div className="status-big">{lastWake ? formatDuration(now - lastWake) : '—'}</div>
             {!lastWake && <div className="status-sub">nothing logged yet</div>}
-            {lastWake && avgWakeMs && <WakeProgress awakeMs={now - lastWake} avgMs={avgWakeMs} />}
+            {lastWake && medianWakeMs && <WakeProgress awakeMs={now - lastWake} medianMs={medianWakeMs} />}
           </>
         )}
         <QuickLog
@@ -198,23 +198,23 @@ function ResettleButton({ label, onClick }: { label: string; onClick: () => Prom
   );
 }
 
-/** How far the current wake window is towards the average one. */
-function WakeProgress({ awakeMs, avgMs }: { awakeMs: number; avgMs: number }) {
-  const over = awakeMs - avgMs;
+/** How far the current wake window is towards the median one. */
+function WakeProgress({ awakeMs, medianMs }: { awakeMs: number; medianMs: number }) {
+  const over = awakeMs - medianMs;
   return (
     <div className={`wake-progress ${over > 0 ? 'over' : ''}`}>
       <div
         className="wake-bar"
         role="progressbar"
-        aria-label="Awake time compared with the average wake window"
+        aria-label="Awake time compared with the median wake window"
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={Math.round(Math.min(1, awakeMs / avgMs) * 100)}
+        aria-valuenow={Math.round(Math.min(1, awakeMs / medianMs) * 100)}
       >
-        <div className="wake-fill" style={{ width: `${Math.min(1, awakeMs / avgMs) * 100}%` }} />
+        <div className="wake-fill" style={{ width: `${Math.min(1, awakeMs / medianMs) * 100}%` }} />
       </div>
       <div className="wake-caption">
-        {over > 0 ? `${formatDuration(over)} past` : `${formatDuration(-over)} to go ·`} avg wake window {formatDuration(avgMs)}
+        {over > 0 ? `${formatDuration(over)} past` : `${formatDuration(-over)} to go ·`} median wake window {formatDuration(medianMs)}
       </div>
     </div>
   );
