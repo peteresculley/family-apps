@@ -27,6 +27,11 @@ opened while signed out sends you there and comes back afterwards. The apps don'
 - Bot API with a bearer token and signed webhooks, for any agent
 - No sign-up page. Accounts are created and managed from the command line.
 
+**Notifications:** tap **Turn on** above the chats, once on each device. A new message then shows as a notification when Messages isn't on
+screen, or as a banner inside the app when another chat is open. A message you read right away on one device doesn't
+notify the others. On an iPhone, first add Messages to the home screen. They go through the browser's push service
+(Google, Mozilla or Apple), encrypted so that only your browser can read them. Signing a device out stops them.
+
 ## Run locally
 
 Requires Node 22 (`nvm use`).
@@ -404,6 +409,5 @@ examples/ echo bot
 
 ## Not yet
 
-- **Push notifications** (Web Push). Today the phone only updates while the app is open, so this is the next thing to add.
 - Read receipts, search, message edit/delete.
 - Listening to the camera with the screen off (needs a foreground service in the Android app).

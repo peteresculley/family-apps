@@ -44,6 +44,11 @@ export class Hub {
     }
   }
 
+  /** Whether this person has any of the apps open somewhere (perhaps in the background). */
+  isConnected(userId: number): boolean {
+    return this.ctx.getWebSockets(tag(userId)).some((ws) => ws.readyState === WebSocket.OPEN);
+  }
+
   /** Ends a person's or bot's connections (all, of one kind, or of one session), after their access was taken away. */
   disconnect(userId: number, method?: AuthMethod, credentialHash?: string) {
     for (const ws of this.ctx.getWebSockets(tag(userId))) {

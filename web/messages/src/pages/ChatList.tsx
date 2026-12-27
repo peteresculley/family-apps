@@ -1,5 +1,6 @@
 import { Avatar } from '../components/Avatar';
-import { formatListTime } from '../format';
+import { NotificationBar } from '../components/NotificationBar';
+import { formatListTime, messageText } from '../format';
 import { navigate } from '../router';
 import { conversationTitle, logout, useStore } from '../store';
 import type { Message } from '../types';
@@ -15,6 +16,7 @@ export function ChatList({ activeId }: { activeId: number | null }) {
           Sign out
         </button>
       </header>
+      <NotificationBar />
       <ul>
         {s.conversations.map((c) => {
           const title = conversationTitle(c, s);
@@ -44,6 +46,5 @@ export function ChatList({ activeId }: { activeId: number | null }) {
 function preview(m: Message | null, meId: number | undefined) {
   if (!m) return 'No messages yet';
   const who = m.senderId === meId ? 'You: ' : '';
-  const text = m.body || (m.attachment?.mime.startsWith('image/') ? '📷 Photo' : `📎 ${m.attachment?.filename}`);
-  return who + text;
+  return who + messageText(m);
 }

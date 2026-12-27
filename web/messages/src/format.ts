@@ -1,3 +1,5 @@
+import type { Message } from './types';
+
 const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
 const date = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
@@ -31,4 +33,9 @@ export function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** A message in one line, for the list of chats and notices. */
+export function messageText(m: Message) {
+  return m.body || (m.attachment?.mime.startsWith('image/') ? '📷 Photo' : `📎 ${m.attachment?.filename}`);
 }

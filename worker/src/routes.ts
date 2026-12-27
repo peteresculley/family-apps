@@ -1,6 +1,7 @@
 import { getCookie } from 'hono/cookie';
 import { requireAuth, SESSION_COOKIE, setSessionCookie } from './auth.js';
 import { notFound, readBody, type App, type Services } from './http.js';
+import { pushMessage } from './push.js';
 import { dispatchWebhooks } from './webhook.js';
 import {
   createMessage,
@@ -62,6 +63,7 @@ export function registerRoutes(app: App, s: Services) {
       const clientId = typeof input.clientId === 'string' ? input.clientId.slice(0, 64) : undefined;
       hub.publish(memberIds(db, id), { type: 'message.created', message: { ...message, clientId } });
       dispatchWebhooks(s, message);
+      pushMessage(s, message, new URL(c.req.url).origin);
       return c.json({ message: { ...message, clientId } }, 201);
     },
   );

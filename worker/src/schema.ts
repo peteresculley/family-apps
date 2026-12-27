@@ -493,11 +493,25 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX daily_events_date ON daily_events(date);
   `,
+  `
+  -- Where to send notifications of new messages (push.ts): one row per browser, gone when its session ends.
+  CREATE TABLE push_subscriptions (
+    endpoint TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    session_id INTEGER REFERENCES sessions(id) ON DELETE CASCADE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX push_subscriptions_user ON push_subscriptions(user_id);
+  CREATE INDEX push_subscriptions_session ON push_subscriptions(session_id);
+  `,
 ];
 
 /**
  * Every table with data, each after the tables it refers to (the order to import in). Not location_latest: where
- * someone is stays out of backups. Nor sessions: a restored backup mustn't bring back devices that were signed out since.
+ * someone is stays out of backups. Nor sessions: a restored backup mustn't bring back devices that were signed out since
+ * (push_subscriptions go with them).
  */
 export const TABLES = [
   'users', 'api_tokens', 'conversations', 'members', 'attachments', 'messages',

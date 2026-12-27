@@ -2,6 +2,8 @@ import { useSyncExternalStore } from 'react';
 import { goToLogin, signOut } from '../../shared/api';
 import { startLive } from '../../shared/live';
 import { api, ApiError } from './api';
+import { clearNotification, registerDevice } from './notifications';
+import { navigate } from './router';
 import type { Conversation, Message, PendingMessage, User } from './types';
 
 interface Thread {
@@ -19,6 +21,8 @@ export interface State {
   pending: PendingMessage[];
   connected: boolean;
   activeId: number | null;
+  /** A new message in another chat than the open one, shown for a moment. */
+  toast: Message | null;
 }
 
 const PAGE = 50;
@@ -32,6 +36,7 @@ let state: State = {
   pending: [],
   connected: false,
   activeId: null,
+  toast: null,
 };
 const listeners = new Set<() => void>();
 
@@ -81,6 +86,7 @@ async function enter(me: User) {
     onStatus: (connected) => set({ connected }),
     onUnauthorized: () => void boot(),
   });
+  registerDevice().catch((e) => console.warn('notifications', e));
 }
 
 // ---------- live updates ----------
@@ -90,6 +96,38 @@ let stopLive: (() => void) | null = null;
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && state.phase === 'ready') markActiveRead();
 });
+
+// From the service worker (public/push-sw.js).
+navigator.serviceWorker?.addEventListener('message', (e) => {
+  if (e.data?.type === 'open') navigate(`/c/${e.data.conversationId}`);
+  if (e.data?.type === 'pushed' && state.phase === 'ready') void onPushed(e.data.conversationId, e.data.messageId);
+});
+
+/** A push came while the app is on screen. Usually /ws brought the message already, but its connection may be dead. */
+async function onPushed(conversationId: number, messageId: number) {
+  const last = () => state.conversations.find((c) => c.id === conversationId)?.lastMessage;
+  if ((last()?.id ?? 0) < messageId) await resync();
+  const m = last();
+  if (m) showToast(m);
+}
+
+const TOAST_MS = 6_000;
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+let lastToastId = 0;
+
+/** Tells about a message in another chat than the open one. (The list of chats shows its new messages itself.) */
+function showToast(m: Message) {
+  if (m.senderId === state.me?.id || m.id <= lastToastId) return;
+  if (state.activeId === null || state.activeId === m.conversationId || document.visibilityState !== 'visible') return;
+  lastToastId = m.id;
+  set({ toast: m });
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(dismissToast, TOAST_MS);
+}
+
+export function dismissToast() {
+  set({ toast: null });
+}
 
 /** Fetch anything we missed while disconnected. */
 async function resync() {
@@ -110,7 +148,10 @@ function handleEvent(evt: any) {
     if (!isMine && evt.message.conversationId === state.activeId && document.visibilityState === 'visible') {
       markActiveRead();
     }
+    showToast(evt.message);
   } else if (evt.type === 'conversation.read') {
+    void clearNotification(evt.conversationId);
+    if (state.toast?.conversationId === evt.conversationId && evt.messageId >= state.toast!.id) dismissToast();
     set((s) => ({
       conversations: s.conversations.map((c) =>
         c.id === evt.conversationId && evt.messageId >= (c.lastMessage?.id ?? 0) ? { ...c, unread: 0 } : c,
@@ -134,11 +175,12 @@ function addMessage(m: Message) {
       if (!known) void api.conversations().then(({ conversations }) => set({ conversations }));
       conversations = conversations
         .map((c) =>
-          c.id !== m.conversationId
+          // Not when the list was fetched with this message already in it.
+          c.id !== m.conversationId || (c.lastMessage?.id ?? 0) >= m.id
             ? c
             : {
                 ...c,
-                lastMessage: !c.lastMessage || m.id > c.lastMessage.id ? m : c.lastMessage,
+                lastMessage: m,
                 unread: m.senderId !== s.me?.id ? c.unread + 1 : c.unread,
               },
         )
@@ -156,7 +198,7 @@ function insertSorted(items: Message[], m: Message) {
 // ---------- threads ----------
 
 export function setActive(id: number | null) {
-  set({ activeId: id });
+  set((s) => ({ activeId: id, toast: s.toast?.conversationId === id ? null : s.toast }));
   if (id !== null) {
     if (!state.threads[id]) void loadOlder(id);
     markActiveRead();
@@ -195,6 +237,7 @@ export async function loadOlder(id: number) {
 function markActiveRead() {
   const id = state.activeId;
   if (id === null || document.visibilityState !== 'visible') return;
+  void clearNotification(id);
   const conv = state.conversations.find((c) => c.id === id);
   const lastId = state.threads[id]?.items.at(-1)?.id ?? conv?.lastMessage?.id;
   if (!conv || !lastId || (conv.unread === 0 && conv.lastReadMessageId >= lastId)) return;

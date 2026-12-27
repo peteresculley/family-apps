@@ -18,7 +18,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 |---|---|---|---|---|
 | Sign-in + app list | `/login`, `/` | `web/home/` | `signIn.ts`, `auth.ts`, `access.ts` | `users`, `sessions`, `unlinked_logins` |
 | AI assistants (MCP) | `/mcp`, `/oauth/*`, `/.well-known/*` | consent page in `oauth.ts`; list on `web/home/` | `oauth.ts`, `mcp.ts` | `oauth_clients`, `oauth_codes`, `oauth_grants`, `oauth_tokens` |
-| Messages | `/c/` (chats `/c/<id>`) | `web/messages/` | `routes.ts`, `uploads.ts`, `webhook.ts` | `conversations`, `members`, `messages`, `attachments`, `api_tokens` |
+| Messages | `/c/` (chats `/c/<id>`) | `web/messages/` | `routes.ts`, `uploads.ts`, `push.ts`, `webhook.ts` | `conversations`, `members`, `messages`, `attachments`, `api_tokens`, `push_subscriptions` |
 | To-do | `/t/` = Shopping, `/t/lists` = to-do lists (`/t/<id>`, repeating items `/t/<id>/repeating`) | `web/todo/` | `shopping.ts`, `todo.ts`, `todoRepeats.ts` | `shopping_items`, `todo_lists`, `todo_items`, `todo_repeats` |
 | Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts`, `cries.ts`, `wakeLight.ts` | `sleeps`, `resettles`, `cries`, `cry_tokens` (children: `family_members`, + wake light columns) |
 | EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
@@ -59,6 +59,11 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   after an OAuth sign-in + consent page. Tokens (`pmo_…`, auth method `'oauth'`) act as that person. Each tool calls
   the REST API through `app.request` with the caller's token, so new REST rules apply to the tools automatically.
   When adding app features, consider adding a matching tool in `mcp.ts`.
+- `push.ts`: notifications of new messages (Web Push, encrypted by hand with WebCrypto). The server pushes to all devices of the
+  chat's other people; the service worker (`web/messages/public/push-sw.js`) shows nothing if Messages is on screen there, as the page
+  then shows its own toast (`showToast` in `store.ts`). Someone with a socket open gets 2 s to read the message first. A subscription hangs
+  on its session (cascade) and is registered again each time the app opens; not in `TABLES`. The VAPID key is made on first use
+  and kept in `_meta`; a new one would need every device to open the app again.
 - `shopping.ts`: the one shared shopping list. Bought items are cleared, not deleted (`cleared_at`): they are the
   buying history. A new item without labels copies them from the latest row with the same `name_key`.
 - `todoRepeats.ts`: repeating to-do items. The daily job (local midnight), and each change, adds an item for each rule's
@@ -155,7 +160,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.
 - Tests: `worker/test/` (vitest in the Workers runtime; `harness.ts` has the fakes for everything on the internet), and
   `helper.node.test.ts`, which runs the real Buttons, home devices (against a fake Tapo bulb) and music helpers (with fake sound programs)
-  against a local copy. Family and Devices tests are in `family.test.ts`, Music's in `music.test.ts`, Today's in `daily.test.ts`. Run with `npm test` from the root.
+  against a local copy. Family and Devices tests are in `family.test.ts`, Music's in `music.test.ts`, notifications' in `push.test.ts`, Today's in `daily.test.ts`. Run with `npm test` from the root.
 
 ### Old server (`server/`)
 Not used any more; it goes away once the move to Cloudflare has settled. Until then `recipeText.ts`, `sleepDays.ts`,

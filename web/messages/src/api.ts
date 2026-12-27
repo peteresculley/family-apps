@@ -16,6 +16,9 @@ export const api = {
     request<{ message: Message }>('POST', `/api/conversations/${id}/messages`, body),
   markRead: (id: number, messageId: number) => request('POST', `/api/conversations/${id}/read`, { messageId }),
 
+  pushKey: () => request<{ key: string }>('GET', '/api/push/key'),
+  subscribe: (sub: PushSubscriptionJSON) => request('POST', '/api/push/subscriptions', sub),
+
   /** XHR instead of fetch so we get upload progress. */
   async upload(file: File, onProgress: (p: number) => void): Promise<Attachment> {
     const form = new FormData();

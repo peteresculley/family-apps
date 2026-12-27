@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { Toast } from './components/Toast';
 import { ChatList } from './pages/ChatList';
 import { ChatView } from './pages/ChatView';
 import { activeConversationId, usePath } from './router';
@@ -24,6 +25,7 @@ export function App() {
     <div className={`layout ${activeId ? 'has-active' : ''}`}>
       <ChatList activeId={activeId} />
       {activeId ? <ChatView key={activeId} id={activeId} /> : <div className="empty-pane">Pick a chat</div>}
+      <Toast />
     </div>
   );
 }

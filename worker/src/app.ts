@@ -14,6 +14,7 @@ import { registerLocationRoutes } from './location.js';
 import { registerMcp } from './mcp.js';
 import { registerMusicRoutes } from './music.js';
 import { registerOAuthRoutes } from './oauth.js';
+import { registerPushRoutes } from './push.js';
 import { registerRecipeRoutes } from './recipes.js';
 import { registerRoutes } from './routes.js';
 import { registerShoppingRoutes } from './shopping.js';
@@ -47,6 +48,7 @@ export function buildApp(s: Services) {
   app.get('/api/health', (c) => c.json({ ok: true }));
   registerSignInRoutes(app, s);
   registerRoutes(app, s);
+  registerPushRoutes(app, s);
   registerTodoRoutes(app, s);
   const repeats = registerTodoRepeatRoutes(app, s);
   registerShoppingRoutes(app, s);

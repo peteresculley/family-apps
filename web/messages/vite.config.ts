@@ -7,6 +7,7 @@ export default appConfig({
   themeColor: '#0f766e',
   backgroundColor: '#0b1416',
   devPort: 5173,
+  importScripts: ['push-sw.js'],
   runtimeCaching: [
     {
       // Attachments are immutable (random ids), so cache them on-device once fetched.

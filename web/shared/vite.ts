@@ -16,6 +16,8 @@ export function appConfig(o: {
   devPort: number;
   /** Extra Workbox runtime caching rules. */
   runtimeCaching?: any[];
+  /** Scripts in the app's public/ that its service worker also runs. */
+  importScripts?: string[];
 }) {
   return defineConfig({
     base: o.base,
@@ -43,6 +45,7 @@ export function appConfig(o: {
         workbox: {
           navigateFallback: `${o.base}index.html`,
           runtimeCaching: o.runtimeCaching,
+          importScripts: o.importScripts,
         },
       }),
     ],
