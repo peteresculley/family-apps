@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- TodayWidget.java: today's list, which scrolls when it is longer than the widget, or a message instead. The id "background" lets Android round the corners. -->
+<!-- TodayWidget.java: today's list, which scrolls when it is longer than the widget, or a message instead.
+     The list is only as high as its rows and has no padding of its own: a ListView swallows taps on its empty parts, and a tap
+     anywhere on the widget must open the app. The id "background" lets Android round the corners. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@android:id/background"
@@ -8,15 +10,14 @@
     android:background="@drawable/today_widget_bg"
     android:clipToOutline="true"
     android:paddingHorizontal="14dp"
+    android:paddingVertical="8dp"
     tools:targetApi="31">
 
     <ListView
         android:id="@+id/list"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:clipToPadding="false"
+        android:layout_height="wrap_content"
         android:divider="@null"
-        android:paddingVertical="8dp"
         android:scrollbars="none"
         android:visibility="gone" />
 
