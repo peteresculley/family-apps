@@ -506,6 +506,22 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX push_subscriptions_user ON push_subscriptions(user_id);
   CREATE INDEX push_subscriptions_session ON push_subscriptions(session_id);
   `,
+  `
+  -- The Family app's meals (meals.ts): what one family member ate, on a local date (YYYY-MM-DD). meal is a key of MEAL_TIMES
+  -- and items a JSON list of MealItem (server/src/nutrition.ts).
+  CREATE TABLE meals (
+    id INTEGER PRIMARY KEY,
+    member_id INTEGER NOT NULL REFERENCES family_members(id) ON DELETE CASCADE,
+    date TEXT NOT NULL,
+    meal TEXT NOT NULL,
+    description TEXT NOT NULL,
+    items TEXT NOT NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX meals_date ON meals(date);
+  `,
 ];
 
 /**
@@ -521,6 +537,7 @@ export const TABLES = [
   'oauth_clients', 'oauth_codes', 'oauth_grants', 'oauth_tokens',
   'recipes', 'recipe_versions',
   'daily_items', 'daily_checks', 'daily_events',
+  'meals',
   'location_people',
   'music_players',
 ];

@@ -22,6 +22,8 @@ interface State {
   /** The devices that play music, as they were at playersAt (performance.now()), from which the seconds count on. */
   players: Player[];
   playersAt: number;
+  /** Counts up when a meal changed, or may have: what the Meals pages show is asked for again. */
+  mealChanges: number;
   connected: boolean;
   error: string | null;
 }
@@ -39,6 +41,7 @@ export const store = createStore<State>({
   location: null,
   players: [],
   playersAt: 0,
+  mealChanges: 0,
   connected: false,
   error: null,
 });
@@ -58,12 +61,16 @@ export async function boot() {
     stopLive = startLive({
       onEvent: (evt) => {
         if (evt.type === 'family.changed') void loadMembers().catch(() => {});
+        if (evt.type === 'meals.changed') mealsMayHaveChanged();
         if (evt.type === 'devices.changed') void loadDevices().catch(() => {});
         if (evt.type === 'cameras.changed') void loadCameras().catch(() => {});
         if (evt.type === 'music.changed') void loadPlayers().catch(() => {});
         if (evt.type === 'location.changed') void loadLocation().catch(() => {});
       },
-      onReconnect: () => void Promise.all([loadMembers(), loadDevices(), loadCameras(), loadLocation(), loadPlayers()]).catch(() => {}),
+      onReconnect: () => {
+        mealsMayHaveChanged();
+        void Promise.all([loadMembers(), loadDevices(), loadCameras(), loadLocation(), loadPlayers()]).catch(() => {});
+      },
       onStatus: (connected) => set({ connected }),
       onUnauthorized: () => void boot(),
     });
@@ -81,6 +88,8 @@ export function logout() {
 
 export const showError = (e: unknown) => set({ error: e instanceof Error ? e.message : String(e) });
 export const clearError = () => set({ error: null });
+
+export const mealsMayHaveChanged = () => set((s) => ({ mealChanges: s.mealChanges + 1 }));
 
 export async function loadMembers() {
   set({ members: (await api.members()).members });

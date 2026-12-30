@@ -316,6 +316,7 @@ describe('web app routes', () => {
       '/s/': ['/s/', '/s/trends'],
       '/r/': ['/r/', '/r/new', '/r/7', '/r/7/cook', '/r/7/edit'],
       '/b/': ['/b/', '/b/computers'],
+      '/f/': ['/f/', '/f/people', '/f/meals', '/f/meals/history', '/f/meals/stats', '/f/map/phone', '/f/devices/3'],
       '/d/': ['/d/', '/d/history'],
     };
     for (const [prefix, paths] of Object.entries(cases))
@@ -328,7 +329,7 @@ describe('web app routes', () => {
     // Today was Health at /h/.
     for (const [from, to] of [['/h', '/d/'], ['/h/', '/d/'], ['/h/history', '/d/history']]) expect((await get(from))?.headers.get('location')).toBe(to);
     for (const p of ['/sw.js', '/h/sw.js']) expect(await (await get(p))?.text()).toContain('registration.unregister()');
-    for (const p of ['/key.json', '/c/abc', '/c/12/x', '/t/x', '/s/foo', '/r/7/x', '/r/abc', '/b/x', '/b/1', '/d/x', '/h/x', '/x/', '/c/assets/missing.js', '/login', '/api/me'])
+    for (const p of ['/key.json', '/c/abc', '/c/12/x', '/t/x', '/s/foo', '/r/7/x', '/r/abc', '/b/x', '/b/1', '/d/x', '/f/meals/x', '/h/x', '/x/', '/c/assets/missing.js', '/login', '/api/me'])
       expect(await get(p), p).toBeNull();
     expect(await get('/', 'POST')).toBeNull();
   });

@@ -9,7 +9,7 @@
 .page > .bar { position: sticky; top: 0; z-index: 5; }
 .bar .spacer { flex: 1; }
 .tabs { display: flex; background: var(--panel); border-bottom: 1px solid var(--border); }
-.tabs button { flex: 1; padding: 12px; color: var(--muted); font-weight: 600; border-bottom: 3px solid transparent; }
+.tabs button { flex: 1 1 auto; padding: 12px 4px; color: var(--muted); font-weight: 600; border-bottom: 3px solid transparent; }
 .tabs button.active { color: var(--accent); border-bottom-color: var(--accent); }
 .content { flex: 1; width: 100%; max-width: 680px; margin: 0 auto; padding: 8px 14px max(24px, env(safe-area-inset-bottom)); }
 .section { margin: 18px 2px 8px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
@@ -167,3 +167,47 @@ textarea.text-input { resize: vertical; font-family: ui-monospace, 'SF Mono', Me
 .transport .play { width: 52px; height: 52px; background: var(--accent); color: var(--accent-text); }
 .transport .play:hover:not(:disabled) { background: var(--accent); }
 @media (min-width: 720px) { .now-playing { margin: 0; border: 1px solid var(--border); border-bottom: 0; border-radius: 14px 14px 0 0; } }
+
+/* ---------- meals ---------- */
+.ranges { display: flex; gap: 4px; margin: 10px 0 4px; padding: 3px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; }
+.ranges button { flex: 1; padding: 7px 4px; border-radius: 8px; color: var(--muted); font-weight: 600; font-size: 0.9rem; }
+.ranges button.active { background: var(--panel); color: var(--accent); box-shadow: 0 1px 3px rgb(0 0 0 / 0.12); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.chips button { padding: 7px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--muted); font-weight: 600; font-size: 0.9rem; }
+.chips button.active { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.meals-page .card { margin-bottom: 10px; padding: 12px 14px; }
+.meals-page .card h3 { margin: 0; font-size: 1rem; }
+.kcal-big { display: flex; align-items: baseline; gap: 6px; }
+.kcal-big strong { font-size: 2rem; line-height: 1.2; }
+.nutrients { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 8px 0 0; }
+.nutrients div { display: flex; flex-direction: column; min-width: 0; }
+.nutrients dt { color: var(--muted); font-size: 0.75rem; }
+.nutrients dd { margin: 0; font-weight: 600; font-size: 0.95rem; }
+details.meal { margin-top: 12px; }
+.meal-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.meal-kind { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--accent); }
+.meal-description { margin: 2px 0 0; overflow-wrap: anywhere; }
+.meal-items { list-style: none; margin: 8px 0 0; padding: 0; }
+.meal-items li { padding: 7px 0; border-top: 1px solid var(--border); }
+.meal-item-line { display: flex; justify-content: space-between; gap: 10px; }
+.meal-item-line > span:first-child { overflow-wrap: anywhere; min-width: 0; }
+.meal-item-line > span:last-child { white-space: nowrap; }
+.day-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 18px 2px 8px; }
+.day-head h3 { margin: 0; font-size: 1rem; }
+details.meal > summary { cursor: pointer; list-style: none; }
+details.meal > summary::-webkit-details-marker { display: none; }
+
+.meals-page { --protein: #257de0; --carbs: #f47230; --fat: #00b894; }
+@media (prefers-color-scheme: dark) { .meals-page { --protein: #338ced; --carbs: #e76624; --fat: #00a888; } }
+.bars { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 130px; margin-top: 14px; border-bottom: 1px solid var(--border); touch-action: pan-y; }
+.bars button { flex: 1; min-width: 0; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.bars button span { width: 100%; max-width: 24px; background: var(--accent); border-radius: 4px 4px 0 0; }
+.bars button.unfinished span { opacity: 0.45; }
+.bars.picked button:not(.active) span { opacity: 0.35; }
+.bars-dates { display: flex; justify-content: space-between; margin-top: 4px; }
+.bars-note { min-height: 1.4em; margin: 6px 0 0; font-size: 0.85rem; }
+.split { display: flex; gap: 2px; height: 14px; margin: 12px 0 8px; }
+.split span { border-radius: 3px; min-width: 2px; }
+.split-key { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.85rem; }
+.split-key span { display: inline-flex; align-items: center; gap: 6px; }
+.split-key i { width: 10px; height: 10px; border-radius: 3px; }

@@ -1,0 +1,165 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fromLocal } from '../../server/src/localTime.js';
+import { app, connect, ids, login, sql, srv, TZ } from './harness.js';
+
+// The Family app's Meals: recorded by assistants, one row per person, added up when asked for.
+
+let rpcId = 0;
+let ai: string;
+async function rpc(method: string, params: object = {}) {
+  const res = await app.inject({
+    method: 'POST',
+    url: '/mcp',
+    headers: { authorization: `Bearer ${ai}`, accept: 'application/json, text/event-stream', 'content-type': 'application/json' },
+    payload: { jsonrpc: '2.0', id: ++rpcId, method, params },
+  });
+  return res.json().result;
+}
+async function call(name: string, args: object = {}) {
+  const result = await rpc('tools/call', { name, arguments: args });
+  const text = result.content[0].text;
+  return result.isError ? { error: text } : JSON.parse(text);
+}
+
+const item = (name: string, calories: number, more: object = {}) => ({ name, calories, protein: 10, fat: 5, carbs: 20, sugar: 2, fiber: 3, ...more });
+async function connectAssistant() {
+  const grant = Number((await sql.run(`INSERT INTO oauth_grants (client_id, user_id, created_at, last_used_at) VALUES ('c1', ?, 0, 0)`, ids.peter)).lastInsertRowid);
+  ai = (await srv.issueOAuthTokens(grant)).access;
+}
+let p: { cookie: string };
+let who: Record<string, number>;
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(fromLocal(2027, 1, 10, 20, 0, 0, TZ));
+  p = await login('peter');
+  who = {};
+  for (const [name, relationship, birthDate, userId] of [
+    ['Peter', 'parent', null, ids.peter],
+    ['Anna', 'parent', null, ids.wife],
+    ['Toddler', 'child', '2024-02-18', null],
+    ['Baby', 'child', '2026-05-11', null],
+    ['Grandpa', 'grandparent', null, null],
+  ] as const)
+    who[name] = (await app.inject({ method: 'POST', url: '/api/family/members', headers: p, payload: { name, relationship, birthDate, userId } })).json().member.id;
+  await sql.run(`INSERT OR IGNORE INTO oauth_clients (id, name, redirect_uris, created_at) VALUES ('c1', 'Claude', '[]', 0)`);
+  await connectAssistant();
+});
+afterEach(() => void vi.useRealTimers());
+
+const add = (people: string[], more: object = {}) =>
+  call('add_meals', { meals: [{ people, meal: 'dinner', description: 'Curry with rice', items: [item('Curry', 400.04, { amount: '300 g' }), item('Rice', 200)], ...more }] });
+const eaters = (meal: any) => meal.eaten_by.map((e: any) => e.person).sort();
+
+describe('meals', () => {
+  it('has tools with schemas every assistant accepts', async () => {
+    const { tools } = await rpc('tools/list');
+    const mine = tools.filter((t: any) => /meal/.test(t.name));
+    expect(mine.map((t: any) => t.name)).toEqual(['list_meals', 'add_meals', 'update_meals', 'delete_meals', 'meal_statistics']);
+    for (const t of mine) {
+      expect(t.description.length, t.name).toBeLessThanOrEqual(1024);
+      expect(JSON.stringify(t.inputSchema), t.name).not.toMatch(/anyOf|"null"|\$ref/);
+    }
+  });
+
+  it('records a meal for everyone, without the baby, and shows it as one', async () => {
+    const { ws, events } = await connect('wife');
+    const { saved, day_totals } = await add(['everyone']);
+    await expect.poll(() => events.map((e) => e.type)).toContain('meals.changed');
+    ws.close();
+    expect(saved).toHaveLength(1);
+    expect(eaters(saved[0])).toEqual(['Anna', 'Peter', 'Toddler']);
+    expect(saved[0]).toMatchObject({ date: '2027-01-10', meal: 'dinner', items: [{ name: 'Curry', amount: '300 g', calories: 400 }, { name: 'Rice', amount: '' }] });
+    expect(saved[0].total_each).toEqual({ calories: 600, protein: 20, fat: 10, carbs: 40, sugar: 4, fiber: 6 });
+    expect(day_totals.map((t: any) => [t.person, t.calories]).sort()).toEqual([['Anna', 600], ['Peter', 600], ['Toddler', 600]]);
+
+    // The baby by name; once a year old, part of everyone. Nobody outside the four; "me" is the one asking.
+    expect(eaters((await add(['baby', 'me', 'Peter'], { meal: 'snack' })).saved[0])).toEqual(['Baby', 'Peter']);
+    expect((await add(['Grandpa'])).error).toMatch(/No person whose meals are kept matches "Grandpa"/);
+    vi.setSystemTime(fromLocal(2027, 5, 11, 12, 0, 0, TZ));
+    await connectAssistant(); // the old token has expired by then
+    expect(eaters((await add(['everyone'])).saved[0])).toEqual(['Anna', 'Baby', 'Peter', 'Toddler']);
+    expect(eaters((await add(['everyone'], { date: '2027-05-10' })).saved[0])).toEqual(['Anna', 'Peter', 'Toddler']);
+  });
+
+  it('gives back everything in a range, in the order of the day', async () => {
+    await add(['me'], { meal: 'late_snack' });
+    await add(['me'], { meal: 'breakfast', description: 'Porridge' });
+    await add(['me', 'anna'], { date: '2027-01-09' });
+    await add(['me'], { date: '2027-01-01' });
+    expect((await call('list_meals')).meals.map((m: any) => m.meal)).toEqual(['breakfast', 'late_snack']);
+    const two = await call('list_meals', { from: '2027-01-09' });
+    expect(two).toMatchObject({ from: '2027-01-09', to: '2027-01-10' });
+    expect(two.meals.map((m: any) => [m.date, m.meal, m.eaten_by.length])).toEqual([['2027-01-09', 'dinner', 2], ['2027-01-10', 'breakfast', 1], ['2027-01-10', 'late_snack', 1]]);
+    expect(two.day_totals.map((t: any) => [t.date, t.person, t.calories])).toContainEqual(['2027-01-10', 'Peter', 1200]);
+    expect((await call('list_meals', { from: '2027-01-09', person: 'Anna' })).meals).toHaveLength(1);
+    expect((await call('list_meals', { from: '2026-12-01' })).error).toMatch(/31 days/);
+    expect((await call('list_meals', { from: '2027-01-11', to: '2027-01-10' })).error).toMatch(/from must not be after/);
+    // For the app: whether there is more before.
+    const list = async (q: string) => (await app.inject({ url: `/api/meals?${q}`, headers: p })).json();
+    expect(await list('from=2027-01-02&to=2027-01-08')).toMatchObject({ today: '2027-01-10', earlier: true, meals: [] });
+    expect((await list('from=2027-01-01&to=2027-01-08')).earlier).toBe(false);
+  });
+
+  it('changes any meal later: for all who had it, or one of them; all or nothing', async () => {
+    const { saved } = await add(['me', 'anna', 'toddler'], { date: '2026-06-01' });
+    const id = Object.fromEntries(saved[0].eaten_by.map((e: any) => [e.person, e.meal_id]));
+    const all = Object.values(id);
+    let r = await call('update_meals', { meal_ids: all, meal: 'lunch', remove_items: ['rice'], add_items: [item('Naan', 300)] });
+    expect(r.saved).toHaveLength(1);
+    expect(r.saved[0]).toMatchObject({ meal: 'lunch', date: '2026-06-01', items: [{ name: 'Curry' }, { name: 'Naan' }], total_each: { calories: 700 } });
+    // Only the toddler's portion: it is an entry of its own from then on.
+    await call('update_meals', { meal_ids: [id.Toddler], items: [item('Naan', 100)] });
+    r = await call('list_meals', { from: '2026-06-01', to: '2026-06-01' });
+    expect(r.meals.map((m: any) => [eaters(m), m.total_each.calories])).toEqual([[['Anna', 'Peter'], 700], [['Toddler'], 100]]);
+
+    // The toddler has no curry: nothing changes for the others either.
+    expect((await call('update_meals', { meal_ids: all, remove_items: ['curry'] })).error).toMatch(/No item matches "curry" in meal \d+. Its items: Naan/);
+    expect((await call('list_meals', { from: '2026-06-01', to: '2026-06-01', person: 'me' })).meals[0].items).toHaveLength(2);
+    expect((await call('update_meals', { meal_ids: [id.Toddler], remove_items: ['naan'] })).error).toMatch(/no items left/);
+    expect((await call('update_meals', { meal_ids: [id.Toddler] })).error).toMatch(/Nothing to change/);
+    expect((await call('update_meals', { meal_ids: all, person: 'baby' })).error).toMatch(/one meal at a time/);
+    expect((await call('update_meals', { meal_ids: [99999], meal: 'lunch' })).error).toMatch(/No meal has the id 99999/);
+    expect(eaters((await call('update_meals', { meal_ids: [id.Toddler], person: 'baby', date: '2027-01-02' })).saved[0])).toEqual(['Baby']);
+
+    expect((await call('delete_meals', { meal_ids: [id.Peter, 99999] })).error).toMatch(/No meal/);
+    expect(eaters((await call('delete_meals', { meal_ids: [id.Peter] })).deleted[0])).toEqual(['Peter']);
+    expect(await sql.get('SELECT COUNT(*) AS n FROM meals')).toEqual({ n: 2 });
+  });
+
+  it('adds up statistics when asked, over the days with something recorded', async () => {
+    await add(['me'], { date: '2027-01-05' });
+    await add(['me'], { date: '2027-01-08', meal: 'lunch' });
+    await add(['me'], { date: '2027-01-08', items: [item('Soup', 300)] });
+    await add(['me']); // today, not over yet
+    const { people } = await call('meal_statistics');
+    expect(people).toHaveLength(1);
+    expect(people[0]).toMatchObject({
+      name: 'Peter',
+      days_recorded: 2,
+      average_per_day: { calories: 750, protein: 25 },
+      by_meal: [{ meal: 'Lunch', days: 1, average: { calories: 600 } }, { meal: 'Dinner', days: 2, average: { calories: 450 } }],
+    });
+    expect(people[0].each_day.map((d: any) => [d.date, d.calories])).toEqual([['2027-01-05', 600], ['2027-01-08', 900], ['2027-01-10', 600]]);
+    expect((await call('meal_statistics', { from: '2025-01-01' })).error).toMatch(/366/);
+    // A meal added in the past counts at once.
+    await add(['me'], { date: '2027-01-06', items: [item('Fasting soup', 0)] });
+    expect((await call('meal_statistics', { person: 'me' })).people[0]).toMatchObject({ days_recorded: 3, average_per_day: { calories: 500 } });
+  });
+
+  it('checks what it is given, and saves all or none', async () => {
+    const post = (meals: unknown, headers: object = p) => app.inject({ method: 'POST', url: '/api/meals', headers, payload: { meals } });
+    const good = { memberIds: [who.Peter], meal: 'lunch', description: 'Soup', items: [item('Soup', 100)] };
+    for (const bad of [
+      { memberIds: [] }, { memberIds: [who.Grandpa] }, { memberIds: [999] }, { meal: 'brunch' }, { description: ' ' }, { items: [] }, { date: '2027-01-11' }, { date: '2027-02-30' },
+      { items: [item('X', -1)] }, { items: [item('X', 1, { fiber: undefined })] }, { items: [item('X', 1, { protein: '5' })] }, { items: [item('', 1)] }, { items: ['soup'] },
+    ])
+      expect((await post([good, { ...good, ...bad }])).statusCode, JSON.stringify(bad)).toBe(400);
+    expect(await sql.get('SELECT COUNT(*) AS n FROM meals')).toEqual({ n: 0 });
+    expect((await post([good, good])).json().meals).toHaveLength(2);
+    // Not for bots; and gone with the person.
+    expect((await post([good], { authorization: `Bearer ${await srv.createApiToken(ids.bot, null)}` })).statusCode).toBe(403);
+    await app.inject({ method: 'DELETE', url: `/api/family/members/${who.Peter}`, headers: p });
+    expect(await sql.get('SELECT COUNT(*) AS n FROM meals')).toEqual({ n: 0 });
+  });
+});

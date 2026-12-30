@@ -5,9 +5,10 @@ import { resolveUser } from './auth.js';
 import { type App, type Ctx, type Services } from './http.js';
 import { resourceMetadataUrl } from './oauth.js';
 import { ingredientLine, renderStep, type Ingredient, type Step } from '../../server/src/recipeText.js';
-import { fromLocal, localDateTime, localParts } from '../../server/src/localTime.js';
+import { fromLocal, localDate, localDateTime, localParts } from '../../server/src/localTime.js';
 import { COLOURS, describeLight } from '../../server/src/lightText.js';
 import { relationshipLabel } from '../../server/src/relationships.js';
+import { addUp, averageByMeal, dailyAverage, MEAL_TIMES, mealTimeLabel, type MealItem, type MealTime, type MealTotal } from '../../server/src/nutrition.js';
 import { DAY_START_HOUR, dayStats, isNight, windowStart } from '../../server/src/sleepDays.js';
 import type { UserRow } from './store.js';
 
@@ -140,7 +141,7 @@ function buildServer(api: Api, me: UserRow, tz: string) {
       jsonSchemaValidator: noElicitation,
       instructions:
         `Family apps for ${me.display_name}: Messages (family chat), To-do (the family shopping list, plus shared and ` +
-        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes), Family (the family members and the smart lights at home) and Today (each person's daily tasks: exercise, vitamins, habits; and a calendar of things to do on one day). You act as ${me.display_name}. Times are local (${tz}); every result ` +
+        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes), Family (the family members, the meals each of them ate with nutrition estimates, and the smart lights at home) and Today (each person's daily tasks: exercise, vitamins, habits; and a calendar of things to do on one day). You act as ${me.display_name}. Times are local (${tz}); every result ` +
         `includes "now". Lists, items, children and chats can be named instead of using ids.`,
     },
   );
@@ -1155,6 +1156,225 @@ function buildServer(api: Api, me: UserRow, tz: string) {
       let { event } = await api('PATCH', `/api/daily/events/${a.id}`, { name: a.name, date: a.date, memberId });
       if (a.done !== undefined) ({ event } = await api('PUT', `/api/daily/events/${a.id}/done`, { done: a.done }));
       return { now: nowLine(), ...eventOut(event, await familyList(), await people()) };
+    }),
+  );
+
+  // ----- Meals (the Family app) -----
+
+  // Meals are only kept for these. A baby eats something else, so isn't part of "everyone".
+  const eaters = async () => (await familyList()).filter((m) => m.relationship === 'parent' || m.relationship === 'child');
+  const babyOn = (m: any, date: string) => {
+    if (!m.birthDate) return false;
+    const [y, rest] = [Number(m.birthDate.slice(0, 4)), m.birthDate.slice(4)];
+    return date < `${y + 1}${rest}`;
+  };
+  async function findEaters(names: string[], date: string): Promise<number[]> {
+    const all = await eaters();
+    const ids: number[] = [];
+    for (const name of names) {
+      if (/^(everyone|everybody|all|all of us|family|the family|us|we)$/i.test(name.trim())) ids.push(...all.filter((m) => !babyOn(m, date)).map((m) => m.id));
+      else ids.push((await findEater(name, all)).id);
+    }
+    return [...new Set(ids)];
+  }
+  async function findEater(name: string, all?: any[]) {
+    const from = all ?? (await eaters());
+    const mine = /^(me|myself|i)$/i.test(name.trim()) && from.find((m) => m.userId === me.id);
+    return mine || pick(from, name, (m) => m.id, (m) => [m.name], 'person whose meals are kept');
+  }
+
+  /** The same meal had by several people is one entry, with each person's meal id. */
+  function mealsOut(meals: any[], members: any[]) {
+    const groups = new Map<string, any[]>();
+    for (const m of meals) {
+      const key = JSON.stringify([m.date, m.meal, m.description, m.items]);
+      groups.set(key, [...(groups.get(key) ?? []), m]);
+    }
+    return [...groups.values()].map((g) => ({
+      date: g[0].date,
+      meal: g[0].meal as MealTime,
+      description: g[0].description as string,
+      eaten_by: g.map((m) => ({ person: members.find((x) => x.id === m.memberId)?.name ?? '?', meal_id: m.id as number })),
+      items: g[0].items as MealItem[],
+      total_each: addUp(g[0].items),
+    }));
+  }
+  /** What each person had in all on each of the days. */
+  function dayTotals(totals: MealTotal[], members: any[]) {
+    return members.flatMap((m) =>
+      dailyAverage(totals.filter((t) => t.memberId === m.id)).days.map((d) => ({ person: m.name as string, date: d.date, ...d.nutrition })),
+    ).sort((a, b) => a.date.localeCompare(b.date));
+  }
+  const totalsBetween = async (from: string, to: string, member?: number) =>
+    api('GET', `/api/meals/totals?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${member === undefined ? '' : `&member=${member}`}`);
+  /** What was saved, and what the days it is on come to now for the people concerned. */
+  async function savedMeals(meals: any[]) {
+    const members = await familyList();
+    const dates = [...new Set(meals.map((m) => m.date as string))].sort();
+    const touched = new Set(meals.map((m) => `${m.memberId} ${m.date}`));
+    const totals: MealTotal[] = [];
+    for (const d of dates) totals.push(...((await totalsBetween(d, d)).totals as MealTotal[]).filter((t) => touched.has(`${t.memberId} ${t.date}`)));
+    return { now: nowLine(), saved: mealsOut(meals, members), day_totals: dayTotals(totals, members) };
+  }
+
+  const grams = (what: string) => z.number().min(0).describe(what);
+  type ItemIn = Omit<MealItem, 'amount'> & { amount?: string };
+  // Made anew for each use: a shared one becomes a $ref in the schema, which not every assistant follows.
+  const mealItem = () => z.object({
+    name: z.string().min(1).max(120).describe('One food, e.g. "Brown rice, cooked"'),
+    amount: z.string().max(60).optional().describe('How much one person had, e.g. "150 g", "2 slices", "1 cup (240 ml)"'),
+    calories: z.number().min(0).describe('kcal'),
+    protein: grams('g'),
+    fat: grams('g'),
+    carbs: grams('g, without the fiber'),
+    sugar: grams('g, the part of carbs that is sugar'),
+    fiber: grams('g'),
+  });
+  const mealTime = z.enum(MEAL_TIMES.map((m) => m.key) as [MealTime, ...MealTime[]]);
+  const MEAL_TIME_HELP = 'breakfast, lunch or dinner, by the time of day. snack or late_snack (late at night) only if the person says it was a snack';
+  const ITEMS_HELP = 'Every food in it as its own item (rice, chicken, sauce, oil…), with your best estimates for the amount one person had';
+
+  server.registerTool(
+    'list_meals',
+    {
+      title: 'What we ate',
+      description:
+        'Every meal from one date to another (both included; today by default), complete: who had it, description, all items with amounts and nutrition ' +
+        '(kcal, and grams), and what each person had in all per day. A meal several people had exactly alike is one entry with each person\'s meal_id in eaten_by. ' +
+        'The meal_ids are what update_meals and delete_meals need. For averages over longer times use meal_statistics.',
+      inputSchema: {
+        from: z.string().optional().describe('YYYY-MM-DD, default today (or `to`)'),
+        to: z.string().optional().describe('YYYY-MM-DD, default today; at most 31 days in all'),
+        person: z.string().optional().describe('Only this person ("me" for me)'),
+      },
+      annotations: READ,
+    },
+    tool(async (a: { from?: string; to?: string; person?: string }) => {
+      const member = a.person === undefined ? undefined : (await findEater(a.person)).id;
+      const query = new URLSearchParams({ ...(a.from && { from: a.from }), ...(a.to && { to: a.to }), ...(member !== undefined && { member: String(member) }) });
+      // Asked of the totals first: they are small, whatever the range.
+      const { from, to, totals } = await api('GET', `/api/meals/totals?${query}`);
+      if (Date.parse(to) - Date.parse(from) >= 31 * 86_400_000) throw new ToolError('At most 31 days at once; for longer times use meal_statistics, or ask again for the next part.');
+      const [{ meals }, members] = await Promise.all([api('GET', `/api/meals?${query}`), familyList()]);
+      return { now: nowLine(), from, to, meals: mealsOut(meals, members), day_totals: dayTotals(totals, members) };
+    }),
+  );
+
+  server.registerTool(
+    'add_meals',
+    {
+      title: 'Record meals',
+      description:
+        'Record what people in the family ate, today or on any past day; one or more meals at once, each for one or more people (saved separately for each). ' +
+        'Split a meal into its separate foods and estimate the nutrition of each yourself; only ask when you can\'t tell what it was. ' +
+        'People who had different amounts or foods (a small child\'s portion) need their own entry in `meals`. ' +
+        'Water, tea, coffee and other drinks are not tracked as fluids; a drink that is food (smoothie, juice, milk) is an item like any other. ' +
+        'Vitamins are not recorded. If it may be recorded already, look with list_meals first, and correct it with update_meals.',
+      inputSchema: {
+        meals: z
+          .array(
+            z.object({
+              people: z
+                .array(z.string())
+                .min(1)
+                .describe('Who had it: names, "me", or "everyone" (the parents and our children, but no baby under 1: a baby\'s food is only recorded by name)'),
+              date: z.string().optional().describe('YYYY-MM-DD, default today. A late-night snack after midnight belongs to the day before'),
+              meal: mealTime.describe(MEAL_TIME_HELP),
+              description: z.string().min(1).max(500).describe('What the meal was, in a sentence, e.g. "Chicken curry with rice and a side salad"'),
+              items: z.array(mealItem()).min(1).max(60).describe(ITEMS_HELP),
+            }),
+          )
+          .min(1)
+          .max(50),
+      },
+      annotations: WRITE,
+    },
+    tool(async ({ meals }: { meals: { people: string[]; date?: string; meal: MealTime; description: string; items: ItemIn[] }[] }) => {
+      const body = [];
+      for (const { people: who, ...m } of meals) body.push({ ...m, memberIds: await findEaters(who, m.date ?? localDate(Date.now(), tz)) });
+      return savedMeals((await api('POST', '/api/meals', { meals: body })).meals);
+    }),
+  );
+
+  server.registerTool(
+    'update_meals',
+    {
+      title: 'Change meals',
+      description:
+        'Change meals of any day, however long ago. Every meal_id given gets the same change, so for a meal several people had give all their ids, or only one to ' +
+        'change it for that person. Leave out what stays the same. To correct one food, remove the old item and add the corrected one; `items` replaces them all. ' +
+        'To record that someone else had it too, use add_meals.',
+      inputSchema: {
+        meal_ids: z.array(z.number().int()).min(1).max(100).describe('From list_meals or add_meals'),
+        date: z.string().optional().describe('YYYY-MM-DD, to move it to another day'),
+        meal: mealTime.optional().describe(MEAL_TIME_HELP),
+        description: z.string().min(1).max(500).optional(),
+        person: z.string().optional().describe('To give it to someone else, when it was recorded for the wrong person (one meal_id only)'),
+        items: z.array(mealItem()).min(1).max(60).optional().describe('All items, in place of the old ones'),
+        remove_items: z.array(z.string()).optional().describe('Names of items to take out'),
+        add_items: z.array(mealItem()).min(1).max(60).optional(),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { meal_ids: number[]; date?: string; meal?: MealTime; description?: string; person?: string; items?: ItemIn[]; remove_items?: string[]; add_items?: ItemIn[] }) => {
+      const { meal_ids: ids, person: who, remove_items: removeItems, add_items: addItems, ...rest } = a;
+      if (!Object.values({ who, removeItems, addItems, ...rest }).some((v) => v !== undefined)) throw new ToolError('Nothing to change: give at least one field.');
+      const memberId = who === undefined ? undefined : (await findEater(who)).id;
+      return savedMeals((await api('PATCH', '/api/meals', { ids, ...rest, memberId, removeItems, addItems })).meals);
+    }),
+  );
+
+  server.registerTool(
+    'delete_meals',
+    {
+      title: 'Delete meals',
+      description: 'Delete meals that were recorded by mistake. This cannot be undone; to correct one use update_meals.',
+      inputSchema: { meal_ids: z.array(z.number().int()).min(1).max(100).describe('From list_meals; each is one person\'s meal') },
+      annotations: DELETE,
+    },
+    tool(async ({ meal_ids }: { meal_ids: number[] }) => ({
+      deleted: mealsOut((await api('DELETE', '/api/meals', { ids: meal_ids })).deleted, await familyList()),
+    })),
+  );
+
+  server.registerTool(
+    'meal_statistics',
+    {
+      title: 'Meal statistics',
+      description:
+        "What each person ate on average per day from one date to another (default: the last 30 days), also per kind of meal, and each day's total. " +
+        'Only days with something recorded count, and today is left out of the averages while it is still going. A low day can be one that was not recorded in full.',
+      inputSchema: {
+        from: z.string().optional().describe('YYYY-MM-DD, default 30 days before `to`'),
+        to: z.string().optional().describe('YYYY-MM-DD, default today; at most 366 days in all'),
+        person: z.string().optional().describe('Only this person ("me" for me)'),
+      },
+      annotations: READ,
+    },
+    tool(async (a: { from?: string; to?: string; person?: string }) => {
+      const member = a.person === undefined ? undefined : (await findEater(a.person)).id;
+      const today = localDate(Date.now(), tz);
+      const to = a.to ?? today;
+      const from = a.from ?? (Number.isNaN(Date.parse(to)) ? to : new Date(Date.parse(to) - 30 * 86_400_000).toISOString().slice(0, 10));
+      const [{ totals }, members] = await Promise.all([totalsBetween(from, to, member), familyList()]);
+      return {
+        now: nowLine(),
+        from,
+        to,
+        people: members
+          .map((m) => {
+            const mine = (totals as MealTotal[]).filter((t) => t.memberId === m.id);
+            const over = mine.filter((t) => t.date !== today);
+            const { days, average } = dailyAverage(over);
+            return {
+              name: m.name,
+              days_recorded: days.length,
+              ...(average && { average_per_day: average, by_meal: averageByMeal(over).map((x) => ({ meal: mealTimeLabel(x.meal), days: x.days, average: x.average })) }),
+              each_day: dailyAverage(mine).days.map((d) => ({ date: d.date, ...d.nutrition })),
+            };
+          })
+          .filter((p) => p.each_day.length),
+      };
     }),
   );
 

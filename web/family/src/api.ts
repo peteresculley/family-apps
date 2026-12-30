@@ -1,5 +1,6 @@
 import { authApi, request } from '../../shared/api';
 import type { LightStateLike } from '../../../server/src/lightText';
+import type { MealItem, MealTime, MealTotal } from '../../../server/src/nutrition';
 import type { Relationship } from '../../../server/src/relationships';
 
 export type { Relationship };
@@ -125,12 +126,39 @@ export interface Player {
   error: string | null;
 }
 
+/** What one person ate at one meal (worker/src/meals.ts). */
+export interface Meal {
+  id: number;
+  memberId: number;
+  /** Local date (YYYY-MM-DD). */
+  date: string;
+  meal: MealTime;
+  description: string;
+  items: MealItem[];
+}
+
+export interface MealList {
+  today: string;
+  /** When the next day starts. */
+  nextDayAt: number;
+  from: string;
+  to: string;
+  /** Whether there is anything from before `from`. */
+  earlier: boolean;
+  meals: Meal[];
+}
+
 export type PlayerCommand =
   | { action: 'play'; song: string; queue: string[] }
   | { action: 'pause' | 'resume' | 'refresh' }
   | { action: 'autoplay' | 'repeat'; on: boolean }
   | { action: 'seek'; position: number }
   | { action: 'volume'; volume: number };
+
+const query = (q: Record<string, string | number | undefined>) => {
+  const given = Object.entries(q).filter(([, v]) => v !== undefined) as [string, string | number][];
+  return given.length ? `?${new URLSearchParams(given.map(([k, v]) => [k, String(v)]))}` : '';
+};
 
 export const api = {
   ...authApi,
@@ -159,6 +187,10 @@ export const api = {
   renamePlayer: (id: number, name: string) => request<{ player: Player }>('PATCH', `/api/music/players/${id}`, { name }),
   newPlayerToken: (id: number) => request<{ player: Player; token: string }>('POST', `/api/music/players/${id}/token`),
   removePlayer: (id: number) => request('DELETE', `/api/music/players/${id}`),
+  /** From one local date to another, both included; without them, today. Of one person, or of everyone. */
+  meals: (q: { from?: string; to?: string; member?: number }) => request<MealList>('GET', `/api/meals${query(q)}`),
+  mealTotals: (q: { from: string; to?: string; member?: number }) =>
+    request<{ today: string; from: string; to: string; totals: MealTotal[] }>('GET', `/api/meals/totals${query(q)}`),
   location: () => request<LocationView>('GET', '/api/location'),
   pauseLocation: (paused: boolean) => request<{ people: PersonLocation[] }>('POST', '/api/location/pause', { paused }),
   refreshLocation: () => request<{ asked: number }>('POST', '/api/location/refresh'),

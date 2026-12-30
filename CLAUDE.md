@@ -23,7 +23,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 | Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts`, `cries.ts`, `wakeLight.ts` | `sleeps`, `resettles`, `cries`, `cry_tokens` (children: `family_members`, + wake light columns) |
 | EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
 | Buttons | `/b/` (`/b/computers`) | `web/buttons/` | `buttons.ts` (+ helper `laptop-buttons/agent.mjs`) | `button_machines`, `buttons`, `button_runs` |
-| Family | `/f/` = Music, `/f/map` (this phone `/f/map/phone`), `/f/people`, `/f/devices` (a light's history `/f/devices/<id>`) | `web/family/` | `music.ts` (+ helper `laptop-music/agent.mjs`), `family.ts`, `devices.ts` (+ helper `laptop-iot/agent.mjs`), `location.ts`, `fcm.ts` | `family_members`, `cameras`, `iot_hubs`, `iot_devices`, `iot_events`, `iot_commands`, `location_people`, `location_latest`, `music_players` |
+| Family | `/f/` = Music, `/f/meals` (`/history`, `/stats`), `/f/map` (this phone `/f/map/phone`), `/f/people`, `/f/devices` (a light's history `/f/devices/<id>`) | `web/family/` | `music.ts` (+ helper `laptop-music/agent.mjs`), `family.ts`, `meals.ts`, `devices.ts` (+ helper `laptop-iot/agent.mjs`), `location.ts`, `fcm.ts` | `family_members`, `cameras`, `iot_hubs`, `iot_devices`, `iot_events`, `iot_commands`, `location_people`, `location_latest`, `music_players`, `meals` |
 | Today | `/d/` = Today, `/d/calendar`, `/d/history` (was Health at `/h/`, which redirects) | `web/today/` | `daily.ts` | `daily_items`, `daily_checks`, `daily_events` |
 
 ### Server (`worker/src/`, Cloudflare Worker + Durable Object, Hono)
@@ -137,6 +137,11 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   which sends the other phones an FCM push `{type: 'refresh'}` (also `pause`/`resume`), at most once a minute each;
   pushes never carry a location. `fcm.ts` sends FCM HTTP v1 with the `FCM_SERVICE_ACCOUNT` secret (null without it;
   the tests make up one in `vitest.config.ts` and play Google in `location.test.ts`).
+- `meals.ts`: the Family app's Meals, recorded and changed only through the MCP tools (`list_meals`, `add_meals`, `update_meals`,
+  `delete_meals`, `meal_statistics`; assistants may delete here); the web pages only show them. One `meals` row per person per meal, on a
+  local date, with its items and their estimated nutrition as JSON; eaten together = a row each with the same content, which the tools show as one
+  entry with everyone's meal ids. Only for `parent` and `child` family members; "everyone" in the tools leaves out a baby
+  under 1. Any meal can change at any time, so totals and statistics are always worked out when asked for, never stored.
 - `daily.ts`: the Today app's Today tab. Items belong to a family member (`daily_items.member_id`, deleted with them);
   a check is one row per item per local date (`daily_checks`), so each day starts fresh at local midnight with no job
   to run, and the old days are the record. Removing an item archives it (`archived_at`) to keep its record. The page
@@ -153,6 +158,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   (`family_members.wake_button_id` is left over from when it pressed a Buttons button; unused.)
 - `server/src/sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
 - `server/src/relationships.ts`: the Family app's relationships, shared by the server and `web/family`.
+- `server/src/nutrition.ts`: kinds of meals, nutrients, and adding them up, shared by the server and `web/family`.
 - `server/src/lightText.ts`: colour names and descriptions of a light's state, for the MCP tools and `web/family`.
 - `store.ts`: shared helpers (`HttpError`, `now`, `personIds`), accounts and tokens.
 - `admin.ts`: account administration and backups over `POST /api/admin/<command>` with the `ADMIN_TOKEN` secret, for
@@ -160,11 +166,11 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.
 - Tests: `worker/test/` (vitest in the Workers runtime; `harness.ts` has the fakes for everything on the internet), and
   `helper.node.test.ts`, which runs the real Buttons, home devices (against a fake Tapo bulb) and music helpers (with fake sound programs)
-  against a local copy. Family and Devices tests are in `family.test.ts`, Music's in `music.test.ts`, notifications' in `push.test.ts`, Today's in `daily.test.ts`. Run with `npm test` from the root.
+  against a local copy. Family and Devices tests are in `family.test.ts`, Music's in `music.test.ts`, Meals' in `meals.test.ts`, notifications' in `push.test.ts`, Today's in `daily.test.ts`. Run with `npm test` from the root.
 
 ### Old server (`server/`)
 Not used any more; it goes away once the move to Cloudflare has settled. Until then `recipeText.ts`, `sleepDays.ts`,
-`lightText.ts`, `relationships.ts` and `localTime.ts` in `server/src/` are shared with `worker/` and `web/`.
+`lightText.ts`, `nutrition.ts`, `relationships.ts` and `localTime.ts` in `server/src/` are shared with `worker/` and `web/`.
 
 ### Frontends (`web/`, React + Vite PWAs)
 - Each app's `vite.config.ts` calls `appConfig()` from `web/shared/vite.ts` with its `base` (= prefix = PWA

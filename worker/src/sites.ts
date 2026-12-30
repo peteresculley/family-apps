@@ -6,7 +6,7 @@
 //   /r/   recipes (EatWell), with /r/<id>, /r/<id>/cook, /r/<id>/edit and /r/new
 //   /b/   buttons that run scripts on a person's computer, with /b/computers
 //   /f/   family: music at /f/, the people at /f/people, home devices at /f/devices (a light's history at /f/devices/<id>), the Map at
-//         /f/map (this phone's sharing at /f/map/phone)
+//         /f/map (this phone's sharing at /f/map/phone), what we ate at /f/meals, /f/meals/history and /f/meals/stats
 //   /d/   today: the daily list (vitamins, exercise) at /d/, the calendar of things to do on one day at /d/calendar, its history and statistics at /d/history
 //         (it was called Health, at /h/, which now leads here)
 // Each app is built with its prefix as Vite's base, so its assets, manifest and service worker
@@ -22,7 +22,7 @@ const APPS = [
   { prefix: '/s/', clientRoutes: /^\/s\/(trends)?$/ },
   { prefix: '/r/', clientRoutes: /^\/r\/(new|\d+(\/(cook|edit))?)?$/ },
   { prefix: '/b/', clientRoutes: /^\/b\/(computers)?$/ },
-  { prefix: '/f/', clientRoutes: /^\/f\/(people|devices(\/\d+)?|map(\/phone)?)?$/ },
+  { prefix: '/f/', clientRoutes: /^\/f\/(people|meals(\/(history|stats))?|devices(\/\d+)?|map(\/phone)?)?$/ },
   { prefix: '/d/', clientRoutes: /^\/d\/(calendar|history)?$/ },
 ];
 

@@ -60,7 +60,7 @@ const eventsBetween = (db: DB, from: string, to: string) =>
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** The local date `n` days after `date`. */
-function addDays(date: string, n: number, tz: string) {
+export function addDays(date: string, n: number, tz: string) {
   const [y, m, d] = date.split('-').map(Number);
   return localDate(fromLocal(y, m, d + n, 12, 0, 0, tz), tz);
 }
@@ -156,7 +156,7 @@ function parseName(v: unknown): string {
   return s;
 }
 
-function parseDate(v: unknown, what = 'date'): string {
+export function parseDate(v: unknown, what = 'date'): string {
   // Through Date, so that 30 February isn't one.
   const t = typeof v === 'string' && DATE.test(v) ? Date.parse(`${v}T00:00Z`) : NaN;
   if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== v) throw new HttpError(400, `${what} must be a date, YYYY-MM-DD`);
