@@ -633,6 +633,19 @@ export const MIGRATIONS: string[] = [
     at INTEGER NOT NULL
   );
   `,
+  `
+  -- When a meal started, local time (HH:MM); null: not known. Until now assistants wrote it at the end of the description:
+  -- "Pancakes, at 9:00", "Oats, at about 12:30".
+  ALTER TABLE meals ADD COLUMN time TEXT;
+  UPDATE meals SET time = substr(description, -5), description = substr(description, 1, length(description) - 10)
+    WHERE description GLOB '?*, at [0-2][0-9]:[0-5][0-9]' AND substr(description, -5) < '24:00';
+  UPDATE meals SET time = '0' || substr(description, -4), description = substr(description, 1, length(description) - 9)
+    WHERE description GLOB '?*, at [0-9]:[0-5][0-9]';
+  UPDATE meals SET time = substr(description, -5), description = substr(description, 1, length(description) - 16)
+    WHERE description GLOB '?*, at about [0-2][0-9]:[0-5][0-9]' AND substr(description, -5) < '24:00';
+  UPDATE meals SET time = '0' || substr(description, -4), description = substr(description, 1, length(description) - 15)
+    WHERE description GLOB '?*, at about [0-9]:[0-5][0-9]';
+  `,
 ];
 
 /**

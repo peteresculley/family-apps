@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fromLocal } from '../../server/src/localTime.js';
+import { MIGRATIONS } from '../src/schema.js';
 import { app, connect, ids, login, sql, srv, TZ } from './harness.js';
 
 // The Family app's Meals: recorded by assistants, one row per person, added up when asked for.
@@ -48,7 +49,7 @@ beforeEach(async () => {
 afterEach(() => void vi.useRealTimers());
 
 const add = (people: string[], more: object = {}) =>
-  call('add_meals', { meals: [{ people, meal: 'dinner', description: 'Curry with rice', items: [item('Curry', 400.04, { amount: '300 g' }), item('Rice', 200)], ...more }] });
+  call('add_meals', { meals: [{ people, meal: 'dinner', time: 'unknown', description: 'Curry with rice', items: [item('Curry', 400.04, { amount: '300 g' }), item('Rice', 200)], ...more }] });
 const eaters = (meal: any) => meal.eaten_by.map((e: any) => e.person).sort();
 
 describe('meals', () => {
@@ -102,6 +103,55 @@ describe('meals', () => {
     const list = async (q: string) => (await app.inject({ url: `/api/meals?${q}`, headers: p })).json();
     expect(await list('from=2027-01-02&to=2027-01-08')).toMatchObject({ today: '2027-01-10', earlier: true, meals: [] });
     expect((await list('from=2027-01-01&to=2027-01-08')).earlier).toBe(false);
+  });
+
+  it('keeps when they started eating, and goes by it', async () => {
+    const { saved } = await add(['me', 'anna'], { time: '9:05', meal: 'breakfast' });
+    expect(saved).toMatchObject([{ time: '09:05', description: 'Curry with rice' }]);
+    expect(saved[0].after_midnight).toBeUndefined();
+    await add(['me'], { time: '14:54', meal: 'lunch' });
+    await add(['me'], { time: '12:00', meal: 'snack' });
+    await add(['me']); // not known: where a dinner usually is
+    const times = async (date: string) => (await call('list_meals', { from: date, to: date, person: 'me' })).meals.map((m: any) => m.time);
+    expect(await times('2027-01-10')).toEqual(['09:05', '12:00', '14:54', 'unknown']);
+
+    // One of them started later: an entry of its own. Other changes leave the time alone, and it can be taken away.
+    const [peter, anna] = saved[0].eaten_by.map((e: any) => e.meal_id);
+    expect((await call('update_meals', { meal_ids: [anna], time: '10:30' })).saved[0].time).toBe('10:30');
+    expect((await call('update_meals', { meal_ids: [peter, anna], description: 'Curry' })).saved.map((m: any) => m.time)).toEqual(['09:05', '10:30']);
+    expect((await call('update_meals', { meal_ids: [anna], time: 'unknown' })).saved[0].time).toBe('unknown');
+
+    // After midnight is the night after the date, except for an early breakfast.
+    await add(['me'], { date: '2027-01-09', time: '00:20', meal: 'late_snack' });
+    await add(['me'], { date: '2027-01-09', time: '23:30', meal: 'late_snack' });
+    await add(['me'], { date: '2027-01-09', time: '04:30', meal: 'breakfast' });
+    expect(await times('2027-01-09')).toEqual(['04:30', '23:30', '00:20']);
+    expect((await call('list_meals', { from: '2027-01-09', to: '2027-01-09' })).meals.map((m: any) => m.after_midnight)).toEqual([undefined, undefined, true]);
+    expect((await add(['me'], { time: '00:20', meal: 'late_snack' })).error).toMatch(/goes on the date before/);
+
+    // Not in the future, give or take some rounding; and only real times.
+    expect((await add(['me'], { time: '20:15' })).saved[0].time).toBe('20:15');
+    expect((await add(['me'], { time: '21:00' })).error).toMatch(/still to come/);
+    expect((await call('update_meals', { meal_ids: [peter], time: '22:00' })).error).toMatch(/still to come/);
+    for (const time of ['24:00', '9', '12:60', 'noon', '']) expect((await add(['me'], { time })).error, time).toMatch(/HH:MM/);
+    expect((await call('add_meals', { meals: [{ people: ['me'], meal: 'lunch', description: 'Soup', items: [item('Soup', 1)] }] })).error).toMatch(/time/);
+  });
+
+  it('takes the time out of the descriptions from before', async () => {
+    const updates = MIGRATIONS.find((m) => m.includes('ALTER TABLE meals ADD COLUMN time'))!.split(';').filter((q) => q.includes('UPDATE meals'));
+    expect(updates).toHaveLength(4);
+    const cases = [
+      ['Eggs, then pihtije (3 eggs), at 9:00', 'Eggs, then pihtije (3 eggs)', '09:00'],
+      ['Čorba, at 14:54', 'Čorba', '14:54'],
+      ['Oats, at about 12:30', 'Oats', '12:30'],
+      ['Oats, at about 7:05', 'Oats', '07:05'],
+      ['Pizza, at 9:00, at home', 'Pizza, at 9:00, at home', null],
+      ['Tea at the bakery', 'Tea at the bakery', null],
+      ['Tea, at 29:00', 'Tea, at 29:00', null],
+    ];
+    for (const [d] of cases) await sql.run(`INSERT INTO meals (member_id, date, meal, description, items, created_at, updated_at) VALUES (?, '2026-12-31', 'lunch', ?, '[]', 0, 0)`, who.Peter, d);
+    for (const q of updates) await sql.run(q);
+    for (const [i, [, description, time]] of cases.entries()) expect(await sql.get('SELECT description, time FROM meals ORDER BY id LIMIT 1 OFFSET ?', i)).toEqual({ description, time });
   });
 
   it('changes any meal later: for all who had it, or one of them; all or nothing', async () => {
@@ -171,7 +221,7 @@ describe('the catalog of dishes', () => {
   const lasagna = (more: object = {}) =>
     call('add_dish', { name: 'Lasagna', aliases: ['Lasagne'], portion: '1 plate (400 g)', items: [item('Pasta', 300, { amount: '120 g' }), item('Beef sauce', 450)], ...more });
   const had = (people: string[], dish: object, more: object = {}) =>
-    call('add_meals', { meals: [{ people, meal: 'dinner', description: 'Lasagna', dishes: [{ dish: 'lasagna', ...dish }], ...more }] });
+    call('add_meals', { meals: [{ people, meal: 'dinner', time: 'unknown', description: 'Lasagna', dishes: [{ dish: 'lasagna', ...dish }], ...more }] });
   const on = async (date: string) => (await call('list_meals', { from: date, to: date })).meals;
 
   it('is what meals point at, in portions, so that a correction counts for every meal, statistics too', async () => {
@@ -260,7 +310,7 @@ describe('the catalog of dishes', () => {
     expect((await call('update_dish', { dish: 'soup', new_version: false, remove_items: ['soup'] })).error).toMatch(/no items left/);
     expect((await had(['me'], { dish: 'pizza' })).error).toMatch(/No dish in the catalog matches "pizza". Options: Lasagna/);
     expect((await had(['me'], { version: 7 })).error).toMatch(/has no version 7/);
-    expect((await call('add_meals', { meals: [{ people: ['me'], meal: 'lunch', description: 'Nothing' }] })).error).toMatch(/items/);
+    expect((await call('add_meals', { meals: [{ people: ['me'], meal: 'lunch', time: '12:00', description: 'Nothing' }] })).error).toMatch(/items/);
     const post = (items: unknown) => app.inject({ method: 'POST', url: '/api/meals', headers: p, payload: { meals: [{ memberIds: [who.Peter], meal: 'lunch', description: 'X', items }] } });
     for (const bad of [{ dishId: 999 }, { dishId: '1' }, { dishId: 1, portions: 0 }, { dishId: 1, portions: '1' }, { dishId: 1, version: 1.5 }]) expect((await post([bad])).statusCode, JSON.stringify(bad)).toBe(400);
     expect(await sql.get('SELECT COUNT(*) AS n FROM meals')).toEqual({ n: 0 });

@@ -34,7 +34,7 @@ const USAGE = `npm run admin -- [--live] <command>
 
   tapo-hash [password]               the Tapo account's password the cameras are played with (asked if not
                                      given; only its SHA-256 is sent); "none" removes it
-  improver-token                     a new key for laptop-improve/ (`npm run improve -- install` does this itself)
+  improver-token                     a new key for laptop-improve/ ("npm run improve -- install" does this itself)
   unknown-routes [days]              requests that matched nothing
   counts                             rows per table
   backup <file.json>                 save the whole database (not the files in R2); holds secrets, keep it safe

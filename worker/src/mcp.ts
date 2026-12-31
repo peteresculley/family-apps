@@ -8,7 +8,7 @@ import { ingredientLine, renderStep, type Ingredient, type Step } from '../../se
 import { fromLocal, localDate, localDateTime, localParts } from '../../server/src/localTime.js';
 import { COLOURS, describeLight } from '../../server/src/lightText.js';
 import { relationshipLabel } from '../../server/src/relationships.js';
-import { addUp, averageByMeal, dailyAverage, MEAL_TIMES, mealTimeLabel, type MealItem, type MealTime, type MealTotal } from '../../server/src/nutrition.js';
+import { addUp, averageByMeal, dailyAverage, isAfterMidnight, MEAL_TIMES, mealTimeLabel, type MealItem, type MealTime, type MealTotal } from '../../server/src/nutrition.js';
 import { DAY_START_HOUR, dayStats, isNight, windowStart } from '../../server/src/sleepDays.js';
 import type { UserRow } from './store.js';
 import { IMPROVEMENT_STATES } from './improve.js';
@@ -1203,12 +1203,14 @@ function buildServer(api: Api, me: UserRow, tz: string, used: (tool: string, at:
   function mealsOut(meals: any[], members: any[]) {
     const groups = new Map<string, any[]>();
     for (const m of meals) {
-      const key = JSON.stringify([m.date, m.meal, m.description, m.items]);
+      const key = JSON.stringify([m.date, m.meal, m.time, m.description, m.items]);
       groups.set(key, [...(groups.get(key) ?? []), m]);
     }
     return [...groups.values()].map((g) => ({
       date: g[0].date,
       meal: g[0].meal as MealTime,
+      time: (g[0].time ?? 'unknown') as string,
+      ...(isAfterMidnight(g[0].meal, g[0].time) && { after_midnight: true }),
       description: g[0].description as string,
       eaten_by: g.map((m) => ({ person: members.find((x) => x.id === m.memberId)?.name ?? '?', meal_id: m.id as number })),
       // Apart, as add_meals and update_meals take them.
@@ -1252,6 +1254,9 @@ function buildServer(api: Api, me: UserRow, tz: string, used: (tool: string, at:
   });
   const mealTime = z.enum(MEAL_TIMES.map((m) => m.key) as [MealTime, ...MealTime[]]);
   const MEAL_TIME_HELP = 'breakfast, lunch or dinner, by the time of day. snack or late_snack (late at night) only if the person says it was a snack';
+  const MEAL_START_HELP = 'When they started eating, "HH:MM" local time (24 hours)';
+  const MEAL_DESCRIPTION_HELP = 'What the meal was, in a sentence, e.g. "Chicken curry with rice and a side salad". Never when: that goes in `time`';
+  const startIn = (time: string | undefined) => (time !== undefined && /^\s*unknown\s*$/i.test(time) ? null : time);
   const ITEMS_HELP = 'Every food that is not from the catalog as its own item (rice, chicken, sauce, oil…), with your best estimates for the amount one person had';
   type DishIn = { dish: string; portions?: number; amount?: string; version?: number };
   const mealDish = () => z.object({
@@ -1279,7 +1284,7 @@ function buildServer(api: Api, me: UserRow, tz: string, used: (tool: string, at:
     {
       title: 'What we ate',
       description:
-        'Every meal from one date to another (both included; today by default), complete: who had it, description, all items with amounts and nutrition ' +
+        'Every meal from one date to another (both included; today by default), complete, in the order of the day: who had it, when they started eating (`time`; after_midnight: in the night after that date), description, all items with amounts and nutrition ' +
         '(kcal, and grams), and what each person had in all per day. A meal several people had exactly alike is one entry with each person\'s meal_id in eaten_by. ' +
         'The meal_ids are what update_meals and delete_meals need. For averages over longer times use meal_statistics.',
       inputSchema: {
@@ -1320,9 +1325,15 @@ function buildServer(api: Api, me: UserRow, tz: string, used: (tool: string, at:
                 .array(z.string())
                 .min(1)
                 .describe('Who had it: names, "me", or "everyone" (the parents and our children, but no baby under 1: a baby\'s food is only recorded by name)'),
-              date: z.string().optional().describe('YYYY-MM-DD, default today. A late-night snack after midnight belongs to the day before'),
+              date: z.string().optional().describe('YYYY-MM-DD, default today. What was had after midnight, before going to bed, belongs to the day before'),
               meal: mealTime.describe(MEAL_TIME_HELP),
-              description: z.string().min(1).max(500).describe('What the meal was, in a sentence, e.g. "Chicken curry with rice and a side salad"'),
+              time: z
+                .string()
+                .describe(
+                  `${MEAL_START_HELP}. Now, if they are eating or say they just started; otherwise as they say, also roughly ("around noon" is 12:00). ` +
+                    'If they don\'t say and it isn\'t clear, ask; "unknown" only when they don\'t know. People who ate at different times need their own entry',
+                ),
+              description: z.string().min(1).max(500).describe(MEAL_DESCRIPTION_HELP),
               dishes: z.array(mealDish()).max(60).optional().describe(DISHES_HELP),
               items: z.array(mealItem()).max(60).optional().describe(ITEMS_HELP),
             }),
@@ -1332,9 +1343,9 @@ function buildServer(api: Api, me: UserRow, tz: string, used: (tool: string, at:
       },
       annotations: WRITE,
     },
-    tool(async ({ meals }: { meals: { people: string[]; date?: string; meal: MealTime; description: string; dishes?: DishIn[]; items?: ItemIn[] }[] }) => {
+    tool(async ({ meals }: { meals: { people: string[]; date?: string; meal: MealTime; time: string; description: string; dishes?: DishIn[]; items?: ItemIn[] }[] }) => {
       const body = [];
-      for (const { people: who, dishes, items, ...m } of meals) body.push({ ...m, items: await itemsIn(dishes, items), memberIds: await findEaters(who, m.date ?? localDate(Date.now(), tz)) });
+      for (const { people: who, dishes, items, ...m } of meals) body.push({ ...m, time: startIn(m.time), items: await itemsIn(dishes, items), memberIds: await findEaters(who, m.date ?? localDate(Date.now(), tz)) });
       return savedMeals((await api('POST', '/api/meals', { meals: body })).meals);
     }),
   );
@@ -1352,7 +1363,8 @@ function buildServer(api: Api, me: UserRow, tz: string, used: (tool: string, at:
         meal_ids: z.array(z.number().int()).min(1).max(100).describe('From list_meals or add_meals'),
         date: z.string().optional().describe('YYYY-MM-DD, to move it to another day'),
         meal: mealTime.optional().describe(MEAL_TIME_HELP),
-        description: z.string().min(1).max(500).optional(),
+        time: z.string().optional().describe(`${MEAL_START_HELP}; "unknown" takes it away`),
+        description: z.string().min(1).max(500).optional().describe(MEAL_DESCRIPTION_HELP),
         person: z.string().optional().describe('To give it to someone else, when it was recorded for the wrong person (one meal_id only)'),
         items: z.array(mealItem()).min(1).max(60).optional().describe('With `dishes`, everything in the meal, in place of all that was there'),
         dishes: z.array(mealDish()).min(1).max(60).optional().describe('Goes with `items`: giving either replaces all foods and dishes'),
@@ -1362,10 +1374,10 @@ function buildServer(api: Api, me: UserRow, tz: string, used: (tool: string, at:
       },
       annotations: WRITE,
     },
-    tool(async (a: { meal_ids: number[]; date?: string; meal?: MealTime; description?: string; person?: string; items?: ItemIn[]; dishes?: DishIn[]; remove_items?: string[]; add_items?: ItemIn[]; add_dishes?: DishIn[] }) => {
+    tool(async (a: { meal_ids: number[]; date?: string; meal?: MealTime; time?: string; description?: string; person?: string; items?: ItemIn[]; dishes?: DishIn[]; remove_items?: string[]; add_items?: ItemIn[]; add_dishes?: DishIn[] }) => {
       const { meal_ids: ids, person: who, remove_items: removeItems, ...given } = a;
       const { items: newItems, dishes, add_items, add_dishes, ...fields } = given;
-      const rest = { ...fields, items: await itemsIn(dishes, newItems) };
+      const rest = { ...fields, time: startIn(fields.time), items: await itemsIn(dishes, newItems) };
       const addItems = await itemsIn(add_dishes, add_items);
       if (!Object.values({ who, removeItems, addItems, ...rest }).some((v) => v !== undefined)) throw new ToolError('Nothing to change: give at least one field.');
       const memberId = who === undefined ? undefined : (await findEater(who)).id;

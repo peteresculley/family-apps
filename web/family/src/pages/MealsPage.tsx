@@ -4,6 +4,7 @@ import { addUp, averageByMeal, dailyAverage, mealTimeLabel, NUTRIENTS, type Meal
 import { api, type Meal, type MealList } from '../api';
 import { amount, dayLabel, inShort, ItemList, Totals, useMeals } from '../meals';
 import { mealsMayHaveChanged, useStore } from '../store';
+import { clock } from '../time';
 import { CatalogView, DishView } from './MealCatalog';
 
 // What each of us ate, one person at a time: today at /f/meals, the days before at /f/meals/history and averages at
@@ -330,7 +331,10 @@ function MealHead({ meal }: { meal: Meal }) {
   return (
     <>
       <div className="meal-head">
-        <span className="meal-kind">{mealTimeLabel(meal.meal)}</span>
+        <span>
+          <span className="meal-kind">{mealTimeLabel(meal.meal)}</span>
+          {meal.time && <span className="muted small"> {clock(Date.parse(`2000-01-01T${meal.time}`))}</span>}
+        </span>
         <strong>{amount(addUp(meal.items).calories)} kcal</strong>
       </div>
       <p className="meal-description">{meal.description}</p>

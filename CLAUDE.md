@@ -139,7 +139,8 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   the tests make up one in `vitest.config.ts` and play Google in `location.test.ts`).
 - `meals.ts`: the Family app's Meals, recorded and changed only through the MCP tools (`list_meals`, `add_meals`, `update_meals`,
   `delete_meals`, `meal_statistics`; assistants may delete here); the web pages only show them. One `meals` row per person per meal, on a
-  local date, with its items and their estimated nutrition as JSON; eaten together = a row each with the same content, which the tools show as one
+  local date, with the time they started eating (`time`, local HH:MM or null; never in the description; before 5:00 it is the night after the date, see
+  `isAfterMidnight`), its items and their estimated nutrition as JSON; eaten together = a row each with the same content, which the tools show as one
   entry with everyone's meal ids. Only for `parent` and `child` family members; "everyone" in the tools leaves out a baby
   under 1. Any meal can change at any time, so totals and statistics are always worked out when asked for, never stored.
 - `dishes.ts`: the catalog of dishes had again and again (MCP `list_dishes`, `get_dish`, `add_dish`, `update_dish`, `delete_dish`; people can also edit it

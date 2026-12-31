@@ -2,13 +2,13 @@
 // by the server and web/family. Nothing is worked out in advance: any meal, however old, can still change. MEAL_TIMES' keys are
 // stored in meals.meal and NUTRIENTS' keys in meals.items: never rename one.
 
-/** In the order of the day. */
+/** In the order of the day. usual: where one without a time goes among the others. */
 export const MEAL_TIMES = [
-  { key: 'breakfast', label: 'Breakfast' },
-  { key: 'lunch', label: 'Lunch' },
-  { key: 'snack', label: 'Snack' },
-  { key: 'dinner', label: 'Dinner' },
-  { key: 'late_snack', label: 'Late-night snack' },
+  { key: 'breakfast', label: 'Breakfast', usual: '08:00' },
+  { key: 'lunch', label: 'Lunch', usual: '13:00' },
+  { key: 'snack', label: 'Snack', usual: '16:00' },
+  { key: 'dinner', label: 'Dinner', usual: '19:00' },
+  { key: 'late_snack', label: 'Late-night snack', usual: '23:00' },
 ] as const;
 
 export type MealTime = (typeof MEAL_TIMES)[number]['key'];
@@ -16,6 +16,12 @@ export type MealTime = (typeof MEAL_TIMES)[number]['key'];
 export const isMealTime = (v: unknown): v is MealTime => MEAL_TIMES.some((m) => m.key === v);
 export const mealTimeLabel = (key: string) => MEAL_TIMES.find((m) => m.key === key)?.label ?? key;
 export const mealTimeOrder = (key: string) => MEAL_TIMES.findIndex((m) => m.key === key);
+
+/** What is had after midnight still belongs to the day before, unless it is a (very early) breakfast. time is HH:MM. */
+export const isAfterMidnight = (meal: MealTime, time: string | null) => time !== null && time < '05:00' && meal !== 'breakfast';
+
+/** To sort one day's meals by when they started. */
+export const startOrder = (meal: MealTime, time: string | null) => `${isAfterMidnight(meal, time) ? 1 : 0} ${time ?? MEAL_TIMES[mealTimeOrder(meal)].usual}`;
 
 /** Calories are kcal, the rest grams. Sugar is part of the carbohydrates; fiber isn't (as on European labels). */
 export const NUTRIENTS = [

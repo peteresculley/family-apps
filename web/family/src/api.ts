@@ -133,6 +133,8 @@ export interface Meal {
   /** Local date (YYYY-MM-DD). */
   date: string;
   meal: MealTime;
+  /** When they started eating, local time (HH:MM); null: not known. */
+  time: string | null;
   description: string;
   items: MealItem[];
 }
