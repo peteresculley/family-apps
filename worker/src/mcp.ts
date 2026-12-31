@@ -11,6 +11,7 @@ import { relationshipLabel } from '../../server/src/relationships.js';
 import { addUp, averageByMeal, dailyAverage, MEAL_TIMES, mealTimeLabel, type MealItem, type MealTime, type MealTotal } from '../../server/src/nutrition.js';
 import { DAY_START_HOUR, dayStats, isNight, windowStart } from '../../server/src/sleepDays.js';
 import type { UserRow } from './store.js';
+import { recordTool, USAGE_SPLITS } from './usage.js';
 
 // A remote MCP server (Streamable HTTP, stateless) at /mcp, so AI assistants like Claude and ChatGPT can
 // use the apps for a person who connected them through OAuth (oauth.ts).
@@ -133,7 +134,7 @@ const noElicitation = {
   },
 };
 
-function buildServer(api: Api, me: UserRow, tz: string) {
+function buildServer(api: Api, me: UserRow, tz: string, used: (tool: string, at: number, failed: boolean) => void) {
   const { fmt, day, nowLine, parseWhen, when } = clockIn(tz);
   const server = new McpServer(
     { name: 'family-apps', title: 'Family apps', version: '1.0.0' },
@@ -141,10 +142,24 @@ function buildServer(api: Api, me: UserRow, tz: string) {
       jsonSchemaValidator: noElicitation,
       instructions:
         `Family apps for ${me.display_name}: Messages (family chat), To-do (the family shopping list, plus shared and ` +
-        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes), Family (the family members, the meals each of them ate with nutrition estimates, the catalog of dishes they have often, and the smart lights at home) and Today (each person's daily tasks: exercise, vitamins, habits; and a calendar of things to do on one day). You act as ${me.display_name}. Times are local (${tz}); every result ` +
+        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes), Family (the family members, the meals each of them ate with nutrition estimates, the catalog of dishes they have often, and the smart lights at home) and Today (each person's daily tasks: exercise, vitamins, habits; and a calendar of things to do on one day). How the apps themselves are used is tracked too (usage_summary). You act as ${me.display_name}. Times are local (${tz}); every result ` +
         `includes "now". Lists, items, children and chats can be named instead of using ids.`,
     },
   );
+  // Every tool's use is recorded (usage.ts): which one and when, not what it was asked.
+  const register = server.registerTool.bind(server) as (name: string, config: object, run: (...args: any[]) => Promise<{ isError?: boolean }>) => any;
+  server.registerTool = ((name: string, config: object, run: (...args: any[]) => Promise<{ isError?: boolean }>) =>
+    register(name, config, async (...args) => {
+      const at = Date.now();
+      let failed = true;
+      try {
+        const result = await run(...args);
+        failed = !!result.isError;
+        return result;
+      } finally {
+        used(name, at, failed);
+      }
+    })) as typeof server.registerTool;
 
   const people = async () => ((await api('GET', '/api/users')).users as any[]).filter((u) => !u.isBot);
   const nameOf = (users: any[], id: number | null) =>
@@ -1553,6 +1568,148 @@ function buildServer(api: Api, me: UserRow, tz: string) {
     }),
   );
 
+  // ----- How the apps are used -----
+
+  const minutes = (ms: number) => Math.round(ms / 6000) / 10;
+  const USAGE_HELP =
+    'Kinds: session (an app on screen, until it is left), screen (one page of it, ids as :id), dialog, camera (watching; name is the state: "full screen", "floating window", ' +
+    '"screen off" = listening only, "browser window/full screen/hidden"), camera_problem ("connecting", "not live"), camera_action, tap (name is what the button says; ' +
+    '"dead" in data: nothing there), longpress, swipe, pinch, scroll (depth in % of the page), key, field (filled in, never what), submit, open (page loaded, with load time), widget, notification, ' +
+    'error, change (saved something), failed (a refused or failed request), tool (used by an AI assistant).';
+  const usageRange = {
+    from: z.string().optional().describe('YYYY-MM-DD, default 7 days in all'),
+    to: z.string().optional().describe('YYYY-MM-DD, default today; at most 366 days in all'),
+    person: z.string().optional().describe('Only this person ("me" for me)'),
+  };
+  const usageFilters = {
+    ...usageRange,
+    app: z.enum(['home', 'messages', 'todo', 'sleep', 'recipes', 'buttons', 'family', 'today', 'assistant']).optional().describe('recipes is EatWell; assistant is what Claude and ChatGPT did'),
+    kind: z.string().optional(),
+    name: z.string().optional().describe('Exactly, e.g. "screen off"'),
+    screen: z.string().optional().describe('Exactly, e.g. "/s/trends"'),
+  };
+  type UsageArgs = { from?: string; to?: string; person?: string; app?: string; kind?: string; name?: string; screen?: string };
+  async function usageQuery({ person: who, ...a }: UsageArgs) {
+    const to = a.to ?? localDate(Date.now(), tz);
+    const from = a.from ?? (Number.isNaN(Date.parse(to)) ? to : new Date(Date.parse(to) - 6 * 86_400_000).toISOString().slice(0, 10));
+    const id = who === undefined ? undefined : await person(who);
+    return (more: Record<string, string>) => {
+      const q = Object.entries({ ...a, from, to, person: id, ...more }).filter(([, v]) => v !== undefined) as [string, string][];
+      return new URLSearchParams(q.map(([k, v]) => [k, String(v)]));
+    };
+  }
+  /** A row of counts as an assistant reads it. */
+  const usageRow = (users: any[]) => ({ person, n, ms, activeMs, ...r }: any) => ({
+    ...(person !== undefined && { person: users.find((u) => u.id === person)?.displayName ?? `user ${person}` }),
+    ...r,
+    times: n,
+    ...(ms > 0 && { minutes: minutes(ms) }),
+    ...(activeMs > 0 && { active_minutes: minutes(activeMs) }),
+  });
+
+  server.registerTool(
+    'usage_summary',
+    {
+      title: 'How the apps are used',
+      description:
+        'How the family apps were used, to find what to improve: per person the time in each app, on each screen and in dialogs, what was tapped and swiped, ' +
+        'watching the cameras (also with the screen off), when in the day, problems, and use through AI assistants. active_minutes is the part of the time with something done at ' +
+        'least every 30 s. For other questions use usage_counts, for single events usage_events. Tracking began on 2026-12-31; the Android apps\' camera and widgets a little later.',
+      inputSchema: usageRange,
+      annotations: READ,
+    },
+    tool(async (a: UsageArgs) => {
+      const users = await people();
+      const q = await usageQuery(a);
+      const row = usageRow(users);
+      const get = async (by: string, more: Record<string, string> = {}, top = 60) => {
+        const { rows } = await api('GET', `/api/usage?${q({ by, ...more })}`);
+        return rows.length > top ? [...rows.slice(0, top).map(row), `… and ${rows.length - top} more: usage_counts`] : rows.map(row);
+      };
+      const { devices } = await api('GET', '/api/usage/devices');
+      return {
+        now: nowLine(),
+        from: q({}).get('from'),
+        to: q({}).get('to'),
+        apps: await get('person,app', { kind: 'session' }),
+        days: await get('person,day', { kind: 'session' }),
+        hours_of_day: await get('person,hour', { kind: 'session' }),
+        screens: await get('person,app,screen', { kind: 'screen' }),
+        dialogs: await get('person,app,name', { kind: 'dialog' }, 40),
+        cameras: await get('person,name', { kind: 'camera' }),
+        cameras_by_day: await get('person,day,name', { kind: 'camera' }),
+        camera_problems: await get('person,name', { kind: 'camera_problem' }),
+        camera_actions: await get('person,name', { kind: 'camera_action' }),
+        taps: await get('person,app,name', { kind: 'tap' }),
+        swipes: await get('person,screen,name', { kind: 'swipe' }, 20),
+        widgets: await get('person,app,name', { kind: 'widget' }),
+        notifications: await get('person,name', { kind: 'notification' }),
+        changes: await get('person,app,name', { kind: 'change' }, 40),
+        errors: await get('person,app,name', { kind: 'error' }, 20),
+        failed_requests: await get('person,name', { kind: 'failed' }, 20),
+        assistant_tools: await get('person,screen,name', { kind: 'tool' }, 40),
+        devices: devices.map((d: any) => ({ person: users.find((u) => u.id === d.person)?.displayName, id: d.id, about: d.about, last_used: fmt(d.lastAt) })),
+      };
+    }),
+  );
+
+  server.registerTool(
+    'usage_counts',
+    {
+      title: 'Usage, counted',
+      description: `How often things in the family apps happened and how long they lasted, split any way. ${USAGE_HELP}`,
+      inputSchema: {
+        ...usageFilters,
+        split_by: z.array(z.enum(USAGE_SPLITS as [string, ...string[]])).min(1).max(5).describe('e.g. ["person", "hour"]; day, hour and weekday are local, of when it began (long stretches are cut at each full hour)'),
+      },
+      annotations: READ,
+    },
+    tool(async ({ split_by, ...a }: UsageArgs & { split_by: string[] }) => {
+      const users = await people();
+      const q = await usageQuery(a);
+      const r = await api('GET', `/api/usage?${q({ by: split_by.join(',') })}`);
+      return { now: nowLine(), from: r.from, to: r.to, rows: r.rows.map(usageRow(users)), ...(r.left && { left_out: r.left }) };
+    }),
+  );
+
+  server.registerTool(
+    'usage_events',
+    {
+      title: 'Usage, one by one',
+      description: `Single things that happened in the family apps, the newest first, with all details: to follow what someone did step by step. ${USAGE_HELP}`,
+      inputSchema: {
+        ...usageFilters,
+        limit: z.number().int().min(1).max(500).optional().describe('Default 100'),
+        skip: z.number().int().min(0).optional().describe('To see the ones before'),
+      },
+      annotations: READ,
+    },
+    tool(async ({ limit, skip, ...a }: UsageArgs & { limit?: number; skip?: number }) => {
+      const users = await people();
+      const q = await usageQuery(a);
+      const r = await api('GET', `/api/usage/events?${q({ limit: String(limit ?? 100), skip: String(skip ?? 0) })}`);
+      return {
+        now: nowLine(),
+        from: r.from,
+        to: r.to,
+        more: r.more,
+        events: r.events.map((e: any) => ({
+          at: localDateTime(e.at, tz) + `:${String(Math.floor(e.at / 1000) % 60).padStart(2, '0')}`,
+          person: users.find((u) => u.id === e.person)?.displayName,
+          ...(e.device && { device: e.device }),
+          app: e.app,
+          kind: e.kind,
+          name: e.name,
+          ...(e.screen && { screen: e.screen }),
+          ...(e.ms !== null && { seconds: Math.round(e.ms / 100) / 10 }),
+          ...(e.activeMs !== null && { active_seconds: Math.round(e.activeMs / 100) / 10 }),
+          ...(e.cont && { continued: true }),
+          ...(e.data && { details: e.data }),
+        })),
+      };
+    }),
+  );
+
   // ----- Messages -----
 
   const conversations = async (): Promise<{ id: number; name: string; with: string[]; unread: number; last: unknown }[]> => {
@@ -1895,7 +2052,13 @@ export function registerMcp(app: App, s: Services) {
       return c.json({ error: 'Not connected' }, 401, { 'www-authenticate': `Bearer resource_metadata="${resourceMetadataUrl(c)}"` });
     }
     // Stateless: a fresh server + transport per request, answering with plain JSON (no streams).
-    const server = buildServer(apiFor(app, c.req.header('authorization')!), r.user, s.tz);
+    const server = buildServer(apiFor(app, c.req.header('authorization')!), r.user, s.tz, (tool, at, failed) => {
+      try {
+        recordTool(s.db, r.user.id, r.credentialHash, tool, at, failed);
+      } catch (err) {
+        console.error('failed to record the use of a tool', err);
+      }
+    });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     try {

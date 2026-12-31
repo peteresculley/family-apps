@@ -168,10 +168,18 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 - `store.ts`: shared helpers (`HttpError`, `now`, `personIds`), accounts and tokens.
 - `admin.ts`: account administration and backups over `POST /api/admin/<command>` with the `ADMIN_TOKEN` secret, for
   `scripts/admin.mjs` (`npm run admin`; `--live` for the real site, settings in `worker/.admin.env`).
+- `usage.ts`: how the apps are used, to improve them; nothing of it is shown in the apps, only through MCP (`usage_summary`, `usage_counts`,
+  `usage_events`, also for the other person's use). `POST /api/usage` takes events from the pages (`web/shared/track.ts`, started in every
+  `main.tsx`), Messages' service worker and the Android side (`Usage.java`: watching the cameras as `full screen`/`floating window`/`screen off`, widget taps).
+  The server adds requests per hour (`countRequests`, before all routes), changes, refusals and MCP tools. New pages, dialogs (`role="dialog"`)
+  and buttons are recorded by themselves; use `track`/`startSpan` only for what a page can't show (like the cameras). **Never record what people write
+  or see**: a button's text only when it is wording in our code (`ownWords` in `web/shared/vite.ts`, collected at build time), ids left out of addresses.
+  Tracking must never throw or be waited for. Stretches of time are cut at each full hour (`cont`), and sent again as they grow (same `key`).
+  Kept for two years; not in `TABLES` (too big for a backup in memory).
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.
 - Tests: `worker/test/` (vitest in the Workers runtime; `harness.ts` has the fakes for everything on the internet), and
   `helper.node.test.ts`, which runs the real Buttons, home devices (against a fake Tapo bulb) and music helpers (with fake sound programs)
-  against a local copy. Family and Devices tests are in `family.test.ts`, Music's in `music.test.ts`, Meals' in `meals.test.ts`, notifications' in `push.test.ts`, Today's in `daily.test.ts`. Run with `npm test` from the root.
+  against a local copy. Family and Devices tests are in `family.test.ts`, Music's in `music.test.ts`, Meals' in `meals.test.ts`, notifications' in `push.test.ts`, Today's in `daily.test.ts`, usage in `usage.test.ts`. Run with `npm test` from the root.
 
 ### Old server (`server/`)
 Not used any more; it goes away once the move to Cloudflare has settled. Until then `recipeText.ts`, `sleepDays.ts`,
@@ -221,6 +229,7 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
 - `TodayWidget` (Today flavor only, via `@bool/today_widget`): home screen widget with the signed-in person's list for today,
   ticks shown but nothing to press; a tap opens the app. Asks `GET /api/daily/mine` every 15 min (JobScheduler), on leaving
   the app, and just after midnight (alarm). Its colours are resources, so it follows dark mode.
+- `Usage` (all flavors): records camera watching and widget taps for `worker/src/usage.ts`; what couldn't be sent waits in its preferences.
 - Location sharing (Family flavor only) is in `android/app/src/location/` (Java, its own manifest with the location
   permissions, Play services location, Firebase Messaging, WorkManager; added to the `family` source set in
   `build.gradle`, so the others have none of it; `MainActivity` registers `LocationPlugin` by name when it exists). `Tracker`:

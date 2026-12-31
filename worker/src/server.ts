@@ -8,6 +8,7 @@ import { fcmSender } from './fcm.js';
 import { Hub } from './hub.js';
 import { pruneOAuth, pruneSessions } from './store.js';
 import { pruneUnknownRoutes } from './unknownRoutes.js';
+import { pruneUsage } from './usage.js';
 
 export interface Env {
   FAMILY: DurableObjectNamespace<FamilyServer>;
@@ -122,6 +123,7 @@ export class FamilyServer extends DurableObject<Env> {
     pruneOAuth(this.db);
     pruneSessions(this.db);
     pruneUnknownRoutes(this.db, this.services.tz, t);
+    pruneUsage(this.db, t);
     this.db.setMeta('daily', today);
   }
 

@@ -364,6 +364,13 @@ refresh tokens rotate; a connection unused for 90 days expires. The tools (`work
 REST API as that person, so permissions and live updates work as in the apps. To try it locally, point
 `npx @modelcontextprotocol/inspector` at `http://localhost:8787/mcp`.
 
+### How the apps are used
+
+To improve the apps, they record how they are used: the time on each screen, taps, swipes, watching the cameras (also with the screen off), widgets,
+notifications, errors, and what assistants do. There is nothing to see in the apps; ask Claude or ChatGPT ("which screens do we use most?", "how long were
+the cameras on last week?"). Everyone with a sign-in is recorded, and both people's assistants see all of it. What you write or see isn't recorded: no messages,
+items, names or places, only the apps' own wording. It is kept for two years and isn't in the backups (`npm run admin -- backup`).
+
 ## Bots
 
 ```bash

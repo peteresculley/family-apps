@@ -168,7 +168,7 @@ public class TodayWidget extends AppWidgetProvider {
         }
 
         Intent open = new Intent(ctx, MainActivity.class).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(Usage.EXTRA_WIDGET, true);
         PendingIntent tap = PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         for (int id : ids(ctx)) {
             RemoteViews views = new RemoteViews(ctx.getPackageName(), R.layout.today_widget);

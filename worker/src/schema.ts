@@ -545,12 +545,47 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (dish_id, version)
   );
   `,
+  `
+  -- How the apps are used (usage.ts). usage_events: one thing that happened, or a stretch of time (ms). key is made where it happened.
+  -- usage_requests: requests per hour (epoch hours). No references to users, so that putting back a backup doesn't empty these.
+  CREATE TABLE usage_events (
+    key TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    device TEXT NOT NULL,
+    app TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    screen TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    ms INTEGER,
+    active_ms INTEGER,
+    cont INTEGER NOT NULL,
+    data TEXT
+  ) WITHOUT ROWID;
+  CREATE INDEX usage_events_at ON usage_events(at);
+  CREATE TABLE usage_devices (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    about TEXT NOT NULL,
+    first_at INTEGER NOT NULL,
+    last_at INTEGER NOT NULL
+  );
+  CREATE TABLE usage_requests (
+    hour INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    via TEXT NOT NULL,
+    route TEXT NOT NULL,
+    status INTEGER NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY (hour, user_id, via, route, status)
+  ) WITHOUT ROWID;
+  `,
 ];
 
 /**
  * Every table with data, each after the tables it refers to (the order to import in). Not location_latest: where
  * someone is stays out of backups. Nor sessions: a restored backup mustn't bring back devices that were signed out since
- * (push_subscriptions go with them).
+ * (push_subscriptions go with them). Nor the usage_ tables: they grow too big to go through memory at once.
  */
 export const TABLES = [
   'users', 'api_tokens', 'conversations', 'members', 'attachments', 'messages',

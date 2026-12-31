@@ -122,6 +122,8 @@ import androidx.media3.ui.PlayerView;
  * sleep's id and the text for a button at the bottom, which logs the wake-up. In picture-in-picture it is an
  * action of the window instead (a crying baby at the bottom left, once the window is tapped). Either way
  * the cameras are then silent, also with the screen off, until they are closed or opened again from the app.
+ *
+ * How long it is watched, and how (full screen, floating window, screen off), is recorded for Usage.
  */
 @OptIn(markerClass = UnstableApi.class)
 public class CameraPlayerActivity extends AppCompatActivity {
@@ -206,6 +208,9 @@ public class CameraPlayerActivity extends AppCompatActivity {
     };
     /** The screen is off: the streams play on, and the watchdogs follow the sound. */
     private boolean audioOnly;
+    /** The time watched in one way, and what that way is (watchedAs()); null while not playing. */
+    private Usage.Span watched;
+    private String watchedAs;
 
     private static class WakeUp {
         final long sleepId;
@@ -239,8 +244,14 @@ public class CameraPlayerActivity extends AppCompatActivity {
 
         LinearLayout row = new LinearLayout(this);
         int margin = (int) (16 * density);
-        if (pipSupported) row.addView(button(R.drawable.ic_camera_minimize, "Minimize", (v) -> minimize()), buttonParams(margin));
-        row.addView(button(R.drawable.ic_camera_close, "Close", (v) -> close()), buttonParams(margin));
+        if (pipSupported) row.addView(button(R.drawable.ic_camera_minimize, "Minimize", (v) -> {
+            did("Minimize");
+            minimize();
+        }), buttonParams(margin));
+        row.addView(button(R.drawable.ic_camera_close, "Close", (v) -> {
+            did("Close");
+            close();
+        }), buttonParams(margin));
         FrameLayout.LayoutParams rowParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
         rowParams.setMargins(0, margin, 0, 0);
         root.addView(row, rowParams);
@@ -275,6 +286,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
         root.addView(wakeButton, wakeParams);
         setContentView(root);
         setFeeds(getIntent());
+        if (savedInstanceState == null) did("Open");
         // For CameraAudioService's notification (Android 13+ hides it otherwise). Android stops asking once refused.
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, 1);
@@ -287,6 +299,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                did("Back");
                 close();
             }
         });
@@ -331,6 +344,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
         for (Feed f : feeds) {
             f.stop();
             f.clearCry();
+            f.endTrouble();
         }
         feeds.clear();
         stack.removeAllViews();
@@ -349,10 +363,15 @@ public class CameraPlayerActivity extends AppCompatActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (intent.getBooleanExtra(EXTRA_STOP, false)) {
+            did("Stop in the notification");
             close();
             return;
         }
-        if (hostsOf(intent).isEmpty()) return; // the notification: just back to the cameras
+        if (hostsOf(intent).isEmpty()) {
+            did("Tap on the notification");
+            return; // just back to the cameras
+        }
+        did("Open again");
         setIntent(intent);
         setMuted(false); // opened again from the app
         if (!hostsOf(intent).equals(currentHosts()) || !java.util.Objects.equals(intent.getStringExtra(EXTRA_TAPO_HASH), tapoHash)) setFeeds(intent);
@@ -395,6 +414,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
         if (!isFinishing() && !feeds.isEmpty() && power != null && !power.isInteractive()) {
             // The screen went off: keep listening. The players, the tick and the live updates keep going.
             audioOnly = true;
+            updateWatched();
             return;
         }
         stopPlaying();
@@ -418,8 +438,41 @@ public class CameraPlayerActivity extends AppCompatActivity {
     private void stopPlaying() {
         audioOnly = false;
         handler.removeCallbacks(tick);
-        for (Feed f : feeds) f.stop();
+        for (Feed f : feeds) {
+            f.stop();
+            f.endTrouble();
+        }
+        updateWatched();
         stopLive();
+    }
+
+    // ---------- how it is used (Usage) ----------
+
+    /** "full screen", "floating window", "screen off" (listening only), or null when nothing plays. */
+    private String watchedState() {
+        if (audioOnly) return "screen off";
+        if (!started || feeds.isEmpty()) return null;
+        return isInPictureInPictureMode() ? "floating window" : "full screen";
+    }
+
+    /** Begins a new stretch when the way it is watched changed. Called all the time (tick). */
+    private void updateWatched() {
+        String state = watchedState();
+        StringBuilder cameras = new StringBuilder();
+        for (Feed f : feeds) cameras.append(cameras.length() > 0 ? "+" : "").append(f.slot);
+        String as = state == null ? null : state + " " + cameras + " " + muted;
+        if (java.util.Objects.equals(as, watchedAs)) {
+            if (watched != null) watched.tick();
+            return;
+        }
+        if (watched != null) watched.end();
+        watchedAs = as;
+        watched = state == null ? null : new Usage.Span(this, "camera", state, Usage.data("cameras", cameras.toString(), "muted", muted), 0);
+    }
+
+    private void did(String what) {
+        String state = watchedState();
+        Usage.track(this, "camera_action", what, state == null ? "" : state, null);
     }
 
     // ---------- crying ----------
@@ -544,6 +597,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
      * the cameras are closed right after the tap.
      */
     private void logWokeUp() {
+        did("Woke up");
         setMuted(true); // whoever tapped is on their way to the child
         WakeUp w = wakeUp;
         String base = criesUrl;
@@ -626,7 +680,10 @@ public class CameraPlayerActivity extends AppCompatActivity {
         for (Feed f : feeds) f.resetZoom(false);
         showPipLayout(inPip);
         // Leaving picture-in-picture while stopped means the window's X was tapped (expanding keeps it started).
-        if (!inPip && getLifecycle().getCurrentState() == Lifecycle.State.CREATED) finishAndRemoveTask();
+        if (!inPip && getLifecycle().getCurrentState() == Lifecycle.State.CREATED) {
+            did("Close the floating window");
+            finishAndRemoveTask();
+        }
     }
 
     /** Ends it, without first going into picture-in-picture (which auto-enter could do as the window leaves). */
@@ -703,6 +760,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
     private void tick() {
         long now = SystemClock.elapsedRealtime();
         for (Feed f : feeds) f.tick(now);
+        updateWatched();
         updateAsleep();
         updateWakeButton();
         handler.postDelayed(tick, TICK_MS);
@@ -809,6 +867,9 @@ public class CameraPlayerActivity extends AppCompatActivity {
         /** The player's position at the last tick, for the watchdog while there is sound only. */
         private long lastPosition = -1;
         private float speed = 1;
+        /** When it was opened, and the stretch without a live picture (Usage). */
+        private long openedAt;
+        private Usage.Span trouble;
 
         Feed(String host, String name, int slot) {
             this.host = host;
@@ -868,6 +929,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
             pinch = new ScaleGestureDetector(ctx, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 @Override
                 public boolean onScaleBegin(ScaleGestureDetector d) {
+                    did("Pinch");
                     playerView.animate().cancel();
                     lastFocusX = d.getFocusX();
                     lastFocusY = d.getFocusY();
@@ -907,6 +969,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
 
                 @Override
                 public boolean onDoubleTap(MotionEvent e) {
+                    did(zoom > 1.01f ? "Zoom out" : "Zoom in");
                     if (zoom > 1.01f) {
                         resetZoom(true);
                     } else {
@@ -922,6 +985,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
                 // Tapping while it's not live reconnects straight away.
                 @Override
                 public boolean onSingleTapConfirmed(MotionEvent e) {
+                    did(alert.getVisibility() == View.VISIBLE ? "Tap to reconnect" : "Tap");
                     if (alert.getVisibility() != View.VISIBLE) return false;
                     attempts = 0;
                     restart();
@@ -1034,7 +1098,9 @@ public class CameraPlayerActivity extends AppCompatActivity {
         /** Starts from scratch, as when the camera is first opened. */
         void open() {
             stop();
-            lastPictureAt = SystemClock.elapsedRealtime();
+            endTrouble();
+            openedAt = SystemClock.elapsedRealtime();
+            lastPictureAt = openedAt;
             attempts = 0;
             start();
         }
@@ -1068,6 +1134,19 @@ public class CameraPlayerActivity extends AppCompatActivity {
             }
             if (player != null && errorAt == 0) catchUp();
             updateAlert(now);
+            updateTrouble(now);
+        }
+
+        private void updateTrouble(long now) {
+            boolean connecting = lastFrameAt < openedAt;
+            if (!connecting && now - lastPictureAt < STALE_MS) endTrouble();
+            else if (trouble != null) trouble.tick();
+            else trouble = new Usage.Span(CameraPlayerActivity.this, "camera_problem", connecting ? "connecting" : "not live", Usage.data("camera", slot), now - (connecting ? openedAt : lastPictureAt));
+        }
+
+        void endTrouble() {
+            if (trouble != null) trouble.end();
+            trouble = null;
         }
 
         /** The stream arrives as it comes and can't be paused: stay close to live by playing faster while behind. */

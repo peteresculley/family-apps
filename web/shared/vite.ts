@@ -1,6 +1,34 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+
+/**
+ * Every short text in the code of the app being built (the folder Vite runs in) and in web/shared, for track.ts: what is on a button may
+ * only be recorded when it is wording of ours, never when it is somebody's (a chat, an item, a name). Of `Edit ${name}` that is "Edit".
+ */
+export function ownWords() {
+  const words = new Set<string>();
+  const add = (s: string) => {
+    const w = s.replace(/&rsquo;/g, '’').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+    if (w.length > 1 && w.length <= 60 && /\p{L}/u.test(w) && !/^[./@#]|[{}<>=;]|=>|\\/.test(w)) words.add(w);
+  };
+  const read = (dir: string) => {
+    for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (f.isDirectory()) read(path.join(dir, f.name));
+      else if (f.name.endsWith('.tsx')) {
+        const code = fs.readFileSync(path.join(dir, f.name), 'utf8').replace(/^import .*$/gm, '').replace(/className=("[^"]*"|\{`[^`]*`\})/g, '');
+        for (const m of code.matchAll(/'((?:[^'\\\n]|\\.)*)'|"([^"\n]*)"/g)) add((m[1] ?? m[2]).replace(/\\'/g, "'"));
+        for (const m of code.matchAll(/`([^`]*)`/g)) m[1].split(/\$\{[^}]*\}/).forEach(add);
+        for (const m of code.matchAll(/[>}]([^<>{}`]+)(?=[<{])/g)) add(m[1]);
+      }
+    }
+  };
+  read(path.resolve('src'));
+  read(path.resolve('../shared'));
+  return { __OWN_WORDS__: JSON.stringify([...words]) };
+}
 
 /**
  * Vite + PWA config shared by the apps. They differ in name, colours, dev port and `base`, the
@@ -21,6 +49,7 @@ export function appConfig(o: {
 }) {
   return defineConfig({
     base: o.base,
+    define: ownWords(),
     plugins: [
       react(),
       VitePWA({

@@ -26,6 +26,7 @@ import { HttpError } from './store.js';
 import { registerTodoRoutes } from './todo.js';
 import { registerTodoRepeatRoutes } from './todoRepeats.js';
 import { recordUnknownRoute } from './unknownRoutes.js';
+import { countRequests, registerUsageRoutes } from './usage.js';
 import { registerUploadRoutes } from './uploads.js';
 import { registerWakeLightRoutes } from './wakeLight.js';
 
@@ -47,6 +48,7 @@ export function buildApp(s: Services) {
     return c.json({ error: 'Not found' }, 404);
   });
 
+  app.use('*', countRequests(s));
   app.get('/api/health', (c) => c.json({ ok: true }));
   registerSignInRoutes(app, s);
   registerRoutes(app, s);
@@ -67,6 +69,7 @@ export function buildApp(s: Services) {
   const buttons = registerButtonRoutes(app, s);
   const wakeLight = registerWakeLightRoutes(app, s, devices);
   registerUploadRoutes(app, s);
+  registerUsageRoutes(app, s);
   registerApkRoutes(app, s);
   registerAdminRoutes(app, s, buttons);
   // AI assistants (Claude, ChatGPT): OAuth sign-in, then tools at /mcp.

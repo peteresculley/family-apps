@@ -4,10 +4,22 @@
 const appWindows = async () =>
   (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((w) => new URL(w.url).pathname.startsWith('/c/'));
 
+/** How the notifications are used (web/shared/track.ts does this for the pages). Never in the way. */
+const track = (name) =>
+  fetch('/api/usage', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ app: 'messages', sentAt: Date.now(), events: [{ key: crypto.randomUUID(), kind: 'notification', name, at: Date.now() }] }),
+  }).catch(() => {});
+
 async function onPush({ conversationId, messageId, title, body }) {
   // Someone is looking at the app: it shows the message itself (src/store.ts).
   const visible = (await appWindows()).filter((w) => w.visibilityState === 'visible');
-  if (visible.length) return visible.forEach((w) => w.postMessage({ type: 'pushed', conversationId, messageId }));
+  if (visible.length) {
+    visible.forEach((w) => w.postMessage({ type: 'pushed', conversationId, messageId }));
+    return track('in the open app');
+  }
   // One notification per chat, with its last few messages.
   const tag = `chat-${conversationId}`;
   const [shown] = await self.registration.getNotifications({ tag });
@@ -19,6 +31,7 @@ async function onPush({ conversationId, messageId, title, body }) {
     icon: '/c/icon-192.png',
     data: { conversationId, lines },
   });
+  await track('shown');
 }
 
 async function onClick(notification) {
@@ -31,4 +44,5 @@ async function onClick(notification) {
 }
 
 self.addEventListener('push', (e) => e.waitUntil(onPush(e.data.json())));
-self.addEventListener('notificationclick', (e) => e.waitUntil(onClick(e.notification)));
+self.addEventListener('notificationclick', (e) => e.waitUntil(Promise.all([onClick(e.notification), track('tapped')])));
+self.addEventListener('notificationclose', (e) => e.waitUntil(track('dismissed')));

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { startSpan, track } from '../../../shared/track';
 import { formatDuration, formatTime, youngest } from '../analysis';
 import { connect, framesDecoded, viewer, type PlayOptions } from '../laptopPlayer';
 import { useStore, wokeUp } from '../store';
@@ -36,6 +37,25 @@ export function CameraView({ options }: { options: PlayOptions }) {
     if (document.fullscreenElement) void document.exitFullscreen();
     viewer.set({ open: null });
   };
+
+  // For how the apps are used: how long the cameras are watched, and how (as the Android player does).
+  const slots = cameras.map((c) => c.slot).join('+');
+  useEffect(() => {
+    const start = () =>
+      startSpan('camera', document.visibilityState !== 'visible' ? 'browser hidden' : document.fullscreenElement ? 'browser full screen' : 'browser window', { cameras: slots, muted });
+    let span = start();
+    const again = () => {
+      span.end();
+      span = start();
+    };
+    document.addEventListener('visibilitychange', again);
+    document.addEventListener('fullscreenchange', again);
+    return () => {
+      document.removeEventListener('visibilitychange', again);
+      document.removeEventListener('fullscreenchange', again);
+      span.end();
+    };
+  }, [slots, muted]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !document.fullscreenElement && viewer.set({ open: null });
@@ -77,6 +97,7 @@ export function CameraView({ options }: { options: PlayOptions }) {
       {cameras.map((c) => (
         <Feed
           key={`${c.slot}-${c.host}`}
+          slot={c.slot}
           host={c.host}
           tapoHash={options.tapoHash}
           name={cameras.length > 1 ? c.name : ''}
@@ -159,6 +180,7 @@ function WokeUpButton({ onPress }: { onPress: () => void }) {
 }
 
 function Feed({
+  slot,
   host,
   tapoHash,
   name,
@@ -166,6 +188,7 @@ function Feed({
   onAutoplayBlocked,
   cryAt,
 }: {
+  slot: number;
   host: string;
   tapoHash: string;
   name: string;
@@ -177,6 +200,12 @@ function Feed({
   const [live, setLive] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [, setTick] = useState(0);
+  const wasLive = useRef(false);
+  useEffect(() => {
+    if (live) return void (wasLive.current = true);
+    const span = startSpan('camera_problem', wasLive.current ? 'not live' : 'connecting', { camera: slot });
+    return () => span.end();
+  }, [live, slot]);
 
   useEffect(() => {
     const video = videoRef.current!;
@@ -306,6 +335,7 @@ function useZoom() {
     handlers: {
       onDoubleClick: (e: React.MouseEvent<HTMLElement>) => {
         const [px, py] = point(e);
+        track('camera_action', z.s > 1 ? 'Zoom out' : 'Zoom in');
         if (z.s > 1) setZ({ s: 1, x: 0, y: 0 });
         else zoomAt(e.currentTarget, DOUBLE_CLICK_ZOOM, px, py);
       },

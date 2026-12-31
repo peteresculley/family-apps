@@ -159,7 +159,7 @@ public class SleepWidget extends AppWidgetProvider {
         views.setViewVisibility(R.id.message, any ? View.GONE : View.VISIBLE);
         views.setTextViewText(R.id.message, message);
         Intent open = new Intent(ctx, MainActivity.class).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(Usage.EXTRA_WIDGET, true);
         views.setOnClickPendingIntent(android.R.id.background, PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         AppWidgetManager.getInstance(ctx).updateAppWidget(new ComponentName(ctx, SleepWidget.class), views);
     }

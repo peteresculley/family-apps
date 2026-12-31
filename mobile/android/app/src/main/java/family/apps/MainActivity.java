@@ -1,6 +1,7 @@
 package family.apps;
 
 import android.app.DownloadManager;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
@@ -31,6 +32,13 @@ public class MainActivity extends BridgeActivity {
         registerFlavorPlugin("family.apps.location.LocationPlugin");
         super.onCreate(savedInstanceState);
         getBridge().getWebView().setDownloadListener(this::download);
+        if (savedInstanceState == null) Usage.opened(this, getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        Usage.opened(this, intent);
     }
 
     @Override

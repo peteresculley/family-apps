@@ -388,6 +388,7 @@ export function deleteUser(db: DB, userId: number): string[] {
       if (delAtt.run(a.id, a.id).changes) files.push(a.path, ...(a.thumb_path ? [a.thumb_path] : []));
     }
     if (convIds.length) db.prepare(`DELETE FROM conversations WHERE id IN (${convIds.map(() => '?').join(',')})`).run(...convIds);
+    for (const t of ['usage_events', 'usage_devices', 'usage_requests']) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId);
     db.prepare('DELETE FROM users WHERE id = ?').run(userId);
     return files;
   })();
