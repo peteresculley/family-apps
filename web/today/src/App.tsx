@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { feedbackItem } from '../../shared/Feedback';
 import { Menu } from '../../shared/Menu';
 import { navigate, usePath } from '../../shared/router';
 import { CalendarPage } from './pages/Calendar';
@@ -34,7 +35,7 @@ export function App() {
         <h1>Today</h1>
         <span className="spacer" />
         {!connected && <span className="status">connecting…</span>}
-        <Menu items={[{ label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() }]} />
+        <Menu items={[feedbackItem, { label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() }]} />
       </header>
       <nav className="tabs">
         {TABS.map((t) => (

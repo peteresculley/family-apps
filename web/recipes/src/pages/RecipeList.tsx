@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { feedbackItem } from '../../../shared/Feedback';
 import { Menu } from '../../../shared/Menu';
 import { navigate } from '../../../shared/router';
 import type { Recipe } from '../api';
@@ -35,6 +36,7 @@ export function RecipeList() {
         <Menu
           items={[
             { label: 'New recipe', onClick: () => navigate('/r/new') },
+            feedbackItem,
             { label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() },
           ]}
         />

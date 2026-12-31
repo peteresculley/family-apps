@@ -1,3 +1,5 @@
+import { feedbackItem } from '../../../shared/Feedback';
+import { Menu } from '../../../shared/Menu';
 import { Avatar } from '../components/Avatar';
 import { NotificationBar } from '../components/NotificationBar';
 import { formatListTime, messageText } from '../format';
@@ -12,9 +14,7 @@ export function ChatList({ activeId }: { activeId: number | null }) {
       <header className="bar">
         <h1>Chats</h1>
         {!s.connected && <span className="status">connecting…</span>}
-        <button className="ghost" onClick={() => confirm('Sign out on this device?') && logout()}>
-          Sign out
-        </button>
+        <Menu items={[feedbackItem, { label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() }]} />
       </header>
       <NotificationBar />
       <ul>

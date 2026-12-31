@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { feedbackItem } from '../../shared/Feedback';
 import { Menu } from '../../shared/Menu';
 import { navigate, usePath } from '../../shared/router';
 import { ListView } from './pages/ListView';
@@ -40,7 +41,7 @@ export function App() {
           To-do
         </button>
         {!connected && <span className="status">connecting…</span>}
-        <Menu items={[{ label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() }]} />
+        <Menu items={[feedbackItem, { label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() }]} />
       </nav>
       {todo ? (
         <div className={`layout ${activeId ? 'has-active' : ''}`}>

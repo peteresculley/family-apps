@@ -11,6 +11,7 @@ import { relationshipLabel } from '../../server/src/relationships.js';
 import { addUp, averageByMeal, dailyAverage, MEAL_TIMES, mealTimeLabel, type MealItem, type MealTime, type MealTotal } from '../../server/src/nutrition.js';
 import { DAY_START_HOUR, dayStats, isNight, windowStart } from '../../server/src/sleepDays.js';
 import type { UserRow } from './store.js';
+import { IMPROVEMENT_STATES } from './improve.js';
 import { recordTool, USAGE_SPLITS } from './usage.js';
 
 // A remote MCP server (Streamable HTTP, stateless) at /mcp, so AI assistants like Claude and ChatGPT can
@@ -142,7 +143,7 @@ function buildServer(api: Api, me: UserRow, tz: string, used: (tool: string, at:
       jsonSchemaValidator: noElicitation,
       instructions:
         `Family apps for ${me.display_name}: Messages (family chat), To-do (the family shopping list, plus shared and ` +
-        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes), Family (the family members, the meals each of them ate with nutrition estimates, the catalog of dishes they have often, and the smart lights at home) and Today (each person's daily tasks: exercise, vitamins, habits; and a calendar of things to do on one day). How the apps themselves are used is tracked too (usage_summary). You act as ${me.display_name}. Times are local (${tz}); every result ` +
+        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes), Family (the family members, the meals each of them ate with nutrition estimates, the catalog of dishes they have often, and the smart lights at home) and Today (each person's daily tasks: exercise, vitamins, habits; and a calendar of things to do on one day). How the apps themselves are used is tracked too (usage_summary), and used to improve them every night (improvement_report; report_problem writes down what annoys them). You act as ${me.display_name}. Times are local (${tz}); every result ` +
         `includes "now". Lists, items, children and chats can be named instead of using ids.`,
     },
   );
@@ -1707,6 +1708,73 @@ function buildServer(api: Api, me: UserRow, tz: string, used: (tool: string, at:
           ...(e.data && { details: e.data }),
         })),
       };
+    }),
+  );
+
+  // ----- The apps improving themselves -----
+
+  const appName = z.enum(['home', 'messages', 'todo', 'sleep', 'recipes', 'buttons', 'family', 'today']);
+
+  server.registerTool(
+    'report_problem',
+    {
+      title: 'Report a problem with the apps',
+      description:
+        `Writes down something that annoys ${me.display_name} about the family apps themselves (hard to use, slow, broken, missing), for the nightly run in which Claude improves them. ` +
+        'Use it when they complain about an app or ask to have it changed. In their own words, with what they were doing and what they would like instead, if they said so. Don\'t make anything up.',
+      inputSchema: { text: z.string().min(1).max(4000), app: appName.optional().describe('Which app; recipes is EatWell') },
+      annotations: WRITE,
+    },
+    tool(async ({ text, app: about }: { text: string; app?: string }) => {
+      const { complaint } = await api('POST', '/api/complaints', { text, app: about });
+      return { reported: { id: complaint.id, text: complaint.text } };
+    }),
+  );
+
+  server.registerTool(
+    'improvement_report',
+    {
+      title: 'How the apps improve themselves',
+      description:
+        'What the nightly self-improvement of the family apps found and did: its summary of each night (how the apps were used), the changes it made or proposes, each with the evidence, what was predicted and what came of it, and ' +
+        'the complaints from everyone. It runs at 2:00 on a computer at home and decides about changes twice a week, the first time on 2027-01-08. It makes faults and small complaint fixes by itself; anything else is "proposed" and waits for ' +
+        'decide_improvement. No nights lately means that it didn\'t run.',
+      inputSchema: {
+        nights: z.number().int().min(0).max(30).optional().describe('How many nights, default 3'),
+        state: z.enum(IMPROVEMENT_STATES).optional().describe('Only improvements like this, e.g. proposed'),
+      },
+      annotations: READ,
+    },
+    tool(async ({ nights, state }: { nights?: number; state?: string }) => {
+      const [r, users] = await Promise.all([api('GET', '/api/improvements'), people()]);
+      const name = (id: number) => users.find((u) => u.id === id)?.displayName ?? `user ${id}`;
+      const given = (o: object) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v !== null && !(Array.isArray(v) && !v.length)));
+      return {
+        now: nowLine(),
+        last_night: r.nights[0]?.night ?? 'It never ran yet',
+        nights: r.nights.slice(0, nights ?? 3).map(({ at, ...n }: any) => given(n)),
+        improvements: r.improvements
+          .filter((i: any) => !state || i.state === state)
+          .slice(0, 50)
+          .map(({ createdAt, shippedAt, decidedAt, decidedBy, answers, ...i }: any) =>
+            given({ ...i, made: localDateTime(createdAt, tz), shipped: shippedAt && localDateTime(shippedAt, tz), decided_by: decidedBy && name(decidedBy), answers: answers.map((a: any) => `${name(a.person)}: ${a.better ? 'better' : 'not better'}`) }),
+          ),
+        complaints: r.complaints.slice(0, 50).map(({ at, person: who, text, ...x }: any) => given({ ...x, text: text ?? '(a recording that still has to be written down)', person: name(who), at: localDateTime(at, tz) })),
+      };
+    }),
+  );
+
+  server.registerTool(
+    'decide_improvement',
+    {
+      title: 'Decide about a proposed improvement',
+      description: 'Approves or turns down a proposed improvement of the apps (ids from improvement_report). Approved ones are built in one of the next nights. Only when the person clearly said so about this proposal.',
+      inputSchema: { id: z.number().int(), approve: z.boolean(), note: z.string().max(1000).optional().describe('Their reason or wishes; the improver learns from it') },
+      annotations: WRITE,
+    },
+    tool(async ({ id, ...a }: { id: number; approve: boolean; note?: string }) => {
+      const { improvement: i } = await api('POST', `/api/improvements/${id}/decide`, a);
+      return { id: i.id, title: i.title, state: i.state };
     }),
   );
 

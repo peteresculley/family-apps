@@ -12,6 +12,7 @@ import type { AppEnv, Services } from './http.js';
 import { Hub } from './hub.js';
 import { registerLocationRoutes } from './location.js';
 import { registerDishRoutes } from './dishes.js';
+import { registerImproveRoutes } from './improve.js';
 import { registerMealRoutes } from './meals.js';
 import { registerMcp } from './mcp.js';
 import { registerMusicRoutes } from './music.js';
@@ -70,6 +71,7 @@ export function buildApp(s: Services) {
   const wakeLight = registerWakeLightRoutes(app, s, devices);
   registerUploadRoutes(app, s);
   registerUsageRoutes(app, s);
+  registerImproveRoutes(app, s);
   registerApkRoutes(app, s);
   registerAdminRoutes(app, s, buttons);
   // AI assistants (Claude, ChatGPT): OAuth sign-in, then tools at /mcp.

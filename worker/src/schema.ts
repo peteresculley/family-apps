@@ -580,6 +580,59 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (hour, user_id, via, route, status)
   ) WITHOUT ROWID;
   `,
+  `
+  -- The apps improving themselves (improve.ts). text is NULL while the recording (a file in R2) waits to be written down.
+  -- improvement_id: what is done about it. follows_id: the improvement it was a "no, not better" to.
+  CREATE TABLE improvements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    app TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    state TEXT NOT NULL,
+    title TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    prediction TEXT NOT NULL,
+    guard TEXT NOT NULL,
+    question TEXT NOT NULL,
+    check_on TEXT,
+    commit_id TEXT,
+    result TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    shipped_at INTEGER,
+    decided_at INTEGER,
+    decided_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+  );
+  CREATE TABLE complaints (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    app TEXT NOT NULL,
+    screen TEXT NOT NULL,
+    via TEXT NOT NULL,
+    text TEXT,
+    recording TEXT,
+    tries INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    note TEXT NOT NULL,
+    improvement_id INTEGER REFERENCES improvements(id) ON DELETE SET NULL,
+    follows_id INTEGER REFERENCES improvements(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE improvement_answers (
+    improvement_id INTEGER NOT NULL REFERENCES improvements(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    answer TEXT,
+    asked INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (improvement_id, user_id)
+  );
+  CREATE TABLE improvement_nights (
+    night TEXT PRIMARY KEY,
+    summary TEXT NOT NULL,
+    decided INTEGER NOT NULL,
+    log TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+  `,
 ];
 
 /**
@@ -598,4 +651,5 @@ export const TABLES = [
   'dishes', 'dish_versions', 'meals',
   'location_people',
   'music_players',
+  'improvements', 'complaints', 'improvement_answers', 'improvement_nights',
 ];

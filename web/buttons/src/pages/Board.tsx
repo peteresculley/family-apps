@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { feedbackItem } from '../../../shared/Feedback';
 import { Menu } from '../../../shared/Menu';
 import { navigate } from '../../../shared/router';
 import type { Button } from '../api';
@@ -33,6 +34,7 @@ export function Board() {
         <Menu
           items={[
             { label: 'Computers', onClick: () => navigate('/b/computers') },
+            feedbackItem,
             { label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() },
           ]}
         />

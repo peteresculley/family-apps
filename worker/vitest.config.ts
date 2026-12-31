@@ -16,6 +16,7 @@ export default defineConfig({
       {
         plugins: [
           cloudflareTest({
+            remoteBindings: false, // or the AI binding signs in to Cloudflare
             wrangler: { configPath: './wrangler.jsonc' },
             miniflare: { bindings: { ACCESS_TEAM: 'test-team', ACCESS_AUD: 'test-aud', ADMIN_TOKEN: 'test-admin', TZ: 'Europe/Berlin', DEV_AUTH_EMAIL: '', FCM_SERVICE_ACCOUNT } },
           }),

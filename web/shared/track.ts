@@ -180,7 +180,7 @@ export const trackOffline = (method: string, url: string) =>
 
 const anonymous = (url: string) => url.split(/[?#]/)[0].replace(/\d+/g, ':id');
 let openDialog: string | null = null;
-const where = () => anonymous(location.pathname) + (openDialog ? ` › ${openDialog}` : '');
+export const where = () => anonymous(location.pathname) + (openDialog ? ` › ${openDialog}` : '');
 
 const words = new Set(__OWN_WORDS__);
 /** The longest first: "Delete version" before "Delete". Two letters say nothing. */

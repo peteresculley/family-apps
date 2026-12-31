@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ApiError, authApi, goToLogin, request, signOut, type User } from '../../shared/api';
+import { feedbackItem } from '../../shared/Feedback';
 import { isNativeApp } from '../../shared/native';
 
 const APPS = [
@@ -62,6 +63,9 @@ export function Home() {
       <p className="tip">Open an app, then use your browser's “Install app” or “Add to Home screen” to put it on your phone.</p>
       {!isNativeApp && <AndroidApps />}
       <Connections />
+      <button className="ghost" onClick={feedbackItem.onClick}>
+        {feedbackItem.label}
+      </button>
       <div className="sign-out">
         <button className="ghost" onClick={() => confirm('Sign out on this device?') && signOut()}>
           Sign out

@@ -1,9 +1,10 @@
 import type { MiddlewareHandler } from 'hono';
 import { routePath } from 'hono/route';
-import { requireHuman, requirePerson } from './auth.js';
+import { requireHuman } from './auth.js';
 import { parseDate } from './daily.js';
 import type { DB } from './db.js';
 import { readBody, type App, type AppEnv, type Services } from './http.js';
+import { orImprover } from './improve.js';
 import { HttpError, now } from './store.js';
 import { fromLocal, localDate, localParts } from '../../server/src/localTime.js';
 
@@ -28,6 +29,7 @@ const OLDEST = 30 * DAY;
 const APP_OF: Record<string, string> = {
   conversations: 'messages', messages: 'messages', uploads: 'messages', push: 'messages',
   shopping: 'todo', todo: 'todo', sleep: 'sleep', recipes: 'recipes', buttons: 'buttons', daily: 'today',
+  complaints: 'improve', improvements: 'improve',
   family: 'family', devices: 'family', location: 'family', meals: 'family', dishes: 'family', music: 'family',
 };
 
@@ -162,7 +164,7 @@ export function registerUsageRoutes(app: App, s: Services) {
   }
 
   // Counted and added up, split by any of USAGE_SPLITS.
-  app.get('/api/usage', requirePerson(s), (c) => {
+  app.get('/api/usage', orImprover(s), (c) => {
     const f = filter((n) => c.req.query(n));
     const by = [...new Set((c.req.query('by') ?? 'app').split(',').filter(Boolean))];
     const odd = by.find((x) => !USAGE_SPLITS.includes(x));
@@ -196,7 +198,7 @@ export function registerUsageRoutes(app: App, s: Services) {
   });
 
   // One by one, the newest first.
-  app.get('/api/usage/events', requirePerson(s), (c) => {
+  app.get('/api/usage/events', orImprover(s), (c) => {
     const f = filter((n) => c.req.query(n));
     const limit = Math.min(Math.max(Math.floor(Number(c.req.query('limit') ?? 100)) || 100, 1), 500);
     const skip = Math.max(Math.floor(Number(c.req.query('skip') ?? 0)) || 0, 0);
@@ -213,11 +215,11 @@ export function registerUsageRoutes(app: App, s: Services) {
     });
   });
 
-  app.get('/api/usage/devices', requirePerson(s), (c) =>
+  app.get('/api/usage/devices', orImprover(s), (c) =>
     c.json({ devices: (db.prepare('SELECT * FROM usage_devices ORDER BY last_at DESC').all() as any[]).map((d) => ({ id: d.id, person: d.user_id, about: d.about, firstAt: d.first_at, lastAt: d.last_at })) }),
   );
 
-  app.get('/api/usage/requests', requirePerson(s), (c) => {
+  app.get('/api/usage/requests', orImprover(s), (c) => {
     const f = filter((n) => (n === 'from' || n === 'to' ? c.req.query(n) : undefined));
     const requests = db
       .prepare(

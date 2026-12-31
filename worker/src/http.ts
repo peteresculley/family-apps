@@ -4,6 +4,7 @@ import type { AuthMethod } from './auth.js';
 import type { DB } from './db.js';
 import type { Fcm } from './fcm.js';
 import type { Hub } from './hub.js';
+import type { Transcribe } from './improve.js';
 import { HttpError, type UserRow } from './store.js';
 
 export type AppEnv = { Variables: { user: UserRow; authMethod: AuthMethod } };
@@ -24,6 +25,8 @@ export interface Services {
   adminToken: string | null;
   /** Pushes to the Family app's phones; null without the FCM_SERVICE_ACCOUNT secret. */
   fcm: Fcm | null;
+  /** Speech to text (Workers AI). */
+  transcribe: Transcribe;
   ctx: DurableObjectState;
 }
 

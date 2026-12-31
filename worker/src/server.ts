@@ -6,6 +6,7 @@ import { fromLocal, localDate, localParts } from '../../server/src/localTime.js'
 import type { Services } from './http.js';
 import { fcmSender } from './fcm.js';
 import { Hub } from './hub.js';
+import { transcriber } from './improve.js';
 import { pruneOAuth, pruneSessions } from './store.js';
 import { pruneUnknownRoutes } from './unknownRoutes.js';
 import { pruneUsage } from './usage.js';
@@ -14,6 +15,8 @@ export interface Env {
   FAMILY: DurableObjectNamespace<FamilyServer>;
   FILES: R2Bucket;
   ASSETS: Fetcher;
+  /** Workers AI, for writing down spoken complaints (improve.ts). Always Cloudflare's, also when developing; missing in the tests. */
+  AI?: Ai;
   /** IANA name, e.g. Europe/Berlin. */
   TZ: string;
   /** The Zero Trust team name, and the audience tag of the Access application that guards /login and /oauth/authorize. */
@@ -51,6 +54,7 @@ export class FamilyServer extends DurableObject<Env> {
       devEmail: env.DEV_AUTH_EMAIL || null,
       adminToken: env.ADMIN_TOKEN || null,
       fcm: fcmSender(env.FCM_SERVICE_ACCOUNT),
+      transcribe: transcriber(env.AI),
       ctx,
     };
     this.parts = buildApp(this.services);

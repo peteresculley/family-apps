@@ -176,10 +176,16 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   or see**: a button's text only when it is wording in our code (`ownWords` in `web/shared/vite.ts`, collected at build time), ids left out of addresses.
   Tracking must never throw or be waited for. Stretches of time are cut at each full hour (`cont`), and sent again as they grow (same `key`).
   Kept for two years; not in `TABLES` (too big for a backup in memory).
+- `improve.ts`: the apps improving themselves (the nightly run is `laptop-improve/`, below). `complaints`: what annoys people, from "Something annoying?" in
+  every app's menu (`web/shared/Feedback.tsx`), by voice or typed, or from MCP `report_problem`. Speech is written down at once by Workers AI (`s.transcribe`, Whisper;
+  the `AI` binding is always Cloudflare's, so the tests replace it) and the recording is not kept; only when that fails it waits in R2 `complaints/` for the
+  nightly run. `improvements`: every change made or proposed, with evidence, prediction and what came of it; `improvement_answers`: "Better?", asked
+  of whoever complained, 12 h after shipping, at most one a day. `improvement_nights`: a summary per night. The run has its own token (`pmn_…`, hash in `_meta`),
+  valid for `/api/improve/*` and for reading usage and improvements (`orImprover`), nothing else. Only people approve proposals. MCP: `improvement_report`, `decide_improvement`.
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.
 - Tests: `worker/test/` (vitest in the Workers runtime; `harness.ts` has the fakes for everything on the internet), and
   `helper.node.test.ts`, which runs the real Buttons, home devices (against a fake Tapo bulb) and music helpers (with fake sound programs)
-  against a local copy. Family and Devices tests are in `family.test.ts`, Music's in `music.test.ts`, Meals' in `meals.test.ts`, notifications' in `push.test.ts`, Today's in `daily.test.ts`, usage in `usage.test.ts`. Run with `npm test` from the root.
+  against a local copy. Family and Devices tests are in `family.test.ts`, Music's in `music.test.ts`, Meals' in `meals.test.ts`, notifications' in `push.test.ts`, Today's in `daily.test.ts`, usage in `usage.test.ts`, improvements in `improve.test.ts` and the nightly run's limits in `improve.node.test.ts`. Run with `npm test` from the root.
 
 ### Old server (`server/`)
 Not used any more; it goes away once the move to Cloudflare has settled. Until then `recipeText.ts`, `sleepDays.ts`,
@@ -250,6 +256,18 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
   uses whichever exists. `pages/CameraView.tsx` copies `CameraPlayerActivity` (NOT LIVE watchdog, reconnects, crying
   sign, woke-up button); keep the two in step. The browser only looks for the relay after it was found once (⋮ → Cameras on this
   computer), so nobody else gets a local-network permission prompt.
+
+### The nightly run (`laptop-improve/`, not an npm workspace)
+- Part of the app, though it runs on one computer at home: a crontab line at 2:00 (`npm run improve -- install`), from its own checkout in
+  `~/.local/share/family-apps-improve/repo`, which it sets to `origin/main` each time. So **`main` can have commits from the night**: pull before working.
+- `run.mjs`: every night a summary of the usage; on Tuesdays and Fridays (first 2027-01-08) it also checks earlier changes against their predictions (keep/undo), and
+  decides. Claude runs with `--restricted`: it reads that night's data and reads or edits files, no commands, no internet, no MCP. The program does the rest: `rules.mjs`,
+  type checks, all tests, a review by a second Claude, then push, `deploy/deploy.sh`, and putting the old version back if the site doesn't answer.
+- `rules.mjs` is what may ship without a person, agreed with the owner: only faults and small complaint fixes; everything else is a proposal a person approves.
+  Never sign-in, deleting data, the schema, location, cameras, helpers, `mcp.ts`, usage tracking, `mobile/` or itself. **Don't widen this unless the owner asks.** A new app or
+  route file must be added to `ALLOWED` to be included.
+- `prompts.mjs`: what Claude is asked. Commits it makes end with `Improvement #<id>`.
+- Try changes with `npm run improve -- run --dry` (`--decide` for a decision night): nothing is recorded, pushed or deployed.
 
 ## Commands
 - **Node 22 is required** (`.nvmrc`). A SessionStart hook (`.claude/hooks/use-nvmrc-node.sh`) puts it on

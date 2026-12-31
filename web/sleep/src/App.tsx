@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { feedbackItem } from '../../shared/Feedback';
 import { Menu } from '../../shared/Menu';
 import { navigate, usePath } from '../../shared/router';
 import { formatAge } from './analysis';
@@ -101,6 +102,7 @@ function Main() {
             { label: 'Children (Family app)', onClick: () => location.assign(FAMILY) },
             { label: 'Crying alerts', onClick: () => setDialog('cries') },
             ...(isNativeApp ? [] : [{ label: 'Cameras on this computer', onClick: () => setDialog('laptop') }]),
+            feedbackItem,
             { label: 'Sign out', onClick: () => confirm('Sign out on this device?') && logout() },
           ]}
         />

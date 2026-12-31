@@ -34,6 +34,7 @@ const USAGE = `npm run admin -- [--live] <command>
 
   tapo-hash [password]               the Tapo account's password the cameras are played with (asked if not
                                      given; only its SHA-256 is sent); "none" removes it
+  improver-token                     a new key for laptop-improve/ (`npm run improve -- install` does this itself)
   unknown-routes [days]              requests that matched nothing
   counts                             rows per table
   backup <file.json>                 save the whole database (not the files in R2); holds secrets, keep it safe
@@ -185,6 +186,9 @@ switch (command) {
     console.table(r.people.map((p) => ({ ...p, phoneUsedAt: when(p.phoneUsedAt) })));
     break;
   }
+  case 'improver-token':
+    console.log((await call('improver-token')).token);
+    break;
   case 'unknown-routes':
     console.table((await call('unknown-routes', { days: rest[0] })).routes);
     break;

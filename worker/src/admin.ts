@@ -25,6 +25,7 @@ import {
 } from './store.js';
 import { listUnknownRoutes } from './unknownRoutes.js';
 import { hostOfRtsp, setTapoHash, tapoHash } from './devices.js';
+import { newImproverToken } from './improve.js';
 import { locationAdmin } from './location.js';
 
 // Account administration, for scripts/admin.mjs (`npm run admin`) with the ADMIN_TOKEN secret. One POST per command,
@@ -137,6 +138,8 @@ export function registerAdminRoutes(app: App, s: Services, buttons: ButtonsApi) 
     location: () => ({ people: locationAdmin.list(db) }),
     'location-allow': (a) => (locationAdmin.allow(db, need(a).id), { people: locationAdmin.list(db) }),
     'location-remove': (a) => ({ removed: locationAdmin.remove(db, need(a).id), people: locationAdmin.list(db) }),
+    /** The key of the computer that improves the apps (laptop-improve/); a new one replaces the old. */
+    'improver-token': () => ({ token: newImproverToken(db) }),
     'unknown-routes': (a) => ({ routes: listUnknownRoutes(db, Number(a.days) || 7, s.tz) }),
     /** Rows per table, to compare with where an import came from. */
     counts: () => Object.fromEntries(TABLES.map((t) => [t, (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n])),

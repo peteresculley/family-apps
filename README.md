@@ -371,6 +371,24 @@ notifications, errors, and what assistants do. There is nothing to see in the ap
 the cameras on last week?"). Everyone with a sign-in is recorded, and both people's assistants see all of it. What you write or see isn't recorded: no messages,
 items, names or places, only the apps' own wording. It is kept for two years and isn't in the backups (`npm run admin -- backup`).
 
+### The apps improve themselves
+
+- **Complain in any app**: ⋮ → *Something annoying?*, tap the microphone and say it, in any language (or type it, or tell Claude or ChatGPT). It is written down right away and the recording isn't kept.
+- **Every night at 2:00** a computer at home has Claude summarise how the apps were used. **On Tuesdays and Fridays** (from 8 January 2027) it also decides whether to change something.
+- **By itself** it only makes small fixes: things that are broken, and small things someone complained about. They are tested, checked by a second Claude and deployed; if the site doesn't
+  answer afterwards, the old version goes back. Anything else it only proposes. Sign-in, deleting data, location, cameras and the Android apps are out of its reach.
+- Some time after a fix, whoever complained is asked **"Better?"** in the app. After about two weeks each change is compared with what was expected of it, and kept or undone.
+- **To see how it is going**, ask Claude or ChatGPT: "how are the apps improving?", "which proposals are waiting?", "yes to number 12".
+
+Set it up on one computer that is on at night (Linux or macOS, with cron), from the repo root. It needs Claude Code signed in, `git push` without a password, Wrangler signed in
+and `worker/.admin.env`:
+
+```
+npm run improve -- install      # or: status, run, uninstall
+```
+
+Transcribing uses Workers AI, whose free daily allowance is some 200 minutes of speech.
+
 ## Bots
 
 ```bash
@@ -410,6 +428,7 @@ laptop-cameras/  camera relay (go2rtc) so a computer's browser can watch the cam
 laptop-buttons/  the helper that runs a computer's scripts for the Buttons app: npm run buttons
 laptop-iot/      the helper that watches and controls the home's smart lights for the Family app: npm run iot
 laptop-music/    the helper that plays a computer's songs for the Family app: npm run music
+laptop-improve/  the nightly run in which Claude improves the apps: npm run improve
 deploy/   deploy script (the rest belongs to the old server)
 examples/ echo bot
 ```

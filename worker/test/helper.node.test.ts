@@ -24,7 +24,7 @@ async function freePort() {
 async function startSite(port: number) {
   const wrangler = path.join(root, '../node_modules/wrangler/bin/wrangler.js');
   const vars = { DEV_AUTH_EMAIL: 'ann@family.test', ADMIN_TOKEN: 'test-admin' };
-  const args = ['dev', '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', '0', '--persist-to', path.join(dir, 'state')];
+  const args = ['dev', '--local', '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', '0', '--persist-to', path.join(dir, 'state')];
   const child: ChildProcess = spawn(process.execPath, [wrangler, ...args, ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])], {
     cwd: root,
     env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' },
