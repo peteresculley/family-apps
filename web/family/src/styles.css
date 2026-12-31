@@ -196,6 +196,17 @@ details.meal { margin-top: 12px; }
 .day-head h3 { margin: 0; font-size: 1rem; }
 details.meal > summary { cursor: pointer; list-style: none; }
 details.meal > summary::-webkit-details-marker { display: none; }
+.catalog-search { width: 100%; margin: 10px 0; }
+.dish-kcal { margin-left: auto; white-space: nowrap; font-weight: 600; }
+.dish-name { margin: 6px 2px 4px; font-size: 1.3rem; overflow-wrap: anywhere; }
+.dish-line { margin: 0 2px 10px; }
+.dish-portion { margin: 0; color: var(--muted); }
+.dish-used { display: block; margin-top: 10px; }
+.dish-text { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dish-link { padding: 0; font: inherit; color: var(--accent); text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.dish-numbers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.dish-numbers label { min-width: 0; justify-content: flex-end; }
+.dish-numbers input { width: 100%; min-width: 0; padding: 8px; }
 
 .meals-page { --protein: #257de0; --carbs: #f47230; --fat: #00b894; }
 @media (prefers-color-scheme: dark) { .meals-page { --protein: #338ced; --carbs: #e76624; --fat: #00a888; } }

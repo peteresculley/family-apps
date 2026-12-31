@@ -11,6 +11,7 @@ import { registerFamilyRoutes } from './family.js';
 import type { AppEnv, Services } from './http.js';
 import { Hub } from './hub.js';
 import { registerLocationRoutes } from './location.js';
+import { registerDishRoutes } from './dishes.js';
 import { registerMealRoutes } from './meals.js';
 import { registerMcp } from './mcp.js';
 import { registerMusicRoutes } from './music.js';
@@ -60,6 +61,7 @@ export function buildApp(s: Services) {
   registerRecipeRoutes(app, s);
   registerDailyRoutes(app, s);
   registerMealRoutes(app, s);
+  registerDishRoutes(app, s);
   registerLocationRoutes(app, s);
   const music = registerMusicRoutes(app, s);
   const buttons = registerButtonRoutes(app, s);

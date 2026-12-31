@@ -522,6 +522,29 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX meals_date ON meals(date);
   `,
+  `
+  -- The catalog of meals (dishes.ts): dishes we have again and again. aliases is a JSON list of other names, items a JSON list of
+  -- MealItem for one portion. In meals.items a dish is {dish, version, portions, amount}. removed_at: only old meals still have it.
+  CREATE TABLE dishes (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    aliases TEXT NOT NULL,
+    notes TEXT NOT NULL,
+    removed_at INTEGER,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE dish_versions (
+    dish_id INTEGER NOT NULL REFERENCES dishes(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    since TEXT,
+    change TEXT NOT NULL,
+    portion TEXT NOT NULL,
+    items TEXT NOT NULL,
+    PRIMARY KEY (dish_id, version)
+  );
+  `,
 ];
 
 /**
@@ -537,7 +560,7 @@ export const TABLES = [
   'oauth_clients', 'oauth_codes', 'oauth_grants', 'oauth_tokens',
   'recipes', 'recipe_versions',
   'daily_items', 'daily_checks', 'daily_events',
-  'meals',
+  'dishes', 'dish_versions', 'meals',
   'location_people',
   'music_players',
 ];

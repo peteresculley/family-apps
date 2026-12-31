@@ -1,6 +1,6 @@
 import { authApi, request } from '../../shared/api';
 import type { LightStateLike } from '../../../server/src/lightText';
-import type { MealItem, MealTime, MealTotal } from '../../../server/src/nutrition';
+import type { MealItem, MealTime, MealTotal, Nutrition } from '../../../server/src/nutrition';
 import type { Relationship } from '../../../server/src/relationships';
 
 export type { Relationship };
@@ -148,6 +148,43 @@ export interface MealList {
   meals: Meal[];
 }
 
+export interface DishVersion {
+  version: number;
+  /** The first local date it was made this way; null: from the start. */
+  since: string | null;
+  change: string;
+  portion: string;
+  /** What is in one portion. */
+  items: MealItem[];
+  nutrition: Nutrition;
+  times: number;
+  lastDate: string | null;
+}
+
+/** A dish in the catalog (worker/src/dishes.ts). */
+export interface Dish {
+  id: number;
+  name: string;
+  aliases: string[];
+  notes: string;
+  /** No longer in the catalog, but still in old meals. */
+  removed: boolean;
+  /** The newest first; that is how we make it now. */
+  versions: DishVersion[];
+  times: number;
+  lastDate: string | null;
+}
+
+interface DishAbout {
+  name: string;
+  aliases: string[];
+  notes: string;
+}
+interface DishContent {
+  portion: string;
+  items: MealItem[];
+}
+
 export type PlayerCommand =
   | { action: 'play'; song: string; queue: string[] }
   | { action: 'pause' | 'resume' | 'refresh' }
@@ -191,6 +228,14 @@ export const api = {
   meals: (q: { from?: string; to?: string; member?: number }) => request<MealList>('GET', `/api/meals${query(q)}`),
   mealTotals: (q: { from: string; to?: string; member?: number }) =>
     request<{ today: string; from: string; to: string; totals: MealTotal[] }>('GET', `/api/meals/totals${query(q)}`),
+  dishes: () => request<{ dishes: Dish[] }>('GET', '/api/dishes'),
+  dish: (id: number) => request<{ dish: Dish }>('GET', `/api/dishes/${id}`),
+  addDish: (d: DishAbout & DishContent) => request<{ dish: Dish }>('POST', '/api/dishes', d),
+  /** Counts for every meal that had this version. */
+  correctDish: (id: number, d: DishAbout & DishContent & { version: number }) => request<{ dish: Dish }>('PATCH', `/api/dishes/${id}`, d),
+  newDishVersion: (id: number, d: DishContent & { change: string }) => request<{ dish: Dish }>('POST', `/api/dishes/${id}/versions`, d),
+  removeDish: (id: number) => request('DELETE', `/api/dishes/${id}`),
+  removeDishVersion: (id: number, version: number) => request('DELETE', `/api/dishes/${id}/versions/${version}`),
   location: () => request<LocationView>('GET', '/api/location'),
   pauseLocation: (paused: boolean) => request<{ people: PersonLocation[] }>('POST', '/api/location/pause', { paused }),
   refreshLocation: () => request<{ asked: number }>('POST', '/api/location/refresh'),

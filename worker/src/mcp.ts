@@ -141,7 +141,7 @@ function buildServer(api: Api, me: UserRow, tz: string) {
       jsonSchemaValidator: noElicitation,
       instructions:
         `Family apps for ${me.display_name}: Messages (family chat), To-do (the family shopping list, plus shared and ` +
-        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes), Family (the family members, the meals each of them ate with nutrition estimates, and the smart lights at home) and Today (each person's daily tasks: exercise, vitamins, habits; and a calendar of things to do on one day). You act as ${me.display_name}. Times are local (${tz}); every result ` +
+        `personal to-do lists), Sleep (the children's sleep log), EatWell (the family recipes), Family (the family members, the meals each of them ate with nutrition estimates, the catalog of dishes they have often, and the smart lights at home) and Today (each person's daily tasks: exercise, vitamins, habits; and a calendar of things to do on one day). You act as ${me.display_name}. Times are local (${tz}); every result ` +
         `includes "now". Lists, items, children and chats can be named instead of using ids.`,
     },
   );
@@ -1195,7 +1195,11 @@ function buildServer(api: Api, me: UserRow, tz: string) {
       meal: g[0].meal as MealTime,
       description: g[0].description as string,
       eaten_by: g.map((m) => ({ person: members.find((x) => x.id === m.memberId)?.name ?? '?', meal_id: m.id as number })),
-      items: g[0].items as MealItem[],
+      // Apart, as add_meals and update_meals take them.
+      ...(g[0].items.some((i: MealItem) => i.dish) && {
+        dishes: (g[0].items as MealItem[]).flatMap(({ dish, name, ...i }) => (dish ? [{ dish: name, dish_id: dish.id, version: dish.version, portions: dish.portions, ...i }] : [])),
+      }),
+      items: (g[0].items as MealItem[]).filter((i) => !i.dish),
       total_each: addUp(g[0].items),
     }));
   }
@@ -1232,7 +1236,27 @@ function buildServer(api: Api, me: UserRow, tz: string) {
   });
   const mealTime = z.enum(MEAL_TIMES.map((m) => m.key) as [MealTime, ...MealTime[]]);
   const MEAL_TIME_HELP = 'breakfast, lunch or dinner, by the time of day. snack or late_snack (late at night) only if the person says it was a snack';
-  const ITEMS_HELP = 'Every food in it as its own item (rice, chicken, sauce, oil…), with your best estimates for the amount one person had';
+  const ITEMS_HELP = 'Every food that is not from the catalog as its own item (rice, chicken, sauce, oil…), with your best estimates for the amount one person had';
+  type DishIn = { dish: string; portions?: number; amount?: string; version?: number };
+  const mealDish = () => z.object({
+    dish: z.string().min(1).describe('Its name in the catalog, or its id'),
+    portions: z.number().min(0.01).max(50).optional().describe("How many of the dish's portions one person had, default 1; a third of a plate is 0.333 when a portion is a plate"),
+    amount: z.string().max(60).optional().describe('The same in the person\'s words, e.g. "a third of a plate"'),
+    version: z.number().int().optional().describe('Leave out for the way we made it on that date'),
+  });
+  const DISHES_HELP = 'What came from the catalog (list_dishes). Only linked here: later corrections of the dish count for this meal too';
+  /** By name among those in the catalog; by id also one that is only in old meals. */
+  async function findDish(q: string): Promise<any> {
+    if (/^\d+$/.test(q.trim())) return (await api('GET', `/api/dishes/${q.trim()}`)).dish;
+    return pick((await api('GET', '/api/dishes')).dishes as any[], q, (d) => d.id, (d) => [d.name, ...d.aliases], 'dish in the catalog');
+  }
+  /** Dishes and foods as the API takes them, in one list; undefined when neither was given. */
+  async function itemsIn(dishes: DishIn[] | undefined, items: ItemIn[] | undefined) {
+    if (!dishes && !items) return undefined;
+    const linked = [];
+    for (const { dish, ...d } of dishes ?? []) linked.push({ ...d, dishId: (await findDish(dish)).id as number });
+    return [...linked, ...(items ?? [])];
+  }
 
   server.registerTool(
     'list_meals',
@@ -1266,7 +1290,9 @@ function buildServer(api: Api, me: UserRow, tz: string) {
       title: 'Record meals',
       description:
         'Record what people in the family ate, today or on any past day; one or more meals at once, each for one or more people (saved separately for each). ' +
-        'Split a meal into its separate foods and estimate the nutrition of each yourself; only ask when you can\'t tell what it was. ' +
+        'First look in the catalog with list_dishes: what is in it goes in `dishes`, with how much of it they had. Something ordinary that is missing and they will ' +
+        'probably have again: add it with add_dish first (no need to ask, but say so). Only the rest (one-offs, special variations, extras) goes in `items`, ' +
+        'split into its separate foods, each with your own estimates; only ask when you can\'t tell what it was. ' +
         'People who had different amounts or foods (a small child\'s portion) need their own entry in `meals`. ' +
         'Water, tea, coffee and other drinks are not tracked as fluids; a drink that is food (smoothie, juice, milk) is an item like any other. ' +
         'Vitamins are not recorded. If it may be recorded already, look with list_meals first, and correct it with update_meals.',
@@ -1281,7 +1307,8 @@ function buildServer(api: Api, me: UserRow, tz: string) {
               date: z.string().optional().describe('YYYY-MM-DD, default today. A late-night snack after midnight belongs to the day before'),
               meal: mealTime.describe(MEAL_TIME_HELP),
               description: z.string().min(1).max(500).describe('What the meal was, in a sentence, e.g. "Chicken curry with rice and a side salad"'),
-              items: z.array(mealItem()).min(1).max(60).describe(ITEMS_HELP),
+              dishes: z.array(mealDish()).max(60).optional().describe(DISHES_HELP),
+              items: z.array(mealItem()).max(60).optional().describe(ITEMS_HELP),
             }),
           )
           .min(1)
@@ -1289,9 +1316,9 @@ function buildServer(api: Api, me: UserRow, tz: string) {
       },
       annotations: WRITE,
     },
-    tool(async ({ meals }: { meals: { people: string[]; date?: string; meal: MealTime; description: string; items: ItemIn[] }[] }) => {
+    tool(async ({ meals }: { meals: { people: string[]; date?: string; meal: MealTime; description: string; dishes?: DishIn[]; items?: ItemIn[] }[] }) => {
       const body = [];
-      for (const { people: who, ...m } of meals) body.push({ ...m, memberIds: await findEaters(who, m.date ?? localDate(Date.now(), tz)) });
+      for (const { people: who, dishes, items, ...m } of meals) body.push({ ...m, items: await itemsIn(dishes, items), memberIds: await findEaters(who, m.date ?? localDate(Date.now(), tz)) });
       return savedMeals((await api('POST', '/api/meals', { meals: body })).meals);
     }),
   );
@@ -1302,7 +1329,8 @@ function buildServer(api: Api, me: UserRow, tz: string) {
       title: 'Change meals',
       description:
         'Change meals of any day, however long ago. Every meal_id given gets the same change, so for a meal several people had give all their ids, or only one to ' +
-        'change it for that person. Leave out what stays the same. To correct one food, remove the old item and add the corrected one; `items` replaces them all. ' +
+        'change it for that person. Leave out what stays the same. To correct one food or dish (how much of it, or its version), remove it and add it again as it should be. ' +
+        'When a dish itself is wrong, in every meal, use update_dish instead. ' +
         'To record that someone else had it too, use add_meals.',
       inputSchema: {
         meal_ids: z.array(z.number().int()).min(1).max(100).describe('From list_meals or add_meals'),
@@ -1310,14 +1338,19 @@ function buildServer(api: Api, me: UserRow, tz: string) {
         meal: mealTime.optional().describe(MEAL_TIME_HELP),
         description: z.string().min(1).max(500).optional(),
         person: z.string().optional().describe('To give it to someone else, when it was recorded for the wrong person (one meal_id only)'),
-        items: z.array(mealItem()).min(1).max(60).optional().describe('All items, in place of the old ones'),
-        remove_items: z.array(z.string()).optional().describe('Names of items to take out'),
+        items: z.array(mealItem()).min(1).max(60).optional().describe('With `dishes`, everything in the meal, in place of all that was there'),
+        dishes: z.array(mealDish()).min(1).max(60).optional().describe('Goes with `items`: giving either replaces all foods and dishes'),
+        remove_items: z.array(z.string()).optional().describe('Names of foods or dishes to take out'),
+        add_dishes: z.array(mealDish()).min(1).max(60).optional(),
         add_items: z.array(mealItem()).min(1).max(60).optional(),
       },
       annotations: WRITE,
     },
-    tool(async (a: { meal_ids: number[]; date?: string; meal?: MealTime; description?: string; person?: string; items?: ItemIn[]; remove_items?: string[]; add_items?: ItemIn[] }) => {
-      const { meal_ids: ids, person: who, remove_items: removeItems, add_items: addItems, ...rest } = a;
+    tool(async (a: { meal_ids: number[]; date?: string; meal?: MealTime; description?: string; person?: string; items?: ItemIn[]; dishes?: DishIn[]; remove_items?: string[]; add_items?: ItemIn[]; add_dishes?: DishIn[] }) => {
+      const { meal_ids: ids, person: who, remove_items: removeItems, ...given } = a;
+      const { items: newItems, dishes, add_items, add_dishes, ...fields } = given;
+      const rest = { ...fields, items: await itemsIn(dishes, newItems) };
+      const addItems = await itemsIn(add_dishes, add_items);
       if (!Object.values({ who, removeItems, addItems, ...rest }).some((v) => v !== undefined)) throw new ToolError('Nothing to change: give at least one field.');
       const memberId = who === undefined ? undefined : (await findEater(who)).id;
       return savedMeals((await api('PATCH', '/api/meals', { ids, ...rest, memberId, removeItems, addItems })).meals);
@@ -1375,6 +1408,148 @@ function buildServer(api: Api, me: UserRow, tz: string) {
           })
           .filter((p) => p.each_day.length),
       };
+    }),
+  );
+
+  // ----- The catalog of dishes -----
+
+  const dishFull = (d: any) => ({
+    id: d.id,
+    name: d.name,
+    aliases: d.aliases,
+    notes: d.notes,
+    ...(d.removed && { removed: true }),
+    // The newest first.
+    versions: d.versions.map((v: any) => ({
+      version: v.version,
+      since: v.since ?? 'the start',
+      ...(v.change && { what_changed: v.change }),
+      portion: v.portion,
+      items: v.items,
+      nutrition_per_portion: v.nutrition,
+      times_had: v.times,
+      last_had: v.lastDate,
+    })),
+  });
+  const ALIASES_HELP = 'Other names people use for it, also how dictation tends to misspell it';
+  const PORTION_HELP = 'What one usual portion for an adult is, with its weight or volume, e.g. "1 plate (about 400 g)", "1 slice (45 g)"';
+  const DISH_ITEMS_HELP = 'Everything in one portion, each food as its own item with your best estimates';
+
+  server.registerTool(
+    'list_dishes',
+    {
+      title: 'Catalog of dishes',
+      description:
+        'The catalog of dishes and foods the family has again and again: name, other names, what one portion is and its nutrition, as they make it now. ' +
+        'Look here before recording a meal. What is in a dish and its older versions: get_dish.',
+      inputSchema: {},
+      annotations: READ,
+    },
+    tool(async () => ({
+      dishes: ((await api('GET', '/api/dishes')).dishes as any[]).map((d) => ({
+        id: d.id,
+        name: d.name,
+        ...(d.aliases.length && { aliases: d.aliases }),
+        portion: d.versions[0].portion,
+        ...d.versions[0].nutrition,
+        version: d.versions[0].version,
+        times_had: d.times,
+        last_had: d.lastDate,
+      })),
+    })),
+  );
+
+  server.registerTool(
+    'get_dish',
+    {
+      title: 'One dish',
+      description: 'A dish of the catalog in full: what is in a portion, its notes, and all its versions with how often and when last each was had.',
+      inputSchema: { dish: z.string().describe('Name or id') },
+      annotations: READ,
+    },
+    tool(async ({ dish }: { dish: string }) => ({ dish: dishFull(await findDish(dish)) })),
+  );
+
+  server.registerTool(
+    'add_dish',
+    {
+      title: 'Add a dish to the catalog',
+      description:
+        'Put a dish, food or drink they will probably have again in the catalog, so that meals can link to it. Not for one-offs or a special variation of something. ' +
+        'Look with list_dishes first that it isn\'t there under another name. To link meals recorded before, change them with update_meals (remove their items, add the dish).',
+      inputSchema: {
+        name: z.string().min(1).max(120).describe('Short, as they call it, e.g. "Lasagna"'),
+        aliases: z.array(z.string().min(1).max(120)).max(20).optional().describe(ALIASES_HELP),
+        portion: z.string().min(1).max(120).describe(PORTION_HELP),
+        items: z.array(mealItem()).min(1).max(60).describe(DISH_ITEMS_HELP),
+        notes: z.string().max(2000).optional().describe('How they make it, brands, what the estimates are based on'),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: { name: string; aliases?: string[]; portion: string; items: ItemIn[]; notes?: string }) => ({ saved: dishFull((await api('POST', '/api/dishes', a)).dish) })),
+  );
+
+  server.registerTool(
+    'update_dish',
+    {
+      title: 'Change a dish',
+      description:
+        'Change a dish of the catalog, in one of two ways. new_version false: better information about the same dish (an ingredient that was missing, a more exact amount, a name). ' +
+        'It counts at once for every meal that had this version, however old. new_version true: they make it differently from now on; ' +
+        'the meals before keep the old version. If it isn\'t clear which one they mean, ask. Leave out what stays the same. For one meal that was different, use update_meals.',
+      inputSchema: {
+        dish: z.string().describe('Name or id'),
+        new_version: z.boolean().describe('Whether the dish itself changed (true), or only what we know about it (false)'),
+        version: z.number().int().optional().describe('Which version to correct, default the newest; only with new_version false'),
+        since: z.string().optional().describe('Only with new_version true: YYYY-MM-DD, the first day it was made the new way. Meals already recorded from that day on get the new version. Default today, with recorded meals left as they are'),
+        what_changed: z.string().max(2000).optional().describe('With new_version true: what is different, in a few words, e.g. "lentils instead of beef"'),
+        name: z.string().min(1).max(120).optional(),
+        aliases: z.array(z.string().min(1).max(120)).max(20).optional().describe(`All of them, in place of the old ones. ${ALIASES_HELP}`),
+        notes: z.string().max(2000).optional().describe('In place of the old ones'),
+        portion: z.string().min(1).max(120).optional().describe(`${PORTION_HELP}. Meals count in portions, so describe it better but don't make it bigger or smaller, except in a new version`),
+        items: z.array(mealItem()).min(1).max(60).optional().describe(`In place of all the old ones. ${DISH_ITEMS_HELP}`),
+        remove_items: z.array(z.string()).optional().describe('Names of items to take out'),
+        add_items: z.array(mealItem()).min(1).max(60).optional(),
+      },
+      annotations: WRITE,
+    },
+    tool(async (a: {
+      dish: string; new_version: boolean; version?: number; since?: string; what_changed?: string; name?: string; aliases?: string[]; notes?: string; portion?: string;
+      items?: ItemIn[]; remove_items?: string[]; add_items?: ItemIn[];
+    }) => {
+      const { id } = await findDish(a.dish);
+      const about = { name: a.name, aliases: a.aliases, notes: a.notes };
+      const content = { portion: a.portion, items: a.items, removeItems: a.remove_items, addItems: a.add_items };
+      const given = (o: object) => Object.values(o).some((v) => v !== undefined);
+      if (!a.new_version) {
+        if (a.since !== undefined) throw new ToolError('since is only for a new version.');
+        if (!given({ ...about, ...content, change: a.what_changed })) throw new ToolError('Nothing to change: give at least one field.');
+        const { dish } = await api('PATCH', `/api/dishes/${id}`, { ...about, ...content, version: a.version, change: a.what_changed });
+        return { saved: dishFull(dish) };
+      }
+      if (a.version !== undefined) throw new ToolError('A new version follows the newest one: leave out version, or set new_version to false to correct an old one.');
+      if (!given(content)) throw new ToolError('A new version needs something different in it: give items, add_items, remove_items or portion.');
+      // The names first: one that is taken must not leave half a change behind.
+      if (given(about)) await api('PATCH', `/api/dishes/${id}`, about);
+      const { dish, movedMeals } = await api('POST', `/api/dishes/${id}/versions`, { ...content, since: a.since, change: a.what_changed });
+      return { saved: dishFull(dish), recorded_meals_moved_to_it: movedMeals };
+    }),
+  );
+
+  server.registerTool(
+    'delete_dish',
+    {
+      title: 'Remove a dish',
+      description:
+        'Take a dish out of the catalog. Meals that had it keep it, with its nutrition. With `version`, delete only a version made by mistake, which no meal may have ' +
+        '(give those another version first: update_meals, remove the dish and add it with that version).',
+      inputSchema: { dish: z.string().describe('Name or id'), version: z.number().int().optional() },
+      annotations: DELETE,
+    },
+    tool(async ({ dish, version }: { dish: string; version?: number }) => {
+      const { id } = await findDish(dish);
+      if (version !== undefined) return { saved: dishFull((await api('DELETE', `/api/dishes/${id}/versions/${version}`)).dish) };
+      return { deleted: dishFull((await api('DELETE', `/api/dishes/${id}`)).deleted) };
     }),
   );
 

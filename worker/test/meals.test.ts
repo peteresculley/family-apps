@@ -54,8 +54,11 @@ const eaters = (meal: any) => meal.eaten_by.map((e: any) => e.person).sort();
 describe('meals', () => {
   it('has tools with schemas every assistant accepts', async () => {
     const { tools } = await rpc('tools/list');
-    const mine = tools.filter((t: any) => /meal/.test(t.name));
-    expect(mine.map((t: any) => t.name)).toEqual(['list_meals', 'add_meals', 'update_meals', 'delete_meals', 'meal_statistics']);
+    const mine = tools.filter((t: any) => /meal|dish/.test(t.name));
+    expect(mine.map((t: any) => t.name)).toEqual([
+      'list_meals', 'add_meals', 'update_meals', 'delete_meals', 'meal_statistics',
+      'list_dishes', 'get_dish', 'add_dish', 'update_dish', 'delete_dish',
+    ]);
     for (const t of mine) {
       expect(t.description.length, t.name).toBeLessThanOrEqual(1024);
       expect(JSON.stringify(t.inputSchema), t.name).not.toMatch(/anyOf|"null"|\$ref/);
@@ -161,5 +164,106 @@ describe('meals', () => {
     expect((await post([good], { authorization: `Bearer ${await srv.createApiToken(ids.bot, null)}` })).statusCode).toBe(403);
     await app.inject({ method: 'DELETE', url: `/api/family/members/${who.Peter}`, headers: p });
     expect(await sql.get('SELECT COUNT(*) AS n FROM meals')).toEqual({ n: 0 });
+  });
+});
+
+describe('the catalog of dishes', () => {
+  const lasagna = (more: object = {}) =>
+    call('add_dish', { name: 'Lasagna', aliases: ['Lasagne'], portion: '1 plate (400 g)', items: [item('Pasta', 300, { amount: '120 g' }), item('Beef sauce', 450)], ...more });
+  const had = (people: string[], dish: object, more: object = {}) =>
+    call('add_meals', { meals: [{ people, meal: 'dinner', description: 'Lasagna', dishes: [{ dish: 'lasagna', ...dish }], ...more }] });
+  const on = async (date: string) => (await call('list_meals', { from: date, to: date })).meals;
+
+  it('is what meals point at, in portions, so that a correction counts for every meal, statistics too', async () => {
+    const { saved } = await lasagna();
+    expect(saved).toMatchObject({ name: 'Lasagna', versions: [{ version: 1, since: 'the start', nutrition_per_portion: { calories: 750, protein: 20 }, times_had: 0 }] });
+    let r = await had(['me', 'anna'], { dish: 'lasagne', portions: 0.3333, amount: 'a third of a plate' }, { date: '2026-06-01', items: [item('Salad', 50)] });
+    expect(r.saved).toHaveLength(1);
+    expect(r.saved[0]).toMatchObject({
+      dishes: [{ dish: 'Lasagna', version: 1, portions: 0.3333, amount: 'a third of a plate', calories: 250 }],
+      items: [{ name: 'Salad' }],
+      total_each: { calories: 300 },
+    });
+    r = await had(['toddler'], { portions: 0.5 }, { date: '2027-01-09' });
+    expect(r.saved[0]).toMatchObject({ dishes: [{ amount: '0.5 × 1 plate (400 g)', calories: 375 }], items: [] });
+
+    const { ws, events } = await connect('wife');
+    r = await call('update_dish', { dish: 'Lasagna', new_version: false, name: 'Beef lasagna', add_items: [item('Cheese', 150)] });
+    await expect.poll(() => events.map((e) => e.type)).toContain('meals.changed');
+    ws.close();
+    expect(r.saved.versions).toMatchObject([{ version: 1, nutrition_per_portion: { calories: 900 }, times_had: 2, last_had: '2027-01-09' }]);
+    expect((await on('2026-06-01'))[0]).toMatchObject({ dishes: [{ dish: 'Beef lasagna', calories: 300 }], total_each: { calories: 350 } });
+    expect((await call('meal_statistics', { person: 'toddler' })).people[0].average_per_day.calories).toBe(450);
+    expect((await call('list_dishes')).dishes).toMatchObject([{ name: 'Beef lasagna', calories: 900, times_had: 2 }]);
+  });
+
+  it('has versions: old meals keep the one they had', async () => {
+    await lasagna();
+    await had(['me'], {}, { date: '2027-01-02' });
+    await had(['me'], {}, { date: '2027-01-08' });
+    // Made with lentils since the 5th: the one of the 8th was that already.
+    const r = await call('update_dish', { dish: 'lasagna', new_version: true, since: '2027-01-05', what_changed: 'lentils', remove_items: ['beef'], add_items: [item('Lentil sauce', 200)] });
+    expect(r).toMatchObject({ recorded_meals_moved_to_it: 1, saved: { versions: [{ version: 2, since: '2027-01-05', what_changed: 'lentils', nutrition_per_portion: { calories: 500 } }, { version: 1 }] } });
+    expect((await on('2027-01-02'))[0]).toMatchObject({ dishes: [{ version: 1, calories: 750 }] });
+    expect((await on('2027-01-08'))[0]).toMatchObject({ dishes: [{ version: 2, calories: 500 }] });
+    // By date, unless said otherwise.
+    expect((await had(['anna'], {})).saved[0].dishes[0].version).toBe(2);
+    expect((await had(['anna'], { version: 1 })).saved[0].dishes[0].version).toBe(1);
+    const old = (await had(['anna'], {}, { date: '2027-01-04' })).saved[0];
+    expect(old.dishes[0].version).toBe(1);
+    // Each version is corrected by itself, and without `since` recorded meals stay as they are.
+    await call('update_dish', { dish: 'lasagna', new_version: false, version: 1, items: [item('Everything', 1000)] });
+    expect((await call('update_dish', { dish: 'lasagna', new_version: true, portion: '1 big plate (500 g)' })).recorded_meals_moved_to_it).toBe(0);
+    expect((await on('2027-01-08'))[0].dishes[0]).toMatchObject({ version: 2, calories: 500 });
+    // A corrected amount keeps the meal's version, whatever is newest; so do other changes.
+    await call('update_dish', { dish: 'lasagna', new_version: true, since: '2027-01-10', items: [item('New', 10)] });
+    const id = old.eaten_by[0].meal_id;
+    let u = await call('update_meals', { meal_ids: [id], remove_items: ['lasagna'], add_dishes: [{ dish: 'lasagna', portions: 2 }] });
+    expect(u.saved[0].dishes).toMatchObject([{ version: 1, portions: 2, calories: 2000 }]);
+    u = await call('update_meals', { meal_ids: [id], date: '2027-01-10', add_items: [item('Salad', 50)] });
+    expect(u.saved[0]).toMatchObject({ dishes: [{ version: 1 }], items: [{ name: 'Salad' }], total_each: { calories: 2050 } });
+    u = await call('update_meals', { meal_ids: [id], dishes: [{ dish: 'lasagna', version: 2 }] });
+    expect(u.saved[0]).toMatchObject({ dishes: [{ version: 2, portions: 1 }], items: [] });
+  });
+
+  it('loses nothing that was eaten', async () => {
+    await lasagna();
+    await had(['me'], {}, { date: '2027-01-02' });
+    await call('update_dish', { dish: 'lasagna', new_version: true, items: [item('Mistake', 1)] });
+    expect((await call('delete_dish', { dish: 'lasagna', version: 1 })).error).toMatch(/is in meals/);
+    expect((await call('delete_dish', { dish: 'lasagna', version: 2 })).saved.versions).toHaveLength(1);
+    expect((await call('delete_dish', { dish: 'lasagna', version: 1 })).error).toMatch(/only version/);
+
+    const { deleted } = await call('delete_dish', { dish: 'lasagna' });
+    expect((await call('list_dishes')).dishes).toEqual([]);
+    const [meal] = await on('2027-01-02');
+    expect(meal.total_each.calories).toBe(750);
+    expect((await call('get_dish', { dish: String(deleted.id) })).dish.removed).toBe(true);
+    expect((await had(['me'], { dish: String(deleted.id) })).error).toMatch(/No dish in the catalog/);
+    // The meal itself can still change; and the name is free again.
+    expect((await call('update_meals', { meal_ids: [meal.eaten_by[0].meal_id], dishes: [{ dish: String(deleted.id), portions: 2 }] })).saved[0].total_each.calories).toBe(1500);
+    const again = (await lasagna()).saved;
+    expect(again.id).not.toBe(deleted.id);
+    // Never eaten: really gone.
+    await call('delete_dish', { dish: 'lasagna' });
+    expect(await sql.get('SELECT (SELECT COUNT(*) FROM dishes) AS d, (SELECT COUNT(*) FROM dish_versions) AS v')).toEqual({ d: 1, v: 1 });
+  });
+
+  it('checks what it is given', async () => {
+    await lasagna();
+    expect((await lasagna({ name: 'LASAGNE', aliases: [] })).error).toMatch(/"LASAGNE" is already in the catalog: Lasagna/);
+    expect((await call('add_dish', { name: 'Soup', aliases: ['soup'], portion: 'a bowl', items: [item('Soup', 100)] })).saved.name).toBe('Soup');
+    expect((await call('update_dish', { dish: 'soup', new_version: false, name: 'lasagna' })).error).toMatch(/already in the catalog/);
+    expect((await call('update_dish', { dish: 'soup', new_version: false })).error).toMatch(/Nothing to change/);
+    expect((await call('update_dish', { dish: 'soup', new_version: true, name: 'Broth' })).error).toMatch(/something different/);
+    expect((await call('update_dish', { dish: 'soup', new_version: true, portion: 'x', since: '2027-01-11' })).error).toMatch(/future/);
+    expect((await call('update_dish', { dish: 'soup', new_version: false, remove_items: ['soup'] })).error).toMatch(/no items left/);
+    expect((await had(['me'], { dish: 'pizza' })).error).toMatch(/No dish in the catalog matches "pizza". Options: Lasagna/);
+    expect((await had(['me'], { version: 7 })).error).toMatch(/has no version 7/);
+    expect((await call('add_meals', { meals: [{ people: ['me'], meal: 'lunch', description: 'Nothing' }] })).error).toMatch(/items/);
+    const post = (items: unknown) => app.inject({ method: 'POST', url: '/api/meals', headers: p, payload: { meals: [{ memberIds: [who.Peter], meal: 'lunch', description: 'X', items }] } });
+    for (const bad of [{ dishId: 999 }, { dishId: '1' }, { dishId: 1, portions: 0 }, { dishId: 1, portions: '1' }, { dishId: 1, version: 1.5 }]) expect((await post([bad])).statusCode, JSON.stringify(bad)).toBe(400);
+    expect(await sql.get('SELECT COUNT(*) AS n FROM meals')).toEqual({ n: 0 });
+    expect((await app.inject({ url: '/api/dishes', headers: { authorization: `Bearer ${await srv.createApiToken(ids.bot, null)}` } })).statusCode).toBe(403);
   });
 });

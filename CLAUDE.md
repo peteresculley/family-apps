@@ -23,7 +23,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 | Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts`, `cries.ts`, `wakeLight.ts` | `sleeps`, `resettles`, `cries`, `cry_tokens` (children: `family_members`, + wake light columns) |
 | EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
 | Buttons | `/b/` (`/b/computers`) | `web/buttons/` | `buttons.ts` (+ helper `laptop-buttons/agent.mjs`) | `button_machines`, `buttons`, `button_runs` |
-| Family | `/f/` = Music, `/f/meals` (`/history`, `/stats`), `/f/map` (this phone `/f/map/phone`), `/f/people`, `/f/devices` (a light's history `/f/devices/<id>`) | `web/family/` | `music.ts` (+ helper `laptop-music/agent.mjs`), `family.ts`, `meals.ts`, `devices.ts` (+ helper `laptop-iot/agent.mjs`), `location.ts`, `fcm.ts` | `family_members`, `cameras`, `iot_hubs`, `iot_devices`, `iot_events`, `iot_commands`, `location_people`, `location_latest`, `music_players`, `meals` |
+| Family | `/f/` = Music, `/f/meals` (`/history`, `/stats`, `/catalog`, a dish `/catalog/<id>`), `/f/map` (this phone `/f/map/phone`), `/f/people`, `/f/devices` (a light's history `/f/devices/<id>`) | `web/family/` | `music.ts` (+ helper `laptop-music/agent.mjs`), `family.ts`, `meals.ts`, `dishes.ts`, `devices.ts` (+ helper `laptop-iot/agent.mjs`), `location.ts`, `fcm.ts` | `family_members`, `cameras`, `iot_hubs`, `iot_devices`, `iot_events`, `iot_commands`, `location_people`, `location_latest`, `music_players`, `meals`, `dishes`, `dish_versions` |
 | Today | `/d/` = Today, `/d/calendar`, `/d/history` (was Health at `/h/`, which redirects) | `web/today/` | `daily.ts` | `daily_items`, `daily_checks`, `daily_events` |
 
 ### Server (`worker/src/`, Cloudflare Worker + Durable Object, Hono)
@@ -142,6 +142,11 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   local date, with its items and their estimated nutrition as JSON; eaten together = a row each with the same content, which the tools show as one
   entry with everyone's meal ids. Only for `parent` and `child` family members; "everyone" in the tools leaves out a baby
   under 1. Any meal can change at any time, so totals and statistics are always worked out when asked for, never stored.
+- `dishes.ts`: the catalog of dishes had again and again (MCP `list_dishes`, `get_dish`, `add_dish`, `update_dish`, `delete_dish`; people can also edit it
+  on the web). A meal never copies a dish: its item is a `DishRef` (`{dish, version, portions, amount}` in `meals.items`), resolved into a
+  `MealItem` by `catalog(db).resolve` on every read, so correcting a version (PATCH) counts for every meal that had it. A new version
+  (POST `…/versions`) leaves meals alone, except those from an explicit `since` on. A meal gets the version of its date, and keeps it when
+  its amount is corrected. Dishes in meals are never really deleted (`removed_at`), nor are versions in meals. Read items only through `catalog`.
 - `daily.ts`: the Today app's Today tab. Items belong to a family member (`daily_items.member_id`, deleted with them);
   a check is one row per item per local date (`daily_checks`), so each day starts fresh at local midnight with no job
   to run, and the old days are the record. Removing an item archives it (`archived_at`) to keep its record. The page

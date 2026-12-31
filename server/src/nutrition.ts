@@ -33,6 +33,8 @@ export type Nutrition = Record<(typeof NUTRIENTS)[number]['key'], number>;
 export interface MealItem extends Nutrition {
   name: string;
   amount: string;
+  /** When it is a dish from the catalog (worker/src/dishes.ts), which the nutrition was worked out from. */
+  dish?: { id: number; version: number; portions: number };
 }
 
 /** To a tenth, so that adding up leaves no 0.30000000000000004. */
@@ -41,6 +43,8 @@ export const tenth = (n: number) => Math.round(n * 10) / 10;
 const each = (f: (key: keyof Nutrition) => number) => Object.fromEntries(NUTRIENTS.map(({ key }) => [key, f(key)])) as Nutrition;
 
 export const addUp = (things: Nutrition[]) => each((k) => tenth(things.reduce((sum, t) => sum + t[k], 0)));
+
+export const scale = (n: Nutrition, by: number) => each((k) => tenth(n[k] * by));
 
 /** What one person's meals of one kind came to on one day. */
 export interface MealTotal {

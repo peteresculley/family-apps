@@ -10,7 +10,7 @@ import { MusicPage } from './pages/MusicPage';
 import { PhonePage } from './pages/PhonePage';
 import { clearError, logout, useStore } from './store';
 
-// Music at /f/, what we ate at /f/meals (with /history and /stats), the family at /f/people, the devices at home at /f/devices, and a light's history at /f/devices/<id>. For
+// Music at /f/, what we ate at /f/meals (with /history, /stats and /catalog), the family at /f/people, the devices at home at /f/devices, and a light's history at /f/devices/<id>. For
 // the people who share their location: the Map at /f/map, and setting up sharing from this phone at /f/map/phone.
 
 export function App() {

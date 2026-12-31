@@ -2,15 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { navigate } from '../../../shared/router';
 import { addUp, averageByMeal, dailyAverage, mealTimeLabel, NUTRIENTS, type MealTotal, type Nutrition } from '../../../../server/src/nutrition';
 import { api, type Meal, type MealList } from '../api';
-import { mealsMayHaveChanged, showError, useStore } from '../store';
+import { amount, dayLabel, inShort, ItemList, Totals, useMeals } from '../meals';
+import { mealsMayHaveChanged, useStore } from '../store';
+import { CatalogView, DishView } from './MealCatalog';
 
 // What each of us ate, one person at a time: today at /f/meals, the days before at /f/meals/history and averages at
-// /f/meals/stats. Only to look at: meals are recorded and changed by Claude or ChatGPT (worker/src/mcp.ts).
+// /f/meals/stats; and the catalog of dishes (MealCatalog.tsx). Only to look at: meals are recorded and changed by Claude or ChatGPT (worker/src/mcp.ts).
 
 const VIEWS = [
   { path: '/f/meals', label: 'Today' },
   { path: '/f/meals/history', label: 'History' },
   { path: '/f/meals/stats', label: 'Statistics' },
+  { path: '/f/meals/catalog', label: 'Catalog' },
 ];
 const PERSON_KEY = 'family.mealsPerson';
 const RANGE_KEY = 'family.mealsDays';
@@ -32,6 +35,27 @@ export function MealsPage({ path }: { path: string }) {
     return () => document.removeEventListener('visibilitychange', look);
   }, []);
 
+  const views = (
+    <div className="ranges" role="group" aria-label="View">
+      {VIEWS.map((v) => {
+        const active = v.path === path || (v.path !== '/f/meals' && path.startsWith(`${v.path}/`));
+        return (
+          <button key={v.path} className={active ? 'active' : ''} aria-pressed={active} onClick={() => navigate(v.path, true)}>
+            {v.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+  if (path.startsWith('/f/meals/catalog')) {
+    const dish = Number(path.split('/')[4]);
+    return (
+      <main className="content meals-page">
+        {views}
+        {dish ? <DishView key={dish} id={dish} /> : <CatalogView />}
+      </main>
+    );
+  }
   if (!person)
     return (
       <main className="content">
@@ -40,13 +64,7 @@ export function MealsPage({ path }: { path: string }) {
     );
   return (
     <main className="content meals-page">
-      <div className="ranges" role="group" aria-label="View">
-        {VIEWS.map((v) => (
-          <button key={v.path} className={v.path === path ? 'active' : ''} aria-pressed={v.path === path} onClick={() => navigate(v.path, true)}>
-            {v.label}
-          </button>
-        ))}
-      </div>
+      {views}
       <div className="chips" role="group" aria-label="Person">
         {us.map((m) => (
           <button
@@ -73,22 +91,6 @@ export function MealsPage({ path }: { path: string }) {
   );
 }
 
-/** Asks again whenever a meal changed. What was there stays on screen meanwhile. */
-function useMeals<T>(ask: () => Promise<T>, deps: unknown[]): T | null {
-  const changes = useStore((s) => s.mealChanges);
-  const [data, setData] = useState<T | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    ask()
-      .then((d) => !cancelled && setData(d))
-      .catch((e) => !cancelled && showError(e));
-    return () => {
-      cancelled = true;
-    };
-  }, [changes, ...deps]);
-  return data;
-}
-
 // ---------- today ----------
 
 function TodayView({ memberId }: { memberId: number }) {
@@ -110,7 +112,7 @@ function TodayView({ memberId }: { memberId: number }) {
       {list.meals.map((m) => (
         <section key={m.id} className="card meal">
           <MealHead meal={m} />
-          <Items meal={m} />
+          <ItemList items={m.items} />
         </section>
       ))}
     </>
@@ -148,7 +150,7 @@ function HistoryView({ memberId }: { memberId: number }) {
                   <summary>
                     <MealHead meal={m} />
                   </summary>
-                  <Items meal={m} />
+                  <ItemList items={m.items} />
                 </details>
               ))}
             </div>
@@ -324,25 +326,6 @@ function Split({ of: n }: { of: Nutrition }) {
 
 // ---------- shared ----------
 
-function Totals({ of: n }: { of: Nutrition }) {
-  return (
-    <>
-      <div className="kcal-big">
-        <strong>{amount(n.calories)}</strong>
-        <span className="muted">kcal</span>
-      </div>
-      <dl className="nutrients">
-        {NUTRIENTS.filter((x) => x.key !== 'calories').map((x) => (
-          <div key={x.key}>
-            <dt>{x.label}</dt>
-            <dd>{amount(n[x.key])} g</dd>
-          </div>
-        ))}
-      </dl>
-    </>
-  );
-}
-
 function MealHead({ meal }: { meal: Meal }) {
   return (
     <>
@@ -355,30 +338,4 @@ function MealHead({ meal }: { meal: Meal }) {
   );
 }
 
-const Items = ({ meal }: { meal: Meal }) => (
-  <ul className="meal-items">
-    {meal.items.map((i, n) => (
-      <li key={n}>
-        <div className="meal-item-line">
-          <span>
-            {i.name} {i.amount && <span className="muted">{i.amount}</span>}
-          </span>
-          <span>{amount(i.calories)} kcal</span>
-        </div>
-        <small className="muted">{inShort(i)}</small>
-      </li>
-    ))}
-  </ul>
-);
-
-/** Whole numbers, but tenths for small amounts. */
-const amount = (n: number) => (n < 10 ? Math.round(n * 10) / 10 : Math.round(n)).toLocaleString();
-
-const inShort = (n: Nutrition) =>
-  NUTRIENTS.filter((x) => x.key !== 'calories')
-    .map((x) => `${x.label}\u00a0${amount(n[x.key])}\u00a0g`)
-    .join(' · ');
-
 const addDays = (date: string, n: number) => new Date(Date.parse(date) + n * 86_400_000).toISOString().slice(0, 10);
-
-const dayLabel = (d: string) => new Date(`${d}T12:00`).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
