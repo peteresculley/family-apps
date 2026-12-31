@@ -154,6 +154,7 @@ nights.json        the summaries of earlier nights
 counts.json        times, minutes and active minutes (someone touching it), ${from} to ${to}, by several things
 earlier.json       the same for the 28 days up to ${to}, to compare with${since}
 requests.json      requests to the server by route and status
+devices.json       the phones and computers the apps were used on, first and last seen (only that)
 events.jsonl       everything that happened from ${from} to ${to}, a line each, in order
 
 Kinds of events: session (an app on screen until it is left), screen (one page of it, ids as :id), dialog, camera (watching; name = "full screen", "floating window",
@@ -189,7 +190,6 @@ async function gather(dir, { today, people }, state, decide) {
   save('counts.json', await counts(from, to));
   save('earlier.json', await counts(addDays(to, -27), to));
   save('requests.json', (await api('GET', `/api/usage/requests?from=${from}&to=${to}`)).requests.map((r) => ({ ...r, person: who(r.person) })));
-  save('devices.json', (await api('GET', '/api/usage/devices')).devices.map((d) => ({ ...d, person: who(d.person) })));
 
   const events = [];
   for (let skip = 0; skip < MAX_EVENTS; skip += 500) {
@@ -202,6 +202,7 @@ async function gather(dir, { today, people }, state, decide) {
     'events.jsonl',
     events.reverse().map((e) => JSON.stringify(Object.fromEntries(Object.entries({ ...e, at: when(e.at), person: who(e.person), device: e.device.slice(0, 6) }).filter(([, v]) => v !== null && v !== '' && v !== false)))).join('\n'),
   );
+  save('devices.json', (await api('GET', '/api/usage/devices')).devices.map((d) => ({ ...d, id: d.id.slice(0, 6), person: who(d.person), firstAt: when(d.firstAt), lastAt: when(d.lastAt) })));
   const named = (x) => ({ ...x, ...(x.person && { person: who(x.person) }), ...(x.at && { at: when(x.at) }) });
   save('complaints.json', state.complaints.map(named));
   save('improvements.json', state.improvements.map((i) => ({ ...i, createdAt: when(i.createdAt), shippedAt: i.shippedAt && when(i.shippedAt), decidedAt: i.decidedAt && when(i.decidedAt), decidedBy: i.decidedBy && who(i.decidedBy), answers: i.answers.map(named) })));
