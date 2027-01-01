@@ -16,7 +16,36 @@ export class ApiError extends Error {
   }
 }
 
+/** The connection broke off halfway through an answer. */
+class CutOff extends Error {}
+
+/**
+ * The JSON in an API answer, or the error it says. Every answer has JSON, so one that can't be read was cut off: that is a
+ * failure, never an empty answer. What was sent did get there, though, so it may well be saved.
+ */
+export async function readAnswer<T>(res: Response): Promise<T> {
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText);
+  if (data === null) throw new CutOff('The connection broke off. Check if it was saved before trying again.');
+  return data as T;
+}
+
 export async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  // Only looking is safe to do again; anything else could be done twice.
+  const again = method === 'GET';
+  for (let left = again ? 1 : 0; ; left--) {
+    try {
+      return await ask<T>(method, url, body);
+    } catch (e) {
+      if (!(e instanceof CutOff)) throw e;
+      if (left > 0) continue;
+      trackOffline(method, url);
+      throw again ? new CutOff('The connection broke off. Try again in a moment.') : e;
+    }
+  }
+}
+
+async function ask<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method,
     credentials: 'same-origin',
@@ -26,9 +55,7 @@ export async function request<T>(method: string, url: string, body?: unknown): P
     trackOffline(method, url);
     throw e;
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, data.error ?? res.statusText);
-  return data as T;
+  return readAnswer<T>(res);
 }
 
 /** Sign-in endpoints, the same for every app. */

@@ -9,5 +9,7 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test"]
+  "include": ["src", "test"],
+  // Tests browser code, which the types of Workers don't fit.
+  "exclude": ["test/webApi.test.ts"]
 }

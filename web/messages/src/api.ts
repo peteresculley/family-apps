@@ -36,12 +36,12 @@ export const api = {
       xhr.open('POST', '/api/uploads');
       xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
       xhr.onload = () => {
-        let data: any = {};
+        let data: any = null;
         try {
           data = JSON.parse(xhr.responseText);
         } catch {}
-        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
-        else reject(new ApiError(xhr.status, data.error ?? 'Upload failed'));
+        if (xhr.status >= 200 && xhr.status < 300 && data) resolve(data);
+        else reject(new ApiError(xhr.status, data?.error ?? 'Upload failed'));
       };
       xhr.onerror = () => reject(new ApiError(0, 'Network error'));
       xhr.send(form);

@@ -186,7 +186,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 - `unknownRoutes.ts`: unmatched requests are counted per day instead of logged.
 - Tests: `worker/test/` (vitest in the Workers runtime; `harness.ts` has the fakes for everything on the internet), and
   `helper.node.test.ts`, which runs the real Buttons, home devices (against a fake Tapo bulb) and music helpers (with fake sound programs)
-  against a local copy. Family and Devices tests are in `family.test.ts`, Music's in `music.test.ts`, Meals' in `meals.test.ts`, notifications' in `push.test.ts`, Today's in `daily.test.ts`, usage in `usage.test.ts`, improvements in `improve.test.ts` and the nightly run's limits in `improve.node.test.ts`. Run with `npm test` from the root.
+  against a local copy. Family and Devices tests are in `family.test.ts`, Music's in `music.test.ts`, Meals' in `meals.test.ts`, notifications' in `push.test.ts`, Today's in `daily.test.ts`, usage in `usage.test.ts`, the web apps' API client in `webApi.test.ts`, improvements in `improve.test.ts` and the nightly run's limits in `improve.node.test.ts`. Run with `npm test` from the root.
 
 ### Old server (`server/`)
 Not used any more; it goes away once the move to Cloudflare has settled. Until then `recipeText.ts`, `sleepDays.ts`,
@@ -195,7 +195,8 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
 ### Frontends (`web/`, React + Vite PWAs)
 - Each app's `vite.config.ts` calls `appConfig()` from `web/shared/vite.ts` with its `base` (= prefix = PWA
   scope, so each installs as its own PWA) and dev port: messages 5173, todo 5174, sleep 5175, recipes 5176, buttons 5177, family 5178, today 5179.
-- `web/shared/`: API client + sign-in redirect (`api.ts`), shrinking pictures (`pictures.ts`), WebSocket live updates (`live.ts`), tiny router and
+- `web/shared/`: API client + sign-in redirect (`api.ts`; every API answer must be JSON: one that can't be read was cut off and counts as failed, a GET is
+  asked again once; read answers to your own `fetch` with `readAnswer`), shrinking pictures (`pictures.ts`), WebSocket live updates (`live.ts`), tiny router and
   store, `Dialog`/`Menu` components, `base.css`.
 - Each app has `src/api.ts`, `src/store.ts`, `src/App.tsx` and `src/pages/`.
 - Sleep app: day-based analysis happens in local time (`web/sleep/src/analysis.ts`, rules in

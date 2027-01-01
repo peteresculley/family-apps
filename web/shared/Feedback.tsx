@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, request } from './api';
+import { ApiError, readAnswer, request } from './api';
 import { Dialog } from './Dialog';
 import { createStore } from './store';
 import { where } from './track';
@@ -97,9 +97,7 @@ function Annoying({ app, about, onClose }: { app: string; about?: number; onClos
       const q = new URLSearchParams({ app, screen, ...(about && { about: String(about) }) });
       void send(async () => {
         const res = await fetch(`/api/complaints/voice?${q}`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': r.mimeType || 'audio/webm' }, body: audio });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new ApiError(res.status, data.error ?? res.statusText);
-        return data;
+        return readAnswer(res);
       });
     };
     r.start();

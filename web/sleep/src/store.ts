@@ -75,7 +75,10 @@ export function logout() {
 async function enter(me: User) {
   const { children } = await api.children();
   set({ me, children });
-  selectChild(pickChild(children, Number(localStorage.getItem('childId'))));
+  const id = pickChild(children, Number(localStorage.getItem('childId')));
+  // Before the page shows, which is empty without them. If it fails, boot() tries again.
+  if (id !== null) await loadSleeps(id);
+  rememberChild(id);
   set({ phase: 'ready' });
   // The others too, so their pages are there to swipe to.
   for (const c of children) if (c.id !== store.get().childId) void loadSleeps(c.id).catch(() => {});
@@ -108,10 +111,14 @@ const pickChild = (children: Child[], preferred: number | null) =>
   children.find((c) => c.id === preferred)?.id ?? children[0]?.id ?? null;
 
 export function selectChild(id: number | null) {
+  rememberChild(id);
+  if (id !== null) void loadSleeps(id).catch(() => {});
+}
+
+function rememberChild(id: number | null) {
   set({ childId: id });
-  if (id === null) return localStorage.removeItem('childId');
-  localStorage.setItem('childId', String(id));
-  void loadSleeps(id);
+  if (id === null) localStorage.removeItem('childId');
+  else localStorage.setItem('childId', String(id));
 }
 
 async function loadSleeps(childId: number) {
