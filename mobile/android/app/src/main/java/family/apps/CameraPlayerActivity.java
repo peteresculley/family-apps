@@ -98,7 +98,8 @@ import androidx.media3.ui.PlayerView;
  * or, when zoomed, back out. The zoom is only for this viewing: it starts zoomed out, and goes back out for
  * picture-in-picture or when the camera view is opened again.
  *
- * Swiping right goes to the next view, left to the one before, round and round: each of EXTRA_ALL_… alone, then both.
+ * Swiping left (the picture leaves on the left, the next comes in from the right) goes to the next view, right to the one
+ * before, round and round: each of EXTRA_ALL_… alone, then both.
  * Not in picture-in-picture, and on a zoomed picture a drag moves the picture instead. A camera that is in the next
  * view too plays on without a gap (show()). With more than one view, the camera's name always shows.
  *
@@ -482,7 +483,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
             case MotionEvent.ACTION_UP:
                 if (swiping) {
                     boolean quick = e.getEventTime() - e.getDownTime() < SWIPE_QUICK_MS && Math.abs(dx) > SWIPE_QUICK_DP * density;
-                    if (quick || Math.abs(dx) > SWIPE_PART * stack.getWidth()) slideTo(dx > 0 ? 1 : -1);
+                    if (quick || Math.abs(dx) > SWIPE_PART * stack.getWidth()) slideTo(dx < 0 ? 1 : -1);
                     else slideBack();
                 }
                 swipeMaybe = swiping = false;
@@ -498,22 +499,22 @@ public class CameraPlayerActivity extends AppCompatActivity {
         stack.animate().translationX(0).setDuration(SWIPE_SLIDE_MS).start();
     }
 
-    /** The view goes out the way the finger went, and the next (1) or the one before (-1) comes in behind it. */
+    /** The view goes out the way the finger went, and the next (1, from the right) or the one before (-1, from the left) comes in. */
     private void slideTo(int step) {
         int from = currentView();
         if (from < 0) {
             slideBack();
             return;
         }
-        did(step > 0 ? "Swipe right" : "Swipe left");
+        did(step > 0 ? "Swipe left" : "Swipe right");
         List<Camera> next = views.get((from + step + views.size()) % views.size());
         float width = stack.getWidth();
         sliding = true;
-        stack.animate().translationX(step * width).setDuration(SWIPE_SLIDE_MS).withEndAction(() -> {
+        stack.animate().translationX(-step * width).setDuration(SWIPE_SLIDE_MS).withEndAction(() -> {
             if (!sliding || isFinishing()) return;
             sliding = false;
             show(next);
-            stack.setTranslationX(-step * width);
+            stack.setTranslationX(step * width);
             slideBack();
         }).start();
     }

@@ -14,7 +14,7 @@ import { useNow } from '../useNow';
  * connection is gone). It keeps the screen on. While the child is asleep, how long shows once at the top. While the
  * youngest child is asleep (whichever child is chosen in the app), a button at the bottom logs that they woke up.
  *
- * Swiping or dragging right, or the → key, goes to the next view, and left to the one before, round and round: each
+ * Swiping or dragging left, or the → key, goes to the next view, and right (←) to the one before, round and round: each
  * camera alone, then both. A camera that is in the next view too plays on.
  *
  * Double-click zooms in there (or back out), the mouse wheel zooms, and dragging moves a zoomed picture.
@@ -121,7 +121,7 @@ export function CameraView({ options }: { options: PlayOptions }) {
           host={c.host}
           tapoHash={options.tapoHash}
           name={cameras.length > 1 || all.length > 1 ? c.name : ''}
-          onSwipe={(step) => go(step, step > 0 ? 'Swipe right' : 'Swipe left')}
+          onSwipe={(step) => go(step, step > 0 ? 'Swipe left' : 'Swipe right')}
           muted={muted}
           onAutoplayBlocked={() => setMuted(true)}
           cryAt={cryAt(c.slot)}
@@ -390,7 +390,7 @@ function useZoom(onSwipe: (step: 1 | -1) => void) {
         drag.current = swipe.current = null;
         if (!from) return;
         const dx = e.clientX - from.px;
-        if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(e.clientY - from.py)) onSwipe(dx > 0 ? 1 : -1);
+        if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(e.clientY - from.py)) onSwipe(dx < 0 ? 1 : -1);
       },
       onPointerCancel: () => (drag.current = swipe.current = null),
     },

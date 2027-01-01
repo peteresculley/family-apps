@@ -105,7 +105,7 @@ What they add over the PWAs:
   can't play the cameras any more; their camera buttons say to install the new one. The minimize button or going home shrinks the camera (or both) into a floating window that keeps
   playing, with sound, while you use the phone; drag the window to the bottom (or tap it, then ✕) to close it.
   Back (button or gesture) closes the camera.
-  Full screen, swipe right for the next view and left for the one before, round and round: the first camera, the second,
+  Full screen, swipe left for the next view and right for the one before, round and round: the first camera, the second,
   both. A camera that is in the next view too plays on without a gap. Needs the APK from this version or later.
   Full screen, each camera zooms on its own: pinch to zoom, drag to move around a zoomed picture, double-tap to zoom
   in there (or, when zoomed, back out). It always opens zoomed out, and goes back out for the floating window.
@@ -140,7 +140,7 @@ hash the page gets from the server) and turns it into WebRTC, with sound, about 
 video goes from the cameras to that computer only. Then, in the Sleep app in that computer's browser: **⋮ → Cameras on
 this computer → Connect** (allow the site to reach devices on your network if the browser asks). The camera buttons
 then work as on the phone: one camera or both stacked, in the window or full screen, with the **NOT LIVE** sign,
-reconnecting by itself, and the crying sign. Drag right or left (or use the → and ← keys) to
+reconnecting by itself, and the crying sign. Drag left or right (or use the → and ← keys) to
 go through the cameras as on the phone; double-click or scroll to zoom, then drag to move. The browser remembers the
 relay and looks for it on each visit; the camera buttons appear whenever it's running.
 
