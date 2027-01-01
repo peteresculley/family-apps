@@ -40,10 +40,10 @@ export function Totals({ of: n }: { of: Nutrition }) {
   );
 }
 
-/** Foods with their numbers; those from the catalog lead there. */
+/** Foods with their numbers, most calories first; those from the catalog are links to it, but not kept apart. */
 export const ItemList = ({ items }: { items: MealItem[] }) => (
   <ul className="meal-items">
-    {items.map((i, n) => (
+    {[...items].sort((a, b) => b.calories - a.calories).map((i, n) => (
       <li key={n}>
         <div className="meal-item-line">
           <span>
