@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { dayStats, formatDate, formatDuration, formatTime, isNight, lastDays, medianWakeWindow, windowStart } from '../analysis';
+import { dayStats, formatDate, formatDuration, formatTime, isNight, lastDays, medianWakeWindow, windowStart, youngest } from '../analysis';
 import type { Camera, Child, Sleep } from '../api';
 import { oldApk, playCameras } from '../camera';
 import { addResettle, addSleep, updateSleep, useStore, wasResettled } from '../store';
@@ -27,7 +27,7 @@ export function Today({ child }: { child: Child }) {
 
   return (
     <div className="today">
-      <CameraButtons childId={child.id} />
+      <CameraButtons />
       <section className={`status-card ${current ? 'asleep' : 'awake'}`}>
         {current ? (
           <>
@@ -99,8 +99,12 @@ function latestOf(sleep: Sleep | null): Latest | null {
   return { kind: 'asleep', label: 'Fell asleep', at: sleep.startAt, sleepId: sleep.id };
 }
 
-/** One tap to watch a camera, or both. Only where they can be watched (camera.ts). */
-function CameraButtons({ childId }: { childId: number }) {
+/**
+ * One tap to watch a camera, or both. Only where they can be watched (camera.ts). The sleeping time over the pictures
+ * is always the youngest child's, whichever child's page this is.
+ */
+function CameraButtons() {
+  const baby = useStore((s) => youngest(s.children));
   const cameras = useStore((s) => s.cameras);
   const tapoHash = useStore((s) => s.tapoHash);
   const available = useStore((s) => s.cameraAvailable);
@@ -111,7 +115,7 @@ function CameraButtons({ childId }: { childId: number }) {
       return;
     }
     // Not set up yet: that is done in the Family app.
-    playCameras(cams, cameras, tapoHash, childId).catch(() => location.assign('/f/devices'));
+    playCameras(cams, cameras, tapoHash, baby?.id ?? null).catch(() => location.assign('/f/devices'));
   };
   return (
     <section className="camera-row" aria-label="Cameras">
