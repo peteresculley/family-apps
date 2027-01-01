@@ -12,8 +12,16 @@ const RELAY = 'http://127.0.0.1:47801';
  * address can make the browser ask for permission, which nobody without the relay should see). */
 const KEY = 'sleep.laptopCameras';
 
+export interface PlayCamera {
+  host: string;
+  name: string;
+  slot: number;
+}
+
 export interface PlayOptions {
-  cameras: { host: string; name: string; slot: number }[];
+  cameras: PlayCamera[];
+  /** Every camera, to go through: each alone, then both. */
+  all?: PlayCamera[];
   /** The Tapo account's password as the cameras check it (SHA-256). */
   tapoHash: string;
   criesUrl?: string;

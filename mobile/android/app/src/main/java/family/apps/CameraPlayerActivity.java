@@ -32,6 +32,7 @@ import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.webkit.CookieManager;
@@ -97,6 +98,10 @@ import androidx.media3.ui.PlayerView;
  * or, when zoomed, back out. The zoom is only for this viewing: it starts zoomed out, and goes back out for
  * picture-in-picture or when the camera view is opened again.
  *
+ * Swiping right goes to the next view, left to the one before, round and round: each of EXTRA_ALL_… alone, then both.
+ * Not in picture-in-picture, and on a zoomed picture a drag moves the picture instead. A camera that is in the next
+ * view too plays on without a gap (show()). With more than one view, the camera's name always shows.
+ *
  * It's a baby monitor, so it must never look live when it isn't. Each stream has a watchdog that checks new video
  * frames keep arriving: after STALE_MS without one, a red "NOT LIVE" sign covers that picture. It also reconnects
  * by itself, by throwing the whole player away and building a new one (the same as closing and reopening, which is
@@ -133,6 +138,10 @@ public class CameraPlayerActivity extends AppCompatActivity {
     static final String EXTRA_NAMES = "names";
     /** Each camera's slot on the server (1 or 2, 0 if not known), the same length as the hosts. */
     static final String EXTRA_SLOTS = "slots";
+    /** The same three for every camera there is, to swipe through; none from a page from before that. */
+    static final String EXTRA_ALL_HOSTS = "allHosts";
+    static final String EXTRA_ALL_NAMES = "allNames";
+    static final String EXTRA_ALL_SLOTS = "allSlots";
     /** The server's /api/sleep/cries. */
     static final String EXTRA_CRIES_URL = "criesUrl";
     /** The child whose sleeping time is shown; -1 for none. */
@@ -165,12 +174,25 @@ public class CameraPlayerActivity extends AppCompatActivity {
     /** This far behind, start again instead. */
     private static final long TOO_FAR_BEHIND_MS = 5000;
 
+    /** A swipe changes the view from this much of the screen's width, or if quick, from SWIPE_QUICK_DP. */
+    private static final float SWIPE_PART = 0.25f;
+    private static final float SWIPE_QUICK_DP = 40;
+    private static final long SWIPE_QUICK_MS = 300;
+    private static final long SWIPE_SLIDE_MS = 150;
+    private static final String STATE_VIEW = "view";
+
     private static final String ACTION_WOKE_UP = "family.apps.CAMERA_WOKE_UP";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::tick;
     private final List<Feed> feeds = new ArrayList<>();
+    /** What can be swiped through: each camera alone, then all of them. Empty when there is nothing to swipe to. */
+    private final List<List<Camera>> views = new ArrayList<>();
     private LinearLayout stack;
+    /** Where the finger went down, on the screen. */
+    private float swipeX, swipeY;
+    /** The finger down may still become a swipe; it is one; the old view is sliding away. */
+    private boolean swipeMaybe, swiping, sliding;
     private View buttons;
     private boolean pipSupported;
     private boolean receiving;
@@ -211,6 +233,18 @@ public class CameraPlayerActivity extends AppCompatActivity {
     /** The time watched in one way, and what that way is (watchedAs()); null while not playing. */
     private Usage.Span watched;
     private String watchedAs;
+
+    private static class Camera {
+        final String host;
+        final String name;
+        final int slot;
+
+        Camera(String host, String name, int slot) {
+            this.host = host;
+            this.name = name;
+            this.slot = slot;
+        }
+    }
 
     private static class WakeUp {
         final long sleepId;
@@ -286,6 +320,9 @@ public class CameraPlayerActivity extends AppCompatActivity {
         root.addView(wakeButton, wakeParams);
         setContentView(root);
         setFeeds(getIntent());
+        // Made again by Android (dark mode switched, say): back to the view that was swiped to.
+        int view = savedInstanceState == null ? -1 : savedInstanceState.getInt(STATE_VIEW, -1);
+        if (view >= 0 && view < views.size()) show(views.get(view));
         if (savedInstanceState == null) did("Open");
         // For CameraAudioService's notification (Android 13+ hides it otherwise). Android stops asking once refused.
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -322,6 +359,12 @@ public class CameraPlayerActivity extends AppCompatActivity {
         return p;
     }
 
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt(STATE_VIEW, currentView());
+    }
+
     private static List<String> hostsOf(Intent intent) {
         String[] hosts = intent.getStringArrayExtra(EXTRA_HOSTS);
         return hosts == null ? new ArrayList<>() : Arrays.asList(hosts);
@@ -333,30 +376,146 @@ public class CameraPlayerActivity extends AppCompatActivity {
         return hosts;
     }
 
+    private static List<Camera> camerasOf(Intent intent, String hostsKey, String namesKey, String slotsKey) {
+        String[] hosts = intent.getStringArrayExtra(hostsKey);
+        String[] names = intent.getStringArrayExtra(namesKey);
+        int[] slots = intent.getIntArrayExtra(slotsKey);
+        List<Camera> cameras = new ArrayList<>();
+        for (int i = 0; hosts != null && i < hosts.length; i++) {
+            cameras.add(new Camera(hosts[i], names != null && i < names.length ? names[i] : null, slots != null && i < slots.length ? slots[i] : 0));
+        }
+        return cameras;
+    }
+
     /** Replaces the streams shown with the intent's. */
     private void setFeeds(Intent intent) {
-        List<String> hosts = hostsOf(intent);
-        String[] names = intent.getStringArrayExtra(EXTRA_NAMES);
-        int[] slots = intent.getIntArrayExtra(EXTRA_SLOTS);
         criesUrl = intent.getStringExtra(EXTRA_CRIES_URL);
         tapoHash = intent.getStringExtra(EXTRA_TAPO_HASH);
         setChild(intent);
-        for (Feed f : feeds) {
-            f.stop();
-            f.clearCry();
-            f.endTrouble();
-        }
+        setViews(intent);
+        for (Feed f : feeds) remove(f);
         feeds.clear();
-        stack.removeAllViews();
-        for (int i = 0; i < hosts.size(); i++) {
-            String name = names != null && i < names.length ? names[i] : null;
-            Feed f = new Feed(hosts.get(i), hosts.size() > 1 ? name : null, slots != null && i < slots.length ? slots[i] : 0);
-            feeds.add(f);
-            stack.addView(f.view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        show(camerasOf(intent, EXTRA_HOSTS, EXTRA_NAMES, EXTRA_SLOTS));
+    }
+
+    private void setViews(Intent intent) {
+        List<Camera> all = camerasOf(intent, EXTRA_ALL_HOSTS, EXTRA_ALL_NAMES, EXTRA_ALL_SLOTS);
+        views.clear();
+        if (all.size() < 2) return;
+        for (Camera c : all) views.add(Collections.singletonList(c));
+        views.add(all);
+    }
+
+    /** Which of `views` is shown; -1 if none of them. */
+    private int currentView() {
+        for (int i = 0; i < views.size(); i++) {
+            List<String> hosts = new ArrayList<>();
+            for (Camera c : views.get(i)) hosts.add(c.host);
+            if (hosts.equals(currentHosts())) return i;
+        }
+        return -1;
+    }
+
+    /** Shows these cameras. Those that are shown already stay as they are, playing on; the others are connected. */
+    private void show(List<Camera> cameras) {
+        List<Feed> before = new ArrayList<>(feeds);
+        List<Feed> added = new ArrayList<>();
+        feeds.clear();
+        for (Camera c : cameras) {
+            Feed feed = null;
+            for (Feed f : before) if (feed == null && f.host.equals(c.host)) feed = f;
+            if (feed == null) {
+                feed = new Feed(c.host, c.name, c.slot);
+                added.add(feed);
+            }
+            before.remove(feed);
+            feeds.add(feed);
+        }
+        for (Feed f : before) remove(f);
+        for (int i = 0; i < feeds.size(); i++) {
+            Feed f = feeds.get(i);
+            if (added.contains(f)) stack.addView(f.view, i, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            f.resetZoom(false);
         }
         showPipLayout(isInPictureInPictureMode());
-        if (started) for (Feed f : feeds) f.open();
+        if (started) for (Feed f : added) f.open();
         updatePipParams();
+    }
+
+    private void remove(Feed f) {
+        f.stop();
+        f.clearCry();
+        f.endTrouble();
+        stack.removeView(f.view);
+    }
+
+    // ---------- swiping between the views ----------
+
+    /**
+     * Follows the finger on a picture that isn't zoomed. Uses places on the screen, as the pictures move with the finger.
+     * Returns whether this is where the touch became a swipe: then it is nothing else any more (a tap, a zoom).
+     */
+    private boolean swipe(MotionEvent e, boolean zoomed) {
+        float dx = e.getRawX() - swipeX, dy = e.getRawY() - swipeY;
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                swipeX = e.getRawX();
+                swipeY = e.getRawY();
+                swiping = false;
+                swipeMaybe = !zoomed && !sliding && currentView() >= 0;
+                return false;
+            case MotionEvent.ACTION_MOVE:
+                if (!swipeMaybe) return false;
+                boolean begins = false;
+                if (!swiping) {
+                    float slop = ViewConfiguration.get(this).getScaledTouchSlop();
+                    if (Math.hypot(dx, dy) < slop) return false;
+                    if (Math.abs(dx) < Math.abs(dy)) {
+                        swipeMaybe = false; // up or down
+                        return false;
+                    }
+                    swiping = begins = true;
+                    stack.animate().cancel();
+                }
+                stack.setTranslationX(dx);
+                return begins;
+            case MotionEvent.ACTION_UP:
+                if (swiping) {
+                    boolean quick = e.getEventTime() - e.getDownTime() < SWIPE_QUICK_MS && Math.abs(dx) > SWIPE_QUICK_DP * density;
+                    if (quick || Math.abs(dx) > SWIPE_PART * stack.getWidth()) slideTo(dx > 0 ? 1 : -1);
+                    else slideBack();
+                }
+                swipeMaybe = swiping = false;
+                return false;
+            default: // a second finger (a pinch), or Android took the touch
+                if (swiping) slideBack();
+                swipeMaybe = swiping = false;
+                return false;
+        }
+    }
+
+    private void slideBack() {
+        stack.animate().translationX(0).setDuration(SWIPE_SLIDE_MS).start();
+    }
+
+    /** The view goes out the way the finger went, and the next (1) or the one before (-1) comes in behind it. */
+    private void slideTo(int step) {
+        int from = currentView();
+        if (from < 0) {
+            slideBack();
+            return;
+        }
+        did(step > 0 ? "Swipe right" : "Swipe left");
+        List<Camera> next = views.get((from + step + views.size()) % views.size());
+        float width = stack.getWidth();
+        sliding = true;
+        stack.animate().translationX(step * width).setDuration(SWIPE_SLIDE_MS).withEndAction(() -> {
+            if (!sliding || isFinishing()) return;
+            sliding = false;
+            show(next);
+            stack.setTranslationX(-step * width);
+            slideBack();
+        }).start();
     }
 
     @Override
@@ -378,6 +537,8 @@ public class CameraPlayerActivity extends AppCompatActivity {
         else {
             criesUrl = intent.getStringExtra(EXTRA_CRIES_URL);
             setChild(intent);
+            setViews(intent);
+            showPipLayout(isInPictureInPictureMode());
         }
     }
 
@@ -678,6 +839,10 @@ public class CameraPlayerActivity extends AppCompatActivity {
     public void onPictureInPictureModeChanged(boolean inPip, Configuration newConfig) {
         super.onPictureInPictureModeChanged(inPip, newConfig);
         for (Feed f : feeds) f.resetZoom(false);
+        // A swipe on its way ends here.
+        swipeMaybe = swiping = sliding = false;
+        stack.animate().cancel();
+        stack.setTranslationX(0);
         showPipLayout(inPip);
         // Leaving picture-in-picture while stopped means the window's X was tapped (expanding keeps it started).
         if (!inPip && getLifecycle().getCurrentState() == Lifecycle.State.CREATED) {
@@ -832,7 +997,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
     private class Feed {
         /** The camera's IP address. */
         final String host;
-        /** Shown in a corner when two cameras are open; null for one. */
+        /** Shown in a corner when there is more than one to tell apart (showPipLayout); null if not known. */
         final String name;
         /** The server's camera slot (1 or 2), or 0 if not known. */
         final int slot;
@@ -888,7 +1053,6 @@ public class CameraPlayerActivity extends AppCompatActivity {
             label.setTextColor(Color.WHITE);
             label.setTypeface(Typeface.DEFAULT_BOLD);
             label.setShadowLayer(4 * density, 0, 0, Color.BLACK);
-            label.setVisibility(name == null ? View.GONE : View.VISIBLE);
             view.addView(label, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START));
 
             alert = new LinearLayout(ctx);
@@ -900,7 +1064,6 @@ public class CameraPlayerActivity extends AppCompatActivity {
             red.setCornerRadius(12 * density);
             alert.setBackground(red);
             alertTitle = new TextView(ctx);
-            alertTitle.setText(name == null ? "NOT LIVE" : name + ": NOT LIVE");
             alertTitle.setTextColor(Color.WHITE);
             alertTitle.setTypeface(Typeface.DEFAULT_BOLD);
             alertTitle.setGravity(Gravity.CENTER);
@@ -995,7 +1158,15 @@ public class CameraPlayerActivity extends AppCompatActivity {
             view.setOnTouchListener((v, e) -> {
                 if (isInPictureInPictureMode()) return false;
                 pinch.onTouchEvent(e);
-                gestures.onTouchEvent(e);
+                boolean wasSwiping = swiping;
+                if (swipe(e, zoom > 1)) {
+                    MotionEvent cancel = MotionEvent.obtain(e);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    gestures.onTouchEvent(cancel);
+                    cancel.recycle();
+                } else if (!wasSwiping) {
+                    gestures.onTouchEvent(e);
+                }
                 return true;
             });
             // A new size (turning the phone) keeps the zoom, kept inside the picture.
@@ -1090,6 +1261,8 @@ public class CameraPlayerActivity extends AppCompatActivity {
             p.setMargins(margin, 0, margin, 0);
             alert.setLayoutParams(p);
 
+            alertTitle.setText(name != null && feeds.size() > 1 ? name + ": NOT LIVE" : "NOT LIVE");
+            label.setVisibility(name != null && (feeds.size() > 1 || (!inPip && !views.isEmpty())) ? View.VISIBLE : View.GONE);
             label.setTextSize(TypedValue.COMPLEX_UNIT_SP, inPip ? 9 : 16);
             int labelPad = (int) ((inPip ? 3 : 14) * density);
             label.setPadding(labelPad, labelPad, labelPad, labelPad);

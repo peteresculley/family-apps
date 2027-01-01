@@ -14,6 +14,9 @@ import { useNow } from '../useNow';
  * connection is gone). It keeps the screen on. While the child is asleep, how long shows once at the top. While the
  * youngest child is asleep (whichever child is chosen in the app), a button at the bottom logs that they woke up.
  *
+ * Swiping or dragging right, or the → key, goes to the next view, and left to the one before, round and round: each
+ * camera alone, then both. A camera that is in the next view too plays on.
+ *
  * Double-click zooms in there (or back out), the mouse wheel zooms, and dragging moves a zoomed picture.
  */
 const STALE_MS = 2000;
@@ -24,6 +27,8 @@ const TICK_MS = 250;
 const MAX_ZOOM = 8;
 const DOUBLE_CLICK_ZOOM = 2.5;
 const CRY_SHOW_MS = 6000;
+/** A drag at least this long, and more sideways than up or down, changes the view. */
+const SWIPE_PX = 60;
 
 export function CameraView({ options }: { options: PlayOptions }) {
   const cameras = options.cameras.slice(0, 2);
@@ -33,6 +38,17 @@ export function CameraView({ options }: { options: PlayOptions }) {
   const connected = useStore((s) => s.connected);
   const asleep = useStore((s) => (options.childId === undefined ? undefined : s.sleeps[options.childId]?.find((x) => x.endAt === null)));
   const now = useNow(10_000);
+  const all = options.all ?? [];
+  /** The next view (1) or the one before (-1). */
+  const go = (step: 1 | -1, how: string) => {
+    if (all.length < 2) return;
+    const views = [...all.map((c) => [c]), all];
+    const hosts = (v: PlayOptions['cameras']) => v.map((c) => c.host).join(' ');
+    const at = views.findIndex((v) => hosts(v) === hosts(cameras));
+    if (at < 0) return;
+    track('camera_action', how);
+    viewer.set({ open: { ...options, cameras: views[(at + step + views.length) % views.length]! } });
+  };
   const close = () => {
     if (document.fullscreenElement) void document.exitFullscreen();
     viewer.set({ open: null });
@@ -58,10 +74,14 @@ export function CameraView({ options }: { options: PlayOptions }) {
   }, [slots, muted]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !document.fullscreenElement && viewer.set({ open: null });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.fullscreenElement) viewer.set({ open: null });
+      if (e.key === 'ArrowRight') go(1, 'Arrow right');
+      if (e.key === 'ArrowLeft') go(-1, 'Arrow left');
+    };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, []);
+  });
 
   // Keep the screen on while watching (the lock is dropped when the tab is hidden, so take it again on return).
   useEffect(() => {
@@ -100,7 +120,8 @@ export function CameraView({ options }: { options: PlayOptions }) {
           slot={c.slot}
           host={c.host}
           tapoHash={options.tapoHash}
-          name={cameras.length > 1 ? c.name : ''}
+          name={cameras.length > 1 || all.length > 1 ? c.name : ''}
+          onSwipe={(step) => go(step, step > 0 ? 'Swipe right' : 'Swipe left')}
           muted={muted}
           onAutoplayBlocked={() => setMuted(true)}
           cryAt={cryAt(c.slot)}
@@ -187,6 +208,7 @@ function Feed({
   muted,
   onAutoplayBlocked,
   cryAt,
+  onSwipe,
 }: {
   slot: number;
   host: string;
@@ -195,6 +217,7 @@ function Feed({
   muted: boolean;
   onAutoplayBlocked: () => void;
   cryAt: number;
+  onSwipe: (step: 1 | -1) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [live, setLive] = useState(false);
@@ -286,7 +309,7 @@ function Feed({
     if (!muted) void video.play().catch(() => {});
   }, [muted]);
 
-  const zoom = useZoom();
+  const zoom = useZoom(onSwipe);
   const crying = cryAt > 0 && Date.now() - cryAt < CRY_SHOW_MS;
 
   return (
@@ -309,10 +332,14 @@ function Feed({
   );
 }
 
-/** Zoom and pan of one picture: translate(x, y) scale(s) from the top-left corner, kept inside the frame. */
-function useZoom() {
+/**
+ * Zoom and pan of one picture: translate(x, y) scale(s) from the top-left corner, kept inside the frame. Dragging a
+ * picture that isn't zoomed is a swipe.
+ */
+function useZoom(onSwipe: (step: 1 | -1) => void) {
   const [z, setZ] = useState({ s: 1, x: 0, y: 0 });
   const drag = useRef<{ px: number; py: number } | null>(null);
+  const swipe = useRef<{ px: number; py: number } | null>(null);
 
   const clamp = (s: number, x: number, y: number, el: HTMLElement) => {
     const w = el.clientWidth;
@@ -344,9 +371,10 @@ function useZoom() {
         zoomAt(e.currentTarget, z.s * Math.exp(-e.deltaY / 500), px, py);
       },
       onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
-        if (z.s === 1) return;
-        drag.current = { px: e.clientX, py: e.clientY };
         e.currentTarget.setPointerCapture(e.pointerId);
+        // A second finger is not a swipe.
+        if (z.s === 1) swipe.current = e.isPrimary ? { px: e.clientX, py: e.clientY } : null;
+        else drag.current = { px: e.clientX, py: e.clientY };
       },
       onPointerMove: (e: ReactPointerEvent<HTMLElement>) => {
         const d = drag.current;
@@ -357,8 +385,14 @@ function useZoom() {
         drag.current = { px: e.clientX, py: e.clientY };
         setZ((z) => clamp(z.s, z.x + dx, z.y + dy, el));
       },
-      onPointerUp: () => (drag.current = null),
-      onPointerCancel: () => (drag.current = null),
+      onPointerUp: (e: ReactPointerEvent<HTMLElement>) => {
+        const from = swipe.current;
+        drag.current = swipe.current = null;
+        if (!from) return;
+        const dx = e.clientX - from.px;
+        if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(e.clientY - from.py)) onSwipe(dx > 0 ? 1 : -1);
+      },
+      onPointerCancel: () => (drag.current = swipe.current = null),
     },
   };
 }

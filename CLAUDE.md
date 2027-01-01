@@ -221,7 +221,8 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
   feature must not be interrupted at 7:00, remind them of this. It says nothing unless Android refuses the update. An uploaded APK reaches
   every phone by itself, so test it before `npm run upload`; going back needs a new build (the version must be higher).
 - Native code in `android/app/src/main/java/family/apps/`: `MainActivity` (downloads), `CameraPlayerPlugin` +
-  `CameraPlayerActivity` (Media3 player, one or two cameras stacked; the plugin was `RtspPlayer` before, and the page
+  `CameraPlayerActivity` (Media3 player, one or two cameras stacked; swiping goes through each camera and both, from `all` in its options, and keeps the
+  streams that stay; the plugin was `RtspPlayer` before, and the page
   tells an APK that old to update). It plays the cameras over the Tapo app's own protocol, with the hash from the
   server: `TapoDataSource` (port 8800, digest login, AES-decrypted MPEG-TS, after go2rtc's pkg/tapo) + `TapoStream`
   (no access unit delimiters in the H264, so `FLAG_DETECT_ACCESS_UNITS`; Tapo's own G.711 sound stream types).
@@ -255,7 +256,7 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
   API stays on an internal port. Streams are added with PATCH (memory only), so the hash isn't written to disk.
 - `web/sleep/src/laptopPlayer.ts` has a `play()` with the same options as the native `CameraPlayer`, so `camera.ts`
   uses whichever exists. `pages/CameraView.tsx` copies `CameraPlayerActivity` (NOT LIVE watchdog, reconnects, crying
-  sign, woke-up button); keep the two in step. The browser only looks for the relay after it was found once (⋮ → Cameras on this
+  sign, woke-up button, swiping); keep the two in step. The browser only looks for the relay after it was found once (⋮ → Cameras on this
   computer), so nobody else gets a local-network permission prompt.
 
 ### The nightly run (`laptop-improve/`, not an npm workspace)

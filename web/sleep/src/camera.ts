@@ -48,14 +48,17 @@ export function cacheCameras(cameras: Camera[], tapoHash: string | null) {
 
 /**
  * Opens one camera full screen, or both, one above the other. Rejects if any of them has no address, or the Tapo
- * password isn't set. While `childId` is asleep, the player shows for how long over the pictures.
+ * password isn't set. While `childId` is asleep, the player shows for how long over the pictures. Swiping there goes
+ * through each of `all` and both (an Android app from before that ignores `all`).
  */
-export async function playCameras(cams: Camera[], tapoHash: string | null, childId: number | null) {
+export async function playCameras(cams: Camera[], all: Camera[], tapoHash: string | null, childId: number | null) {
   if (!cams.length || cams.some((c) => !c.host) || !tapoHash) throw new Error('Camera not set up');
   // `slot` and `criesUrl` are for the crying sign, which the Android player asks for itself, and `childId` for the
   // sleeping time in the same answer.
+  const forPlayer = (c: Camera) => ({ host: c.host, name: c.name, slot: c.slot });
   await (native ?? laptopPlayer).play({
-    cameras: cams.map((c) => ({ host: c.host, name: c.name, slot: c.slot })),
+    cameras: cams.map(forPlayer),
+    all: all.filter((c) => c.host).map(forPlayer),
     tapoHash,
     criesUrl: new URL('/api/sleep/cries', location.origin).href,
     ...(childId !== null && { childId }),

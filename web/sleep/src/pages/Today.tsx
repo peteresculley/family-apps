@@ -111,7 +111,7 @@ function CameraButtons({ childId }: { childId: number }) {
       return;
     }
     // Not set up yet: that is done in the Family app.
-    playCameras(cams, tapoHash, childId).catch(() => location.assign('/f/devices'));
+    playCameras(cams, cameras, tapoHash, childId).catch(() => location.assign('/f/devices'));
   };
   return (
     <section className="camera-row" aria-label="Cameras">
