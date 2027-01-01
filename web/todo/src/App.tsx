@@ -9,7 +9,7 @@ import { Shopping } from './pages/Shopping';
 import { clearError, logout, useStore } from './store';
 import { UndoBar } from './UndoBar';
 
-// Two sections, like the Sleep app's Today/Trends: Shopping at /t/ (the start page) and the to-do lists at
+// Two sections, like the Sleep app's Today/History: Shopping at /t/ (the start page) and the to-do lists at
 // /t/lists, with each list at /t/<id> and its repeating items at /t/<id>/repeating.
 
 export function App() {

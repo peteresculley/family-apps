@@ -20,7 +20,7 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
 | AI assistants (MCP) | `/mcp`, `/oauth/*`, `/.well-known/*` | consent page in `oauth.ts`; list on `web/home/` | `oauth.ts`, `mcp.ts` | `oauth_clients`, `oauth_codes`, `oauth_grants`, `oauth_tokens` |
 | Messages | `/c/` (chats `/c/<id>`) | `web/messages/` | `routes.ts`, `uploads.ts`, `push.ts`, `webhook.ts` | `conversations`, `members`, `messages`, `attachments`, `api_tokens`, `push_subscriptions` |
 | To-do | `/t/` = Shopping, `/t/lists` = to-do lists (`/t/<id>`, repeating items `/t/<id>/repeating`) | `web/todo/` | `shopping.ts`, `todo.ts`, `todoRepeats.ts` | `shopping_items`, `todo_lists`, `todo_items`, `todo_repeats` |
-| Sleep | `/s/` (`/s/trends`) | `web/sleep/` | `sleep.ts`, `cries.ts`, `wakeLight.ts` | `sleeps`, `resettles`, `cries`, `cry_tokens` (children: `family_members`, + wake light columns) |
+| Sleep | `/s/` (`/s/history`) | `web/sleep/` | `sleep.ts`, `cries.ts`, `wakeLight.ts` | `sleeps`, `resettles`, `cries`, `cry_tokens` (children: `family_members`, + wake light columns) |
 | EatWell (recipes) | `/r/` (`/r/<id>`, `/r/<id>/cook`, `/r/<id>/edit`, `/r/new`) | `web/recipes/` | `recipes.ts` | `recipes`, `recipe_versions` |
 | Buttons | `/b/` (`/b/computers`) | `web/buttons/` | `buttons.ts` (+ helper `laptop-buttons/agent.mjs`) | `button_machines`, `buttons`, `button_runs` |
 | Family | `/f/` = Music, `/f/meals` (`/history`, `/stats`, `/catalog`, a dish `/catalog/<id>`), `/f/map` (this phone `/f/map/phone`), `/f/people`, `/f/devices` (a light's history `/f/devices/<id>`) | `web/family/` | `music.ts` (+ helper `laptop-music/agent.mjs`), `family.ts`, `meals.ts`, `dishes.ts`, `devices.ts` (+ helper `laptop-iot/agent.mjs`), `location.ts`, `fcm.ts` | `family_members`, `cameras`, `iot_hubs`, `iot_devices`, `iot_events`, `iot_commands`, `location_people`, `location_latest`, `music_players`, `meals`, `dishes`, `dish_versions` |
@@ -201,7 +201,7 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
 - Sleep app: day-based analysis happens in local time (`web/sleep/src/analysis.ts`, rules in
   `server/src/sleepDays.ts`). A "day" runs from `DAY_START_HOUR` (19:00, 7 pm) to 19:00 the next day; sleeps
   starting 19:00–06:00 count as night. The server stores epoch-ms start/end times; the MCP tools use its `TZ`.
-- Sleep app: `ChildPager.tsx` swipes between children on Today and Trends. Sleeps are loaded for every child, and
+- Sleep app: `ChildPager.tsx` swipes between children on Today (cameras, logging, and the last thing logged) and History (averages, chart, the whole log). Sleeps are loaded for every child, and
   how pages are shown (`useView` in `store.ts`) is shared by all. Keep transforms off its pages at rest: they hold
   `position: fixed` dialogs.
 

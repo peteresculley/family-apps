@@ -12,12 +12,14 @@ import {
 import type { Child, Cry, Sleep } from '../api';
 import { setView, useStore, useView } from '../store';
 import { useNow } from '../useNow';
+import { Log } from './Log';
 
 const RANGES = [7, 14, 30];
 const avgOf = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const criesIn = (cries: Cry[], d: DayStats) => cries.filter((c) => c.at >= d.start && c.at < d.end);
 
-export function Trends({ child }: { child: Child }) {
+/** Averages and the chart over the last days, and the log of the same days. */
+export function History({ child }: { child: Child }) {
   const sleeps = useStore((s) => s.sleeps[child.id]);
   const cries = useStore((s) => s.cries);
   const now = useNow(60_000);
@@ -30,7 +32,7 @@ export function Trends({ child }: { child: Child }) {
   const fmt = (ms: number | null) => (ms === null ? '—' : formatDuration(ms));
 
   return (
-    <div className="trends">
+    <div className="history">
       <div className="range">
         {RANGES.map((r) => (
           <button key={r} className={r === range ? 'active' : ''} onClick={() => setView({ range: r })}>
@@ -68,6 +70,8 @@ export function Trends({ child }: { child: Child }) {
         {asTable ? 'Hide table' : 'Show as table'}
       </button>
       {asTable && <DayTable days={days} cries={cries} />}
+
+      <Log child={child} days={days} now={now} />
     </div>
   );
 }

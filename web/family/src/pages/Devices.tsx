@@ -153,7 +153,7 @@ function Cameras({ onEdit }: { onEdit: () => void }) {
       <button className="ghost accent" onClick={onEdit}>
         Change the cameras
       </button>
-      <p className="fineprint">Watch them from the Sleep app’s camera button. Their names must match the Tapo app’s, for crying alerts.</p>
+      <p className="fineprint">Watch them in the Sleep app. Their names must match the Tapo app’s, for crying alerts.</p>
     </>
   );
 }

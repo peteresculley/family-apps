@@ -2,7 +2,7 @@
 //   /     the page linking to the apps (web/home)
 //   /c/   messages, with chats at /c/<id>
 //   /t/   to-do, with lists at /t/<id> (and their repeating items at /t/<id>/repeating)
-//   /s/   sleep, with /s/trends
+//   /s/   sleep, with /s/history (was /s/trends)
 //   /r/   recipes (EatWell), with /r/<id>, /r/<id>/cook, /r/<id>/edit and /r/new
 //   /b/   buttons that run scripts on a person's computer, with /b/computers
 //   /f/   family: music at /f/, the people at /f/people, home devices at /f/devices (a light's history at /f/devices/<id>), the Map at
@@ -19,7 +19,7 @@ const APPS = [
   { prefix: '/', clientRoutes: /^\/$/ },
   { prefix: '/c/', clientRoutes: /^\/c\/(\d+)?$/ },
   { prefix: '/t/', clientRoutes: /^\/t\/(\d+(\/repeating)?|lists)?$/ },
-  { prefix: '/s/', clientRoutes: /^\/s\/(trends)?$/ },
+  { prefix: '/s/', clientRoutes: /^\/s\/(history|trends)?$/ },
   { prefix: '/r/', clientRoutes: /^\/r\/(new|\d+(\/(cook|edit))?)?$/ },
   { prefix: '/b/', clientRoutes: /^\/b\/(computers)?$/ },
   { prefix: '/f/', clientRoutes: /^\/f\/(people|meals(\/(history|stats|catalog(\/\d+)?))?|devices(\/\d+)?|map(\/phone)?)?$/ },

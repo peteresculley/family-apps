@@ -173,8 +173,8 @@ export function CryAlertsDialog({ onClose }: { onClose: () => void }) {
         )}
 
         <p className="fineprint">
-          The server finds the camera by its name in the notification, so give each camera the same name in Camera settings
-          as in the Tapo app. If both parents’ phones pass on the same cry, it’s kept once. Turning it on here turns it off
+          The server finds the camera by its name in the notification, so give each camera the same name in the
+          Family app (Devices) as in the Tapo app. If both parents’ phones pass on the same cry, it’s kept once. Turning it on here turns it off
           on any other phone of yours.
         </p>
 

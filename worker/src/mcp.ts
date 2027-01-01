@@ -1599,7 +1599,7 @@ function buildServer(api: Api, me: UserRow, tz: string, used: (tool: string, at:
     app: z.enum(['home', 'messages', 'todo', 'sleep', 'recipes', 'buttons', 'family', 'today', 'assistant']).optional().describe('recipes is EatWell; assistant is what Claude and ChatGPT did'),
     kind: z.string().optional(),
     name: z.string().optional().describe('Exactly, e.g. "screen off"'),
-    screen: z.string().optional().describe('Exactly, e.g. "/s/trends"'),
+    screen: z.string().optional().describe('Exactly, e.g. "/s/history"'),
   };
   type UsageArgs = { from?: string; to?: string; person?: string; app?: string; kind?: string; name?: string; screen?: string };
   async function usageQuery({ person: who, ...a }: UsageArgs) {

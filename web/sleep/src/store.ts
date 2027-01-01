@@ -5,7 +5,7 @@ import { api, type Camera, type Child, type Cry, type Sleep, type SleepInput, ty
 import { cacheCameras, cachedCameras, nativeCameras, oldApk } from './camera';
 import { findRelay, relayRemembered } from './laptopPlayer';
 
-/** How much history is loaded: enough for the longest trends range. */
+/** How much history is loaded: enough for the History tab's longest range. */
 export const HISTORY_DAYS = 31;
 const DAY = 86_400_000;
 

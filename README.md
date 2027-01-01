@@ -8,7 +8,7 @@ Each installs on Android as its own PWA and works in any laptop browser.
 | `/` | Links to the apps, once signed in |
 | `/c/` | **Messages**: WhatsApp-style chat (below). Chats at `/c/<id>` |
 | `/t/` | **To-do**, in two sections. **Shopping** (`/t/`): one family shopping list with labels (e.g. a shop or aisle), a priority (high, medium or low: a red or blue border, high first in every sort; set it by tapping an item), filter (by label and priority) and sort ("My order", which you change by dragging items by their dots handle, also within each label under "By label"); bought items are kept as history, so adding something bought before suggests it and brings back its labels. **To-do** (`/t/lists`): lists that are *personal* (only you) or *shared* (everyone), each at `/t/<id>`; drag an item by its dots handle to reorder the list. **Repeating items** (list menu → Repeating items, `/t/<id>/repeating`): e.g. "every week: call about ID card" adds that item, with its assignee, to the list on schedule, but not while the one added last time is still open; set "Counting from" to *When the last one is done* to have it come back that long after the last one was checked off or deleted instead. Deleting an item (or buying one) shows an Undo bar for 6 seconds; the delete is only sent when it closes. Changes show up live. |
-| `/s/` | **Sleep**: log when each child falls asleep and wakes up, with daily totals, night vs naps, average bedtime / wake-up, average wake window and charts over 7, 14 or 30 days (`/s/trends`). **Resettling** marks a moment they half woke and were settled again, without splitting the sleep; after a wake-up, **Was resettled** opens the sleep again and keeps that time as a resettling (offered for 2 hours). Every person sees every child; the children are the ones in Family |
+| `/s/` | **Sleep**: a button for each baby camera and for both, and log when each child falls asleep and wakes up; the last thing logged can be corrected or removed right there. **History** (`/s/history`) has night vs naps, average bedtime / wake-up, average wake window and a chart over 7, 14 or 30 days, with the whole log of those days below, where everything can be changed. **Resettling** marks a moment they half woke and were settled again, without splitting the sleep; after a wake-up, **Was resettled** opens the sleep again and keeps that time as a resettling (offered for 2 hours). Every person sees every child; the children are the ones in Family |
 | `/r/` | **EatWell**: the family recipes, mostly saved by Claude or ChatGPT ("add this recipe to EatWell"). Search by title, ingredient or tag; each recipe records who added it. Steps reference ingredients as `{{key}}`, so they show their own amounts, scaled to the servings you pick. **Cook** shows one big step at a time and keeps the screen on. **Add to shopping list** puts the ingredients on the To-do shopping list at the chosen servings. Every edit keeps the previous version (**History** in the recipe menu, with Restore). Pictures are stored on the server (from a link an assistant passes, or a photo you add), and recipes and pictures stay readable offline. Recipes can only be deleted in the app, not by an assistant |
 | `/b/` | **Buttons**: big buttons on your phone that run scripts on your own computer (below). Each has a name, icon and colour, can ask before running, and shows how its last run went and what the script printed. Yours only, unless you share one: then everyone can see and press it, and only you can change it. Computers and their scripts at `/b/computers` |
 | `/f/` | **Family**, in five tabs. **Music** (`/f/`): pick a device, then play its songs, with the place in the song and the volume; several devices can play at once (below). **Meals** (`/f/meals`): what each of the parents and our children ate today, each meal with when it started, its items and their estimated calories, protein, fat, carbs, sugar and fiber; the days before (`/f/meals/history`) and averages with a chart over 7, 30 or 90 days (`/f/meals/stats`). Meals are recorded and corrected by telling Claude or ChatGPT ("we all had pancakes for breakfast"), for any day; the app only shows them. The **catalog** (`/f/meals/catalog`) holds the dishes had again and again, with what is in one usual portion; meals refer to it ("a third of a plate of lasagna"), so correcting a dish corrects every meal that had it, while a new version (made differently now) counts only from then on. Claude or ChatGPT keep it up, and it can be edited in the app. **Family** (`/f/people`): the family's people, each with their relationship (Sleep tracks the ones marked "Our child"; anyone can be linked to their sign-in). **Map** (`/f/map`, only for the people who share their location, below): where each of them is, as their phone last said. **Devices** (`/f/devices`): the smart lights at home (on/off, brightness, colour, for everyone) with each light's history at `/f/devices/<id>`, the two baby cameras' addresses, and the computer at home that watches the devices (below) |
@@ -94,15 +94,15 @@ What they add over the PWAs:
   ticked. It only shows them; tap it to open the app. Long-press the home screen → **Widgets** → **Today** to add it. It's
   up to date when you leave the app and right after midnight, and otherwise within about 15 minutes. You must be linked to your
   sign-in in Family (`/f/people`).
-- **Sleep: the baby cameras.** The camera button is a dropdown: either of the two cameras, or both at once (one
+- **Sleep: the baby cameras.** The buttons at the top of the Today tab open either of the two cameras, or both at once (one
   above the other), full screen with sound. Browsers can't play the cameras, so the phone plays them the way the
   Tapo app does (port 8800; not RTSP, which kept going to sleep), directly from the cameras, at their smaller stream
   (1280×720). It works on the home Wi-Fi, and no video goes through the server. The cameras' names and IP addresses,
-  and the Tapo account's password they need (**Family → Devices → Change the cameras**, or camera button → Camera
-  settings; only a SHA-256 hash of the password is kept, which is what the cameras check) are shared by everyone:
+  and the Tapo account's password they need (**Family → Devices → Change the cameras**;
+  only a SHA-256 hash of the password is kept, which is what the cameras check) are shared by everyone:
   they're stored on the server and each phone keeps a copy so the button works at once. AI assistants can't read
   them. `npm run admin -- --live tapo-hash` sets the password from a computer. APKs from before the Tapo protocol
-  can't play the cameras any more; their camera button says to install the new one. The minimize button or going home shrinks the camera (or both) into a floating window that keeps
+  can't play the cameras any more; their camera buttons say to install the new one. The minimize button or going home shrinks the camera (or both) into a floating window that keeps
   playing, with sound, while you use the phone; drag the window to the bottom (or tap it, then ✕) to close it.
   Back (button or gesture) closes the camera.
   Full screen, each camera zooms on its own: pinch to zoom, drag to move around a zoomed picture, double-tap to zoom
@@ -136,10 +136,10 @@ The first run downloads [go2rtc](https://github.com/AlexxIT/go2rtc) (a pinned ve
 `laptop-cameras/.go2rtc/`. It plays each camera the way the Tapo app does (with the camera addresses and Tapo password
 hash the page gets from the server) and turns it into WebRTC, with sound, about half a second behind. The
 video goes from the cameras to that computer only. Then, in the Sleep app in that computer's browser: **⋮ → Cameras on
-this computer → Connect** (allow the site to reach devices on your network if the browser asks). The camera button
-then works as on the phone: one camera or both stacked, in the window or full screen, with the **NOT LIVE** sign,
+this computer → Connect** (allow the site to reach devices on your network if the browser asks). The camera buttons
+then work as on the phone: one camera or both stacked, in the window or full screen, with the **NOT LIVE** sign,
 reconnecting by itself, and the crying sign. Double-click or scroll to zoom, drag to move. The browser remembers the
-relay and looks for it on each visit; the camera button appears whenever it's running.
+relay and looks for it on each visit; the camera buttons appear whenever it's running.
 
 The relay answers only the family site (and `localhost:8787`/`:5175` for development) and only plays a Tapo camera
 by its address; go2rtc's own API stays private to it.
@@ -199,7 +199,7 @@ Only notifications from TP-Link's apps that mention crying (English, German and 
 phone. The dialog lists the last few TP-Link notifications the phone saw and whether each was passed on, to check
 the wording matches. Each parent turns it on on their own phone.
 
-Each cry appears in the Sleep log and as a tick on the Trends timeline (tap one in the log to delete a false alarm),
+Each cry appears in the Sleep app's log and as a tick on the chart (both in History) (tap one in the log to delete a false alarm),
 and AI assistants can list them (`list_cries`). If both phones pass on the same cry, it's kept once (one per camera
 every 2 minutes). To test, play a crying sound near a camera.
 

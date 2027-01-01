@@ -25,7 +25,7 @@ export function LaptopCamerasDialog({ onClose }: { onClose: () => void }) {
           the browser can play. The video goes from the cameras to this computer only. If the browser asks whether
           this site may reach devices on your network, say yes.
         </p>
-        {state === 'running' && <p className="small cry-state on">The relay is running. The camera button is at the top.</p>}
+        {state === 'running' && <p className="small cry-state on">The relay is running. The cameras’ buttons are on the Today tab.</p>}
         {state === 'missing' && <p className="error">The relay isn’t running on this computer.</p>}
         <div className="dialog-actions">
           {available && (

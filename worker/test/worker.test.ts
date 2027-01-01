@@ -313,7 +313,7 @@ describe('web app routes', () => {
       '/': ['/', '/?next=/s/'],
       '/c/': ['/c/', '/c/12'],
       '/t/': ['/t/', '/t/3', '/t/lists', '/t/3/repeating'],
-      '/s/': ['/s/', '/s/trends'],
+      '/s/': ['/s/', '/s/history', '/s/trends'],
       '/r/': ['/r/', '/r/new', '/r/7', '/r/7/cook', '/r/7/edit'],
       '/b/': ['/b/', '/b/computers'],
       '/f/': ['/f/', '/f/people', '/f/meals', '/f/meals/history', '/f/meals/stats', '/f/meals/catalog', '/f/meals/catalog/3', '/f/map/phone', '/f/devices/3'],

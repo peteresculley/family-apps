@@ -81,6 +81,16 @@ export function formatAge(birthDate: string, now = new Date()) {
   return `${Math.floor(months / 12)} years`;
 }
 
+/** An hour by itself, as the clock here shows it: "14" or "2 PM". */
+export const hourLabel = (h: number) => (time.resolvedOptions().hour12 ? `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}` : String(h).padStart(2, '0'));
+
+/** The moment nearest to `t` at which the clock shows this: 23:50 is the evening before when `t` is just after midnight. */
+export function nearestTime(t: number, hour: number, minute: number) {
+  const d = new Date(t);
+  const on = (day: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + day, hour, minute).getTime();
+  return [-1, 0, 1].map(on).reduce((a, b) => (Math.abs(b - t) < Math.abs(a - t) ? b : a));
+}
+
 // <input type="datetime-local"> works in local time without a zone.
 export function toLocalInput(t: number) {
   const d = new Date(t);
