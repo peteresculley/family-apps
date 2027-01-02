@@ -12,7 +12,11 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Icon;
@@ -122,7 +126,8 @@ import androidx.media3.ui.PlayerView;
  *
  * Sleeping time: with a childId, the same answer also says since when that child is asleep (asleepSince), and while
  * it is, the time asleep ("42m", "1h 02m", as in the app) shows once, just above the first picture (below the
- * phone's camera hole), not in picture-in-picture.
+ * phone's camera hole). In picture-in-picture it shows at the bottom right once the window is tapped: Android draws what
+ * shows then and doesn't tell the app, so it is the icon of an action that does nothing.
  *
  * Woke up: while the youngest child is asleep (whichever child is chosen in the app), the answer has a wakeUp with that
  * sleep's id and the text for a button at the bottom, which logs the wake-up. In picture-in-picture it is an
@@ -183,6 +188,8 @@ public class CameraPlayerActivity extends AppCompatActivity {
     private static final String STATE_VIEW = "view";
 
     private static final String ACTION_WOKE_UP = "family.apps.CAMERA_WOKE_UP";
+    /** A tap on the sleeping time in picture-in-picture: nobody listens to it. */
+    private static final String ACTION_NOTHING = "family.apps.CAMERA_NOTHING";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::tick;
@@ -220,8 +227,8 @@ public class CameraPlayerActivity extends AppCompatActivity {
     private boolean waking;
     /** Silent since the wake-up was logged here. */
     private boolean muted;
-    /** The label of the wake-up action that picture-in-picture has now; null for none. */
-    private String pipAction;
+    /** What picture-in-picture's actions show now (pipActions()); empty for none. */
+    private String pipShows = "";
     /** The picture-in-picture window's wake-up action. */
     private final BroadcastReceiver wokeUpReceiver = new BroadcastReceiver() {
         @Override
@@ -887,24 +894,72 @@ public class CameraPlayerActivity extends AppCompatActivity {
     private PictureInPictureParams pipParams() {
         PictureInPictureParams.Builder b = new PictureInPictureParams.Builder().setAspectRatio(aspect());
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) b.setAutoEnterEnabled(true);
+        b.setActions(pipActions());
+        return b.build();
+    }
+
+    /**
+     * Once the window is tapped: the youngest child's wake-up at the bottom left, and how long they have been asleep at
+     * the bottom right. Android centres the row of actions, right under its own full screen button, so invisible ones that
+     * do nothing fill the places between them.
+     */
+    private List<RemoteAction> pipActions() {
         WakeUp w = wakeUp;
-        pipAction = w == null ? null : w.label;
-        if (w == null) {
-            b.setActions(Collections.emptyList());
-        } else {
-            PendingIntent tap = PendingIntent.getBroadcast(this, 0, new Intent(ACTION_WOKE_UP).setPackage(getPackageName()), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            List<RemoteAction> actions = new ArrayList<>();
-            actions.add(new RemoteAction(Icon.createWithResource(this, R.drawable.ic_crying_baby), w.label, w.label + ", sound off", tap));
-            // Android centres the row of buttons, right under its own full screen button. Invisible ones that do nothing
-            // fill the row, so that this one ends up at the bottom left.
-            for (int i = 1; i < getMaxNumPictureInPictureActions(); i++) {
-                RemoteAction blank = new RemoteAction(Icon.createWithResource(this, R.drawable.ic_blank), " ", " ", tap);
+        String asleep = asleepFor();
+        pipShows = pipShows(w, asleep);
+        if (pipShows.isEmpty()) return Collections.emptyList();
+        PendingIntent nothing = broadcast(ACTION_NOTHING);
+        int places = getMaxNumPictureInPictureActions();
+        List<RemoteAction> actions = new ArrayList<>();
+        for (int i = 0; i < places; i++) {
+            if (i == 0 && w != null) {
+                actions.add(new RemoteAction(Icon.createWithResource(this, R.drawable.ic_crying_baby), w.label, w.label + ", sound off", broadcast(ACTION_WOKE_UP)));
+            } else if (i == places - 1 && asleep != null) {
+                // Not disabled, as Android dims those.
+                actions.add(new RemoteAction(textIcon(asleep.split(" ")), "Asleep " + asleep, "Asleep " + asleep, nothing));
+            } else {
+                RemoteAction blank = new RemoteAction(Icon.createWithResource(this, R.drawable.ic_blank), " ", " ", nothing);
                 blank.setEnabled(false);
                 actions.add(blank);
             }
-            b.setActions(actions);
         }
-        return b.build();
+        return actions;
+    }
+
+    private static String pipShows(WakeUp w, String asleep) {
+        return (w == null ? "" : w.label) + (asleep == null ? "" : "|" + asleep);
+    }
+
+    private PendingIntent broadcast(String action) {
+        return PendingIntent.getBroadcast(this, 0, new Intent(action).setPackage(getPackageName()), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    /** Short lines of text as an icon, all the same size and as big as fits: Android shows it at only 24 dp or so. */
+    private static Icon textIcon(String[] lines) {
+        final int size = 192, gap = 22;
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(Color.WHITE);
+        paint.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(100);
+        Rect bounds = new Rect();
+        float widest = 1;
+        for (String line : lines) {
+            paint.getTextBounds(line, 0, line.length(), bounds);
+            widest = Math.max(widest, bounds.width());
+        }
+        paint.getTextBounds("0", 0, 1, bounds);
+        float scale = Math.min((size - 4) / widest, (size - 4 - gap * (lines.length - 1f)) / lines.length / bounds.height());
+        paint.setTextSize(100 * scale);
+        float lineH = bounds.height() * scale;
+        Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        float y = (size - lineH * lines.length - gap * (lines.length - 1)) / 2 + lineH;
+        for (String line : lines) {
+            canvas.drawText(line, size / 2f, y, paint);
+            y += lineH + gap;
+        }
+        return Icon.createWithBitmap(bitmap);
     }
 
     private void updatePipParams() {
@@ -935,7 +990,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
     /** The button at the bottom, while the youngest child is asleep; in picture-in-picture, the window's action. */
     private void updateWakeButton() {
         WakeUp w = wakeUp;
-        if (!java.util.Objects.equals(pipAction, w == null ? null : w.label)) updatePipParams();
+        if (!pipShows.equals(pipShows(w, asleepFor()))) updatePipParams();
         if (w == null || isInPictureInPictureMode()) {
             wakeButton.setVisibility(View.GONE);
             return;
@@ -946,15 +1001,21 @@ public class CameraPlayerActivity extends AppCompatActivity {
         wakeButton.setVisibility(View.VISIBLE);
     }
 
-    /** The time asleep at the top, while the child is asleep and not in picture-in-picture. */
-    private void updateAsleep() {
+    /** How long the child has been asleep ("42m", "1h 02m", as in the app); null when awake or not known. */
+    private String asleepFor() {
         long since = asleepSince;
-        if (since <= 0 || isInPictureInPictureMode()) {
+        if (since <= 0) return null;
+        long m = Math.round(Math.max(0, System.currentTimeMillis() + clockOffset - since) / 60000.0);
+        return m < 60 ? m + "m" : (m / 60) + "h " + String.format(java.util.Locale.ROOT, "%02d", m % 60) + "m";
+    }
+
+    /** The time asleep at the top, while the child is asleep; in picture-in-picture it is with the window's actions. */
+    private void updateAsleep() {
+        String text = asleepFor();
+        if (text == null || isInPictureInPictureMode()) {
             asleepLabel.setVisibility(View.GONE);
             return;
         }
-        long m = Math.round(Math.max(0, System.currentTimeMillis() + clockOffset - since) / 60000.0);
-        String text = m < 60 ? m + "m" : (m / 60) + "h " + String.format(java.util.Locale.ROOT, "%02d", m % 60) + "m";
         if (!text.contentEquals(asleepLabel.getText())) asleepLabel.setText(text);
         asleepLabel.setVisibility(View.VISIBLE);
         placeAsleep();

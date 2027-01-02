@@ -223,7 +223,7 @@ Not used any more; it goes away once the move to Cloudflare has settled. Until t
   every phone by itself, so test it before `npm run upload`; going back needs a new build (the version must be higher).
 - Native code in `android/app/src/main/java/family/apps/`: `MainActivity` (downloads), `CameraPlayerPlugin` +
   `CameraPlayerActivity` (Media3 player, one or two cameras stacked; swiping goes through each camera and both, from `all` in its options, and keeps the
-  streams that stay; the plugin was `RtspPlayer` before, and the page
+  streams that stay; the floating window's buttons are drawn by Android, which gives only small icons and no sign of a tap, so the time asleep there is an icon; the plugin was `RtspPlayer` before, and the page
   tells an APK that old to update). It plays the cameras over the Tapo app's own protocol, with the hash from the
   server: `TapoDataSource` (port 8800, digest login, AES-decrypted MPEG-TS, after go2rtc's pkg/tapo) + `TapoStream`
   (no access unit delimiters in the H264, so `FLAG_DETECT_ACCESS_UNITS`; Tapo's own G.711 sound stream types).
