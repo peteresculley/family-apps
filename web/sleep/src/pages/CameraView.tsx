@@ -12,7 +12,8 @@ import { useNow } from '../useNow';
  * when frames stop, a connection shows nothing in time, or it fails. Crying comes over
  * the page's live connection and pulses a sound sign over the camera that heard it (and a note says when that
  * connection is gone). It keeps the screen on. While the youngest child is asleep (whichever child is chosen in the
- * app), how long shows once at the top, and a button at the bottom logs that they woke up.
+ * app), how long shows once at the top, and a button at the bottom logs that they woke up. (The phone has it
+ * higher up, away from swipes up from the edge; there is no such edge here.)
  *
  * Swiping or dragging left, or the → key, goes to the next view, and right (←) to the one before, round and round: each
  * camera alone, then both. A camera that is in the next view too plays on.

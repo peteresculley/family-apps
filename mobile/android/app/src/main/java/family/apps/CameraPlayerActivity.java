@@ -130,7 +130,8 @@ import androidx.media3.ui.PlayerView;
  * shows then and doesn't tell the app, so it is the icon of an action that does nothing.
  *
  * Woke up: while the youngest child is asleep (whichever child is chosen in the app), the answer has a wakeUp with that
- * sleep's id and the text for a button at the bottom, which logs the wake-up. In picture-in-picture it is an
+ * sleep's id and the text for a button, which logs the wake-up. It is kept away from the bottom, where swiping up from the
+ * edge pressed it: above the time with one camera, in the middle of the screen with two. In picture-in-picture it is an
  * action of the window instead (a crying baby at the bottom left, once the window is tapped). Either way
  * the cameras are then silent, also with the screen off, until they are closed or opened again from the app.
  *
@@ -323,8 +324,7 @@ public class CameraPlayerActivity extends AppCompatActivity {
         wakeButton.setPadding((int) (28 * density), (int) (14 * density), (int) (28 * density), (int) (14 * density));
         wakeButton.setVisibility(View.GONE);
         wakeButton.setOnClickListener((v) -> logWokeUp());
-        FrameLayout.LayoutParams wakeParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        wakeParams.setMargins(0, 0, 0, (int) (40 * density));
+        FrameLayout.LayoutParams wakeParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         root.addView(wakeButton, wakeParams);
         setContentView(root);
         setFeeds(getIntent());
@@ -987,18 +987,33 @@ public class CameraPlayerActivity extends AppCompatActivity {
         handler.postDelayed(tick, TICK_MS);
     }
 
-    /** The button at the bottom, while the youngest child is asleep; in picture-in-picture, the window's action. */
+    /** The button, while the youngest child is asleep; in picture-in-picture, the window's action. */
     private void updateWakeButton() {
         WakeUp w = wakeUp;
         if (!pipShows.equals(pipShows(w, asleepFor()))) updatePipParams();
-        if (w == null || isInPictureInPictureMode()) {
+        if (w == null || isInPictureInPictureMode() || !laidOut()) {
             wakeButton.setVisibility(View.GONE);
             return;
         }
         if (!w.label.contentEquals(wakeButton.getText())) wakeButton.setText(w.label);
         wakeButton.setEnabled(!waking);
         wakeButton.setAlpha(waking ? 0.6f : 1);
+        placeWakeButton();
         wakeButton.setVisibility(View.VISIBLE);
+    }
+
+    /** With two cameras, in the middle between them. With one, halfway between the time asleep and the top of the screen. */
+    private void placeWakeButton() {
+        float h = heightOf(wakeButton), gap = 8 * density, y;
+        if (feeds.size() > 1) {
+            y = feeds.get(1).view.getTop() - h / 2;
+        } else {
+            float time = asleepTop();
+            y = Math.max((time - h) / 2, buttons.getBottom() + gap);
+            // No room above it (the phone on its side, where the picture fills the height): right below it.
+            if (y + h + gap > time) y = time + heightOf(asleepLabel) + gap;
+        }
+        if (wakeButton.getTranslationY() != y) wakeButton.setTranslationY(y);
     }
 
     /** How long the child has been asleep ("42m", "1h 02m", as in the app); null when awake or not known. */
@@ -1018,25 +1033,25 @@ public class CameraPlayerActivity extends AppCompatActivity {
         }
         if (!text.contentEquals(asleepLabel.getText())) asleepLabel.setText(text);
         asleepLabel.setVisibility(View.VISIBLE);
-        placeAsleep();
+        if (!laidOut()) return; // the next tick places it
+        float y = asleepTop();
+        if (asleepLabel.getTranslationY() != y) asleepLabel.setTranslationY(y);
+    }
+
+    private boolean laidOut() {
+        return !feeds.isEmpty() && feeds.get(0).view.getWidth() > 0 && feeds.get(feeds.size() - 1).view.getHeight() > 0;
     }
 
     /**
-     * Just above the top camera's picture (letterboxed in the middle of its half by the "fit" resize mode), but never
-     * up into the phone's camera hole or status bar area; when the picture fills the height, over its top edge.
+     * Where the time asleep goes: just above the top camera's picture (letterboxed in the middle of its half by the "fit"
+     * resize mode), but never up into the phone's camera hole or status bar area; when the picture fills the height,
+     * over its top edge.
      */
-    private void placeAsleep() {
-        if (feeds.isEmpty()) return;
+    private float asleepTop() {
         Feed first = feeds.get(0);
         int w = first.view.getWidth(), h = first.view.getHeight();
-        if (w == 0 || h == 0) return; // not laid out yet: the next tick places it
         float pictureH = Math.min(h, w / first.ratio);
         float pictureTop = first.view.getTop() + (h - pictureH) / 2;
-        int labelH = asleepLabel.getHeight();
-        if (labelH == 0) {
-            asleepLabel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
-            labelH = asleepLabel.getMeasuredHeight();
-        }
         int safeTop = 0;
         WindowInsets insets = asleepLabel.getRootWindowInsets();
         if (insets != null) {
@@ -1044,8 +1059,13 @@ public class CameraPlayerActivity extends AppCompatActivity {
             if (cutout != null) safeTop = cutout.getSafeInsetTop();
         }
         float gap = 8 * density;
-        float y = Math.max(safeTop + gap, pictureTop - labelH - gap);
-        if (asleepLabel.getTranslationY() != y) asleepLabel.setTranslationY(y);
+        return Math.max(safeTop + gap, pictureTop - heightOf(asleepLabel) - gap);
+    }
+
+    /** Also before it is first laid out. */
+    private static int heightOf(View v) {
+        if (v.getHeight() == 0) v.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        return v.getHeight() == 0 ? v.getMeasuredHeight() : v.getHeight();
     }
 
     private static String ago(long ms) {

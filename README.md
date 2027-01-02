@@ -120,7 +120,8 @@ What they add over the PWAs:
   APK from this version or later.
   **Time asleep:** while the youngest child is asleep, how long shows above the picture. On the floating window, tap the
   window and it shows at the bottom right (needs the APK from this version or later).
-  **Woke up:** while the youngest child is asleep, a button at the bottom (*<name> woke up*) logs the wake-up at once,
+  **Woke up:** while the youngest child is asleep, a button (*<name> woke up*; above the time with one camera, between the
+  pictures with both) logs the wake-up at once,
   before you run upstairs. It also turns the cameras' sound off, with the screen off too, until you close the cameras
   and open them again. On the floating window, tap the window and then the crying baby (bottom left) for the same. If they went back to sleep after all, tap **Was resettled** in the app. Needs the APK from
   this version or later; it's on the cameras in a computer's browser too.
