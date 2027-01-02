@@ -179,10 +179,13 @@ textarea.text-input { resize: vertical; font-family: ui-monospace, 'SF Mono', Me
 .meals-page .card h3 { margin: 0; font-size: 1rem; }
 .kcal-big { display: flex; align-items: baseline; gap: 6px; }
 .kcal-big strong { font-size: 2rem; line-height: 1.2; }
-.nutrients { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 8px 0 0; }
-.nutrients div { display: flex; flex-direction: column; min-width: 0; }
-.nutrients dt { color: var(--muted); font-size: 0.75rem; }
-.nutrients dd { margin: 0; font-weight: 600; font-size: 0.95rem; }
+.nutrients { margin: 8px 0 0; font-size: 0.95rem; }
+.nutrients div { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-top: 1px solid var(--border); }
+.nutrients dt, .nutrients dd { margin: 0; font-weight: 600; }
+.nutrients dd { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nutrients .part { padding-left: 16px; border-top: none; padding-top: 0; }
+.nutrients .part dt, .nutrients .part dd, .nutrients .confidence dt, .nutrients .confidence dd { font-weight: 400; color: var(--muted); font-size: 0.9rem; }
+.nutrients-note { display: block; margin-top: 4px; }
 details.meal { margin-top: 12px; }
 .meal-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .meal-kind { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--accent); }

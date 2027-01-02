@@ -1240,17 +1240,27 @@ function buildServer(api: Api, me: UserRow, tz: string, used: (tool: string, at:
   }
 
   const grams = (what: string) => z.number().min(0).describe(what);
+  const PART_HELP = 'Give it whenever you can estimate it sensibly, 0 when there is none; leave it out when you can\'t tell';
+  const CONFIDENCE_HELP =
+    'Always give it: how close these numbers probably are, amount and contents together, 0 to 1. About 0.95: a label and a weighed amount; 0.8: a known food, amount well known; ' +
+    '0.6: amount or recipe estimated, e.g. from a photo; 0.4 or less: mostly a guess';
+  /** For descriptions of tools that give sums. */
+  const SUMS_HELP = 'confidence (0 to 1) is how good the estimates are, weighted by calories; `partial` names what is not known for every food, so the real number is higher.';
   type ItemIn = Omit<MealItem, 'amount'> & { amount?: string };
   // Made anew for each use: a shared one becomes a $ref in the schema, which not every assistant follows.
   const mealItem = () => z.object({
     name: z.string().min(1).max(120).describe('One food, e.g. "Brown rice, cooked"'),
     amount: z.string().max(60).optional().describe('How much one person had, e.g. "150 g", "2 slices", "1 cup (240 ml)"'),
     calories: z.number().min(0).describe('kcal'),
-    protein: grams('g'),
-    fat: grams('g'),
+    fat: grams('g, all of it'),
+    saturated_fat: grams(`g, the part of fat that is saturated. ${PART_HELP}`).optional(),
     carbs: grams('g, without the fiber'),
-    sugar: grams('g, the part of carbs that is sugar'),
-    fiber: grams('g'),
+    sugar: grams(`g, the part of carbs that is sugar. ${PART_HELP}`).optional(),
+    fiber: grams('g, all of it'),
+    soluble_fiber: grams(`g, the part of fiber that is soluble. ${PART_HELP}`).optional(),
+    insoluble_fiber: grams('g, the rest of the fiber: the two add up to it').optional(),
+    protein: grams('g'),
+    confidence: z.number().min(0).max(1).optional().describe(CONFIDENCE_HELP),
   });
   const mealTime = z.enum(MEAL_TIMES.map((m) => m.key) as [MealTime, ...MealTime[]]);
   const MEAL_TIME_HELP = 'breakfast, lunch or dinner, by the time of day. snack or late_snack (late at night) only if the person says it was a snack';
@@ -1285,7 +1295,7 @@ function buildServer(api: Api, me: UserRow, tz: string, used: (tool: string, at:
       title: 'What we ate',
       description:
         'Every meal from one date to another (both included; today by default), complete, in the order of the day: who had it, when they started eating (`time`; after_midnight: in the night after that date), description, all items with amounts and nutrition ' +
-        '(kcal, and grams), and what each person had in all per day. A meal several people had exactly alike is one entry with each person\'s meal_id in eaten_by. ' +
+        '(kcal, and grams), and what each person had in all per day. ' + SUMS_HELP + ' A meal several people had exactly alike is one entry with each person\'s meal_id in eaten_by. ' +
         'The meal_ids are what update_meals and delete_meals need. For averages over longer times use meal_statistics.',
       inputSchema: {
         from: z.string().optional().describe('YYYY-MM-DD, default today (or `to`)'),
@@ -1404,7 +1414,8 @@ function buildServer(api: Api, me: UserRow, tz: string, used: (tool: string, at:
       title: 'Meal statistics',
       description:
         "What each person ate on average per day from one date to another (default: the last 30 days), also per kind of meal, and each day's total. " +
-        'Only days with something recorded count, and today is left out of the averages while it is still going. A low day can be one that was not recorded in full.',
+        'Only days with something recorded count, and today is left out of the averages while it is still going. A low day can be one that was not recorded in full. ' +
+        SUMS_HELP,
       inputSchema: {
         from: z.string().optional().describe('YYYY-MM-DD, default 30 days before `to`'),
         to: z.string().optional().describe('YYYY-MM-DD, default today; at most 366 days in all'),
@@ -1469,7 +1480,7 @@ function buildServer(api: Api, me: UserRow, tz: string, used: (tool: string, at:
       title: 'Catalog of dishes',
       description:
         'The catalog of dishes and foods the family has again and again: name, other names, what one portion is and its nutrition, as they make it now. ' +
-        'Look here before recording a meal. What is in a dish and its older versions: get_dish.',
+        'Look here before recording a meal. What is in a dish and its older versions: get_dish. ' + SUMS_HELP,
       inputSchema: {},
       annotations: READ,
     },

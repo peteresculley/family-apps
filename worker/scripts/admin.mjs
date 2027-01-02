@@ -35,6 +35,8 @@ const USAGE = `npm run admin -- [--live] <command>
   tapo-hash [password]               the Tapo account's password the cameras are played with (asked if not
                                      given; only its SHA-256 is sent); "none" removes it
   improver-token                     a new key for laptop-improve/ ("npm run improve -- install" does this itself)
+  nutrition [file.json]              foods in meals and dishes without saturated fat, sugar, kinds of fiber or confidence; with a
+                                     file ([{name, amount, calories, saturated_fat, …}]), adds these where missing first
   unknown-routes [days]              requests that matched nothing
   counts                             rows per table
   backup <file.json>                 save the whole database (not the files in R2); holds secrets, keep it safe
@@ -189,6 +191,13 @@ switch (command) {
   case 'improver-token':
     console.log((await call('improver-token')).token);
     break;
+  case 'nutrition': {
+    const { changed, unused, lacking } = await call('nutrition', { estimates: rest[0] ? JSON.parse(fs.readFileSync(rest[0], 'utf8')) : [] });
+    if (unused.length) console.log('Matched nothing:', unused);
+    console.log(JSON.stringify(lacking, null, 1));
+    console.log(`Added to ${changed} foods; ${lacking.length} different ones still lack something`);
+    break;
+  }
   case 'unknown-routes':
     console.table((await call('unknown-routes', { days: rest[0] })).routes);
     break;

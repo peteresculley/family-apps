@@ -200,6 +200,51 @@ describe('meals', () => {
     expect((await call('meal_statistics', { person: 'me' })).people[0]).toMatchObject({ days_recorded: 3, average_per_day: { calories: 500 } });
   });
 
+  it('keeps the parts of fat, carbs and fiber when they are known, and how sure the estimates are', async () => {
+    const full = { saturated_fat: 2, soluble_fiber: 1, confidence: 0.9 }; // the other fiber follows from it
+    const one = (await add(['me'], { meal: 'lunch', items: [item('Stew', 300, full), item('Water', 0, { protein: 0, fat: 0, carbs: 0, sugar: undefined, fiber: 0, confidence: 1 })] })).saved[0];
+    expect(one.items[0]).toMatchObject({ saturated_fat: 2, soluble_fiber: 1, insoluble_fiber: 2, confidence: 0.9 });
+    // No fat has no saturated fat, so nothing is missing. By calories, so the water doesn't count.
+    expect(one.total_each).toEqual({ calories: 300, fat: 5, saturated_fat: 2, carbs: 20, sugar: 2, fiber: 3, soluble_fiber: 1, insoluble_fiber: 2, protein: 10, confidence: 0.9 });
+
+    // Not known for one of them: the sum says so. Not known for any: left out.
+    const two = (await add(['me'], { items: [item('Stew', 300, full), item('Bread', 100, { sugar: undefined, confidence: 0.5 })] })).saved[0];
+    expect(two.total_each).toMatchObject({ saturated_fat: 2, sugar: 2, soluble_fiber: 1, confidence: 0.8, partial: ['saturated_fat', 'sugar', 'soluble_fiber', 'insoluble_fiber'] });
+    const none = (await add(['me'], { date: '2027-01-09' })).saved[0].total_each;
+    expect(none).not.toHaveProperty('saturated_fat');
+    expect(none).not.toHaveProperty('confidence');
+    expect(none).not.toHaveProperty('partial');
+
+    // A dish passes on what isn't known about it, and averages count a part over the days it is known for.
+    await call('add_dish', { name: 'Pie', portion: '1 piece', items: [item('Filling', 100, { saturated_fat: 3, confidence: 0.6 }), item('Crust', 100, { confidence: 0.6 })] });
+    const pie = (await add(['me'], { date: '2027-01-08', items: undefined, dishes: [{ dish: 'Pie', portions: 0.5 }] })).saved[0];
+    expect(pie.total_each).toMatchObject({ calories: 100, saturated_fat: 1.5, confidence: 0.6, partial: ['saturated_fat'] });
+    const { average_per_day: avg } = (await call('meal_statistics', { from: '2027-01-08', to: '2027-01-09' })).people[0];
+    expect(avg).toMatchObject({ calories: 350, saturated_fat: 1.5, confidence: 0.6, partial: ['saturated_fat'] });
+
+    const wrong = async (more: object) => (await add(['me'], { items: [item('Stew', 300, more)] })).error;
+    expect(await wrong({ saturated_fat: 6 })).toMatch(/saturated_fat \(6 g\) can't be more than fat \(5 g\)/);
+    expect(await wrong({ soluble_fiber: 1, insoluble_fiber: 1 })).toMatch(/must add up to fiber \(3 g\)/);
+    expect(await wrong({ confidence: 80 })).toMatch(/confidence/);
+  });
+
+  it('fills in estimates for foods recorded without them, never in place of one', async () => {
+    const nutrition = async (estimates: object[]) =>
+      app.inject({ method: 'POST', url: '/api/admin/nutrition', headers: { authorization: 'Bearer test-admin' }, payload: { estimates } });
+    await add(['me', 'anna'], { items: [item('Curry', 400, { amount: '300 g', saturated_fat: 1 }), item('Rice', 200)] });
+    await call('add_dish', { name: 'Rice bowl', portion: '1 bowl', items: [item('Rice', 200)] });
+    expect((await nutrition([])).json()).toMatchObject({ changed: 0, lacking: [{ name: 'Curry' }, { name: 'Rice' }] });
+    const rice = { name: 'Rice', amount: '', calories: 200, saturated_fat: 0.5, soluble_fiber: 1, confidence: 0.7 };
+    // All or none.
+    expect((await nutrition([rice, { name: 'Curry', amount: '300 g', calories: 400, soluble_fiber: 9 }])).statusCode).toBe(400);
+    expect((await nutrition([])).json().lacking).toHaveLength(2);
+    const done = (await nutrition([rice, { name: 'Curry', amount: '300 g', calories: 400, saturated_fat: 4, protein: 99 }, { name: 'Soup', amount: '', calories: 1 }])).json();
+    expect(done).toMatchObject({ changed: 3, unused: [['Soup', '', 1]], lacking: [{ name: 'Curry', saturated_fat: 1 }] });
+    const [meal] = (await call('list_meals')).meals;
+    expect(meal.items).toMatchObject([{ name: 'Curry', saturated_fat: 1, protein: 10 }, { name: 'Rice', saturated_fat: 0.5, insoluble_fiber: 2, confidence: 0.7 }]);
+    expect((await call('get_dish', { dish: 'Rice bowl' })).dish.versions[0].nutrition_per_portion).toMatchObject({ saturated_fat: 0.5, confidence: 0.7 });
+  });
+
   it('checks what it is given, and saves all or none', async () => {
     const post = (meals: unknown, headers: object = p) => app.inject({ method: 'POST', url: '/api/meals', headers, payload: { meals } });
     const good = { memberIds: [who.Peter], meal: 'lunch', description: 'Soup', items: [item('Soup', 100)] };

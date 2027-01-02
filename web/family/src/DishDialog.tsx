@@ -5,13 +5,18 @@ import { api, type Dish, type DishVersion } from './api';
 import { mealsMayHaveChanged } from './store';
 
 type Mode = 'add' | 'correct' | 'new-version';
-/** An item while it is typed: numbers as text. */
-type Draft = Record<'name' | 'amount' | (typeof NUTRIENTS)[number]['key'], string>;
+/** An item while it is typed: numbers as text, the confidence in percent. Those left empty aren't known. */
+type Draft = Record<'name' | 'amount' | 'confidence' | (typeof NUTRIENTS)[number]['key'], string>;
 
 const draft = (i?: MealItem) =>
-  ({ name: i?.name ?? '', amount: i?.amount ?? '', ...Object.fromEntries(NUTRIENTS.map(({ key }) => [key, i ? String(i[key]) : ''])) }) as Draft;
+  ({ name: i?.name ?? '', amount: i?.amount ?? '', ...Object.fromEntries(NUTRIENTS.map(({ key }) => [key, String(i?.[key] ?? '')])), confidence: i?.confidence === undefined ? '' : String(Math.round(i.confidence * 100)) }) as Draft;
 const finished = (d: Draft) =>
-  ({ name: d.name.trim(), amount: d.amount.trim(), ...Object.fromEntries(NUTRIENTS.map(({ key }) => [key, Number(d[key])])) }) as unknown as MealItem;
+  ({
+    name: d.name.trim(),
+    amount: d.amount.trim(),
+    ...Object.fromEntries(NUTRIENTS.filter(({ key }) => d[key] !== '').map(({ key }) => [key, Number(d[key])])),
+    ...(d.confidence !== '' && { confidence: Number(d.confidence) / 100 }),
+  }) as MealItem;
 
 /** A new dish, a correction (which counts for every meal that had this version), or a new version (which doesn't). */
 export function DishDialog({ mode, dish, version, onClose, onSaved }: { mode: Mode; dish?: Dish; version?: DishVersion; onClose: () => void; onSaved: (d: Dish) => void }) {
@@ -106,12 +111,27 @@ export function DishDialog({ mode, dish, version, onClose, onSaved }: { mode: Mo
                     min={0}
                     max={20000}
                     step="any"
-                    required
+                    required={!('of' in x)}
+                    placeholder={'of' in x ? '?' : undefined}
                     value={item[x.key]}
                     onChange={(e) => setItem(n, x.key, e.target.value)}
                   />
                 </label>
               ))}
+              <label>
+                Confidence (%)
+                <input
+                  className="text-input"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={100}
+                  step={1}
+                  placeholder="?"
+                  value={item.confidence}
+                  onChange={(e) => setItem(n, 'confidence', e.target.value)}
+                />
+              </label>
             </div>
             {items.length > 1 && (
               <button
@@ -127,6 +147,7 @@ export function DishDialog({ mode, dish, version, onClose, onSaved }: { mode: Mo
             )}
           </fieldset>
         ))}
+        <p className="fineprint">Those with a question mark can stay empty.</p>
         <button type="button" className="ghost accent" onClick={() => setItems((all) => [...all, draft()])}>
           Add a food
         </button>

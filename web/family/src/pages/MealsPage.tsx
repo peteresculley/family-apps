@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { navigate } from '../../../shared/router';
 import { addUp, averageByMeal, dailyAverage, mealTimeLabel, NUTRIENTS, type MealTotal, type Nutrition } from '../../../../server/src/nutrition';
 import { api, type Meal, type MealList } from '../api';
-import { amount, dayLabel, inShort, ItemList, Totals, useMeals } from '../meals';
+import { amount, dayLabel, inShort, ItemList, partAmount, percent, Totals, useMeals } from '../meals';
 import { mealsMayHaveChanged, useStore } from '../store';
 import { clock } from '../time';
 import { CatalogView, DishView } from './MealCatalog';
@@ -232,6 +232,7 @@ function Stats({ totals, from, today, range }: { totals: MealTotal[]; from: stri
                   {NUTRIENTS.map((n) => (
                     <th key={n.key}>{n.key === 'calories' ? 'kcal' : n.label}</th>
                   ))}
+                  <th>Confidence</th>
                 </tr>
               </thead>
               <tbody>
@@ -240,8 +241,9 @@ function Stats({ totals, from, today, range }: { totals: MealTotal[]; from: stri
                     <td>{mealTimeLabel(m.meal)}</td>
                     <td>{m.days}</td>
                     {NUTRIENTS.map((n) => (
-                      <td key={n.key}>{amount(m.average[n.key])}</td>
+                      <td key={n.key}>{'of' in n ? (partAmount(m.average, n.key)?.replace(/\sg$/, '') ?? '–') : amount(m.average[n.key])}</td>
                     ))}
+                    <td>{m.average.confidence === undefined ? '–' : percent(m.average.confidence)}</td>
                   </tr>
                 ))}
               </tbody>

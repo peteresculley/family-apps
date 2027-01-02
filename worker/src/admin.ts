@@ -16,6 +16,7 @@ import {
   listSessions,
   listUsers,
   memberIds,
+  personIds,
   revokeApiTokens,
   revokeOAuthGrants,
   setDisabled,
@@ -24,6 +25,7 @@ import {
   type UserRow,
 } from './store.js';
 import { listUnknownRoutes } from './unknownRoutes.js';
+import { fillNutrition } from './dishes.js';
 import { hostOfRtsp, setTapoHash, tapoHash } from './devices.js';
 import { newImproverToken } from './improve.js';
 import { locationAdmin } from './location.js';
@@ -140,6 +142,12 @@ export function registerAdminRoutes(app: App, s: Services, buttons: ButtonsApi) 
     'location-remove': (a) => ({ removed: locationAdmin.remove(db, need(a).id), people: locationAdmin.list(db) }),
     /** The key of the computer that improves the apps (laptop-improve/); a new one replaces the old. */
     'improver-token': () => ({ token: newImproverToken(db) }),
+    /** Adds estimates to foods recorded without them (all of them or none), and says which still lack some. */
+    nutrition: (a) => {
+      const done = fillNutrition(db, a.estimates ?? []);
+      if (done.changed) hub.publish(personIds(db), { type: 'meals.changed' });
+      return done;
+    },
     'unknown-routes': (a) => ({ routes: listUnknownRoutes(db, Number(a.days) || 7, s.tz) }),
     /** Rows per table, to compare with where an import came from. */
     counts: () => Object.fromEntries(TABLES.map((t) => [t, (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n])),

@@ -164,7 +164,9 @@ npm workspaces (`package.json`): `worker`, `server` (the old Node server, unused
   (`family_members.wake_button_id` is left over from when it pressed a Buttons button; unused.)
 - `server/src/sleepDays.ts`: the sleep day/night rules, imported by both the server and `web/sleep/src/analysis.ts`.
 - `server/src/relationships.ts`: the Family app's relationships, shared by the server and `web/family`.
-- `server/src/nutrition.ts`: kinds of meals, nutrients, and adding them up, shared by the server and `web/family`.
+- `server/src/nutrition.ts`: kinds of meals, nutrients, and adding them up, shared by the server and `web/family`. Nutrients with `of` (saturated fat, sugar, the kinds of fiber) are parts
+  and optional: a sum without them for everything lists them in `partial` (shown as "≥"), never a total that is silently too low. `confidence` (0 to 1, shown in %) is per food, averaged by calories.
+  `npm run admin -- nutrition` lists recorded foods that lack some, and adds estimates from a file, only where missing.
 - `server/src/lightText.ts`: colour names and descriptions of a light's state, for the MCP tools and `web/family`.
 - `store.ts`: shared helpers (`HttpError`, `now`, `personIds`), accounts and tokens.
 - `admin.ts`: account administration and backups over `POST /api/admin/<command>` with the `ADMIN_TOKEN` secret, for

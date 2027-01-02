@@ -4,7 +4,7 @@ import type { DB } from './db.js';
 import { readBody, type App, type Services } from './http.js';
 import { HttpError, now, personIds } from './store.js';
 import { localDate } from '../../server/src/localTime.js';
-import { addUp, NUTRIENTS, scale, tenth, type MealItem, type Nutrition } from '../../server/src/nutrition.js';
+import { addUp, hundredth, NUTRIENTS, PARTS, scale, tenth, type MealItem, type Nutrition } from '../../server/src/nutrition.js';
 
 // The catalog of the Family app's Meals: dishes we have again and again, with what is in one usual portion. A meal (meals.ts) doesn't
 // copy a dish but points at it (DishRef), and its nutrition is worked out when asked for: correcting a dish corrects every meal that
@@ -77,11 +77,29 @@ function parseItem(i: unknown): MealItem {
   if (!isObject(i)) throw new HttpError(400, 'Each item must be an object');
   const name = parseText(i.name, "An item's name", MAX_NAME);
   const item = { name, amount: parseText(i.amount, `The amount of ${name}`, MAX_AMOUNT, false) } as MealItem;
+  const optional = new Set<string>(PARTS.map((p) => p.key));
   for (const { key } of NUTRIENTS) {
     const n = i[key];
+    if (optional.has(key) && (n === undefined || n === null)) continue;
     if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > 20_000) throw new HttpError(400, `${name}: ${key} must be a number, 0 or more`);
     item[key] = tenth(n);
   }
+  const sure = i.confidence;
+  if (sure !== undefined && sure !== null) {
+    if (typeof sure !== 'number' || !(sure >= 0 && sure <= 1)) throw new HttpError(400, `${name}: confidence must be a number from 0 to 1`);
+    item.confidence = hundredth(sure);
+  }
+  return checkParts(item);
+}
+
+/** Parts can't be more than the whole, give or take the rounding. The two kinds of fiber are all of it, so one tells the other. */
+function checkParts(item: MealItem): MealItem {
+  for (const { key, of } of PARTS) if (item[key] !== undefined && item[key] > item[of] + 0.1001) throw new HttpError(400, `${item.name}: ${key} (${item[key]} g) can't be more than ${of} (${item[of]} g)`);
+  const { fiber, soluble_fiber: s, insoluble_fiber: n } = item;
+  if (s === undefined && n === undefined) return item;
+  if (s === undefined) return { ...item, soluble_fiber: tenth(Math.max(0, fiber - n!)) };
+  if (n === undefined) return { ...item, insoluble_fiber: tenth(Math.max(0, fiber - s)) };
+  if (Math.abs(s + n - fiber) > Math.max(0.3, fiber / 10)) throw new HttpError(400, `${item.name}: soluble_fiber and insoluble_fiber must add up to fiber (${fiber} g)`);
   return item;
 }
 
@@ -153,6 +171,48 @@ export function catalog(db: DB) {
         return { dish: i.dish, version, portions: i.portions, amount: i.amount };
       }),
   };
+}
+
+const OPTIONAL = [...PARTS.map((p) => p.key), 'confidence'] as const;
+/** Foods without one of these, where it can't be told from the rest (no fat has no saturated fat). */
+const lacks = (i: MealItem) => i.confidence === undefined || PARTS.some((p) => i[p.key] === undefined && i[p.of] > 0);
+
+/**
+ * For `npm run admin -- nutrition`: adds what is missing to foods already recorded, in meals and in every version of a dish. Only what
+ * isn't there, never in place of a number. Each estimate is for the foods of exactly that name, amount and calories. Returns what is still lacking.
+ */
+export function fillNutrition(db: DB, estimates: unknown) {
+  if (!Array.isArray(estimates)) throw new HttpError(400, 'estimates must be a list');
+  const given = new Map<string, Record<string, unknown>>();
+  const id = (i: Record<string, unknown> | MealItem) => JSON.stringify([i.name, i.amount, i.calories]);
+  for (const e of estimates) {
+    if (!isObject(e)) throw new HttpError(400, 'Each estimate must be an object');
+    given.set(id(e), e);
+  }
+  const used = new Set<string>();
+  const lacking = new Map<string, MealItem>();
+  let changed = 0;
+  const fill = (items: StoredItem[]) =>
+    items.map((i) => {
+      if (isRef(i)) return i;
+      const e = given.get(id(i));
+      const next = e && lacks(i) ? parseItem({ ...Object.fromEntries(OPTIONAL.map((k) => [k, e[k]])), ...i }) : i;
+      if (e) used.add(id(i));
+      if (JSON.stringify(next) !== JSON.stringify(i)) changed++;
+      if (lacks(next)) lacking.set(id(next), next);
+      return next;
+    });
+  db.transaction(() => {
+    for (const [select, update] of [
+      ['SELECT id, items FROM meals', 'UPDATE meals SET items = ? WHERE id = ?'],
+      ['SELECT rowid AS id, items FROM dish_versions', 'UPDATE dish_versions SET items = ? WHERE rowid = ?'],
+    ])
+      for (const r of db.prepare(select).all() as { id: number; items: string }[]) {
+        const items = JSON.stringify(fill(JSON.parse(r.items)));
+        if (items !== r.items) db.prepare(update).run(items, r.id);
+      }
+  })();
+  return { changed, unused: [...given.keys()].filter((k) => !used.has(k)).map((k) => JSON.parse(k)), lacking: [...lacking.values()] };
 }
 
 const REFS = `SELECT json_extract(i.value, '$.dish') AS dish, json_extract(i.value, '$.version') AS version, m.date || ' ' || m.meal AS at, m.date
